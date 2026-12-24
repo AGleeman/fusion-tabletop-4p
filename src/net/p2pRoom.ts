@@ -73,8 +73,8 @@ const DEFAULT_STYLES: [FormationStyle, FormationStyle, FormationStyle, Formation
 
 export function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  let out = '4'; // Prefix '4' = 4P 2v2 mode
+  for (let i = 0; i < 5; i++) out += chars[Math.floor(Math.random() * chars.length)];
   return out;
 }
 

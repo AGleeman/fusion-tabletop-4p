@@ -2,6 +2,7 @@ import Peer, { DataConnection } from 'peerjs';
 
 export interface PublicRoomSummary {
   roomCode: string;
+  gameMode: '2p' | '4p';
   roomName: string;
   hostName: string;
   presetLabel: string;
@@ -18,8 +19,8 @@ type DirectoryMessage =
   | { type: 'REQUEST_LIST' }
   | { type: 'ROOM_LIST'; rooms: PublicRoomSummary[] };
 
-const HUB_ID = 'ft4p-lobby-hub-v1';
-const BC_NAME = 'ft4p-lobby-bc-v1';
+const HUB_ID = 'ft-unified-lobby-hub-v1';
+const BC_NAME = 'ft-unified-lobby-bc-v1';
 const STALE_MS = 20000;
 const ICE_SERVERS = {
   iceServers: [

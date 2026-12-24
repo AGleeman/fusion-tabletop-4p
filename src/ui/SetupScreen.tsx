@@ -24,10 +24,30 @@ import {
 import { PublicRoomSummary } from '../net/lobbyDirectory';
 import { GeneralPortrait } from './GeneralPortrait';
 
+export type UnifiedCreatePresetKey =
+  | `4p:${RoomPresetKey}`
+  | '2p:1h1ai'
+  | '2p:2h';
+
 interface Props {
   officeMode: boolean;
   onToggleOfficeMode: () => void;
   onStart: (config: GameConfig) => void;
+  onLaunch2P: (
+    req:
+      | { mode: 'solo' }
+      | {
+          mode: 'create';
+          opts: {
+            nickname: string;
+            roomName: string;
+            isPublic: boolean;
+            preset: '1h1ai' | '2h';
+            enableGenerals: boolean;
+          };
+        }
+      | { mode: 'join'; roomCode: string; nickname: string }
+  ) => void;
   // Multiplayer / Room Lobby bindings
   lobbyState: RoomLobbyState | null;
   myLobbySeat: Seat | null;
@@ -64,12 +84,11 @@ const isCampLocal = (lr: number, lc: number) =>
 
 const PRESET_ORDER: RoomPresetKey[] = ['1h3ai', '2h2ai_coop', '2h2ai_vs', '3h1ai', '4h'];
 
-const TWO_PLAYER_URL = 'https://agleeman.github.io/fusion-tabletop-2p/';
-
 export const SetupScreen: React.FC<Props> = ({
   officeMode,
   onToggleOfficeMode,
   onStart,
+  onLaunch2P,
   lobbyState,
   myLobbySeat,
   netRole,
@@ -91,7 +110,7 @@ export const SetupScreen: React.FC<Props> = ({
   onUpdateMyLobbySetup,
   onStartLobbyGame,
 }) => {
-  const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(initialRoomCode ? 'lobby' : 'solo');
+  const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(initialRoomCode ? 'lobby' : 'lobby');
   const [enableGenerals, setEnableGenerals] = useState(true);
   const [playerGeneral, setPlayerGeneral] = useState<GeneralId>('zhangfei');
   const [seedCounter, setSeedCounter] = useState(1);
@@ -110,7 +129,7 @@ export const SetupScreen: React.FC<Props> = ({
   });
   const [roomName, setRoomName] = useState('欢聚五合一开黑房');
   const [isPublic, setIsPublic] = useState(true);
-  const [createPreset, setCreatePreset] = useState<RoomPresetKey>('2h2ai_coop');
+  const [createPreset, setCreatePreset] = useState<UnifiedCreatePresetKey>('4p:2h2ai_coop');
   const [joinCode, setJoinCode] = useState(initialRoomCode);
   const [copiedTip, setCopiedTip] = useState(false);
 
@@ -369,11 +388,11 @@ export const SetupScreen: React.FC<Props> = ({
       <div className="setup-card">
         <header className="setup-header">
           <div>
-            <h1>{officeMode ? '节点协作与资源排布工作台' : '五合一终极牌桌 · 4人版'}</h1>
+            <h1>{officeMode ? '节点协作与资源排布工作台' : '五合一终极牌桌'}</h1>
             <p className="setup-sub">
               {officeMode
-                ? '4 节点协同 · 376 项混洗主资源 · 108 项流转单元'
-                : '四角军棋 × 三国杀军争(160) × 四人斗地主扑克(108) × 四川血流麻将(108) × 标准UNO(108)'}
+                ? '1v1 / 2v2 双模式统一工作台 · 376 项混洗主资源'
+                : '统一入口：1v1 极速单双人 & 2v2 四人标准模式 · 军棋 × 三国杀 × 斗地主 × 血流麻将 × UNO'}
             </p>
           </div>
           <label className="office-toggle-pill">
@@ -382,7 +401,7 @@ export const SetupScreen: React.FC<Props> = ({
           </label>
         </header>
 
-        {/* Primary Mode Tabs + 2P Link */}
+        {/* Primary Mode Tabs (Unified 1v1 + 2v2) */}
         <div className="setup-mode-bar">
           <div className="mode-tabs">
             <button
@@ -392,20 +411,18 @@ export const SetupScreen: React.FC<Props> = ({
               🌐 房间大厅 &amp; 建房
             </button>
             <button
+              className="mode-tab"
+              onClick={() => onLaunch2P({ mode: 'solo' })}
+            >
+              ⚡ 单人 1v1（1人 vs 1AI）
+            </button>
+            <button
               className={`mode-tab ${modeTab === 'solo' ? 'active' : ''}`}
               onClick={() => setModeTab('solo')}
             >
-              ⚡ 单人 2v2（1人+3AI）
+              ⚔ 单人 2v2（1人+3AI）
             </button>
           </div>
-          <a
-            className="btn btn-sm cross-link-btn"
-            href={TWO_PLAYER_URL}
-            target="_blank"
-            rel="noreferrer"
-          >
-            前往 2人1v1极速版（1人vs1AI / 2人联机）→
-          </a>
         </div>
 
         {/* ===== TAB 1: SOLO 2v2 ===== */}
@@ -470,17 +487,23 @@ export const SetupScreen: React.FC<Props> = ({
                     />
                   </label>
                   <label>
-                    <span>人机 / 组队模式</span>
+                    <span>模式 &amp; 人机组合（全 7 种）</span>
                     <select
                       className="lobby-input"
                       value={createPreset}
-                      onChange={(e) => setCreatePreset(e.target.value as RoomPresetKey)}
+                      onChange={(e) => setCreatePreset(e.target.value as UnifiedCreatePresetKey)}
                     >
-                      {PRESET_ORDER.map((pk) => (
-                        <option key={pk} value={pk}>
-                          {ROOM_PRESET_LABELS[pk].label}（{ROOM_PRESET_LABELS[pk].desc}）
-                        </option>
-                      ))}
+                      <optgroup label="1v1 双人极速（60格 · 72张无定缺麻将）">
+                        <option value="2p:2h">2人联机 1v1（邀请 1 位好友）</option>
+                        <option value="2p:1h1ai">1人 vs 1AI（单人挑战）</option>
+                      </optgroup>
+                      <optgroup label="2v2 四人标准（129格四角 · 108张血流麻将）">
+                        {PRESET_ORDER.map((pk) => (
+                          <option key={pk} value={`4p:${pk}`}>
+                            {ROOM_PRESET_LABELS[pk].label}（{ROOM_PRESET_LABELS[pk].desc}）
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </label>
                 </div>
@@ -495,15 +518,32 @@ export const SetupScreen: React.FC<Props> = ({
                   </label>
                   <button
                     className="btn btn-primary btn-lg"
-                    onClick={() =>
-                      onCreateRoom({
-                        nickname: nickname.trim() || '房主',
-                        roomName: roomName.trim() || '欢聚五合一开黑房',
-                        isPublic,
-                        preset: createPreset,
-                        enableGenerals,
-                      })
-                    }
+                    onClick={() => {
+                      const cleanName = nickname.trim() || '房主';
+                      const cleanRoom = roomName.trim() || '欢聚五合一开黑房';
+                      if (createPreset.startsWith('2p:')) {
+                        const preset2p = createPreset.slice(3) as '1h1ai' | '2h';
+                        onLaunch2P({
+                          mode: 'create',
+                          opts: {
+                            nickname: cleanName,
+                            roomName: cleanRoom,
+                            isPublic,
+                            preset: preset2p,
+                            enableGenerals,
+                          },
+                        });
+                      } else {
+                        const preset4p = createPreset.slice(3) as RoomPresetKey;
+                        onCreateRoom({
+                          nickname: cleanName,
+                          roomName: cleanRoom,
+                          isPublic,
+                          preset: preset4p,
+                          enableGenerals,
+                        });
+                      }
+                    }}
                   >
                     ➕ 建房
                   </button>
@@ -523,12 +563,20 @@ export const SetupScreen: React.FC<Props> = ({
                   <button
                     className="btn btn-gold"
                     disabled={joinCode.trim().length < 4}
-                    onClick={() => onJoinRoom(joinCode.trim(), nickname.trim() || '访客')}
+                    onClick={() => {
+                      const code = joinCode.trim().toUpperCase();
+                      const cleanName = nickname.trim() || '访客';
+                      if (code.startsWith('2')) {
+                        onLaunch2P({ mode: 'join', roomCode: code, nickname: cleanName });
+                      } else {
+                        onJoinRoom(code, cleanName);
+                      }
+                    }}
                   >
                     加入房间
                   </button>
                 </div>
-                <p className="hint-text">支持 1人+3AI、2人同队 vs 2AI、2人各带1AI、3人+1AI、4人全真人任意组合！</p>
+                <p className="hint-text">房号以 2 开头自动进入 1v1 极速房，以 4 开头自动进入 2v2 四人房！</p>
               </div>
             </div>
 
@@ -548,7 +596,12 @@ export const SetupScreen: React.FC<Props> = ({
                   {publicRooms.map((r) => (
                     <div key={r.roomCode} className="room-item-card">
                       <div className="ri-top">
-                        <strong>{r.roomName}</strong>
+                        <div className="ri-title-group">
+                          <span className={r.gameMode === '2p' ? 'mode-pill-2p' : 'mode-pill-4p'}>
+                            {r.gameMode === '2p' ? '⚡1v1' : '⚔2v2'}
+                          </span>
+                          <strong>{r.roomName}</strong>
+                        </div>
                         <span className="room-code-pill">#{r.roomCode}</span>
                       </div>
                       <div className="ri-meta">
@@ -561,7 +614,14 @@ export const SetupScreen: React.FC<Props> = ({
                       </div>
                       <button
                         className="btn btn-sm btn-primary"
-                        onClick={() => onJoinRoom(r.roomCode, nickname.trim() || '访客')}
+                        onClick={() => {
+                          const cleanName = nickname.trim() || '访客';
+                          if (r.gameMode === '2p' || r.roomCode.startsWith('2')) {
+                            onLaunch2P({ mode: 'join', roomCode: r.roomCode, nickname: cleanName });
+                          } else {
+                            onJoinRoom(r.roomCode, cleanName);
+                          }
+                        }}
                       >
                         加入
                       </button>

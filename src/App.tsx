@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TwoPlayerLaunchRequest } from './mode2p/TwoPlayerApp';
 import {
   GameAction,
   GameConfig,
@@ -46,7 +47,9 @@ import { OpeningDiceModal } from './ui/OpeningDiceModal';
 import { GeneralPortrait } from './ui/GeneralPortrait';
 import { setAudioMuted, sfx } from './ui/sound';
 
-const GAME_TITLE = '五合一终极牌桌 — 军棋×三国杀×斗地主×血流麻将×UNO';
+const TwoPlayerApp = lazy(() => import('./mode2p/TwoPlayerApp'));
+
+const GAME_TITLE = '五合一终极牌桌 — 1v1极速 / 2v2四人统一版';
 const OFFICE_TITLE = '2026 Q4 项目节点矩阵 - 内部协作视图';
 const BOSS_TITLE = 'Q4 研发项目进度表 - OA系统';
 
@@ -171,6 +174,14 @@ export const App: React.FC = () => {
       return false;
     }
   });
+  const [twoPlayerLaunch, setTwoPlayerLaunch] = useState<TwoPlayerLaunchRequest | null>(() => {
+    if (initialRoomCode && initialRoomCode.startsWith('2')) {
+      let saved = '访客';
+      try { saved = localStorage.getItem('ft_nickname') || '访客'; } catch { /* ignore */ }
+      return { mode: 'join', roomCode: initialRoomCode, nickname: saved };
+    }
+    return null;
+  });
   const [bossKeyActive, setBossKeyActive] = useState(false);
   const [openingStep, setOpeningStep] = useState<'none' | 'dice' | 'general' | 'dingque'>('none');
   const [generalCandidates, setGeneralCandidates] = useState<GeneralId[]>([]);
@@ -249,6 +260,7 @@ export const App: React.FC = () => {
 
   const toPublicSummary = (lobby: RoomLobbyState): PublicRoomSummary => ({
     roomCode: lobby.roomCode,
+    gameMode: '4p',
     roomName: lobby.roomName,
     hostName: lobby.slots.find((s) => s.peerId === hostPeerIdRef.current)?.name || lobby.slots[0].name,
     presetLabel: ROOM_PRESET_LABELS[lobby.preset].label,
@@ -996,6 +1008,29 @@ export const App: React.FC = () => {
     }
   };
 
+  if (twoPlayerLaunch) {
+    return (
+      <Suspense
+        fallback={
+          <div className={`app-shell ${officeMode ? 'office-mode' : ''}`}>
+            <div className="setup-screen">
+              <div className="setup-card" style={{ textAlign: 'center', padding: 36 }}>
+                <h2>正在载入 1v1 双人极速模式…</h2>
+              </div>
+            </div>
+          </div>
+        }
+      >
+        <TwoPlayerApp
+          officeMode={officeMode}
+          onToggleOfficeMode={() => setOfficeMode((v) => !v)}
+          launch={twoPlayerLaunch}
+          onExitToUnifiedLobby={() => setTwoPlayerLaunch(null)}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <div className={`app-shell ${officeMode ? 'office-mode' : ''}`}>
       {!gameState ? (
@@ -1003,6 +1038,16 @@ export const App: React.FC = () => {
           officeMode={officeMode}
           onToggleOfficeMode={() => setOfficeMode((v) => !v)}
           onStart={handleStartSolo}
+          onLaunch2P={(req) => {
+            handleLeaveRoom();
+            if (lobbyDirRef.current) {
+              lobbyDirRef.current.destroy();
+              lobbyDirRef.current = null;
+              setPublicRooms([]);
+              setLobbyStatus('offline');
+            }
+            setTwoPlayerLaunch(req);
+          }}
           lobbyState={lobbyState}
           myLobbySeat={myLobbySeat}
           netRole={netRole}
