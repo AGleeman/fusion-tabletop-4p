@@ -513,7 +513,7 @@ export const PauseOverlay: React.FC<{
         </div>
         <div className="pause-timer">已暂停 {mins}:{secs}</div>
         <p className="pause-hint">
-          暂停期间 AI 与倒计时已冻结，双方均无法推进战局；对局自动保留 1 小时，<strong>任意一方</strong>均可点击下方按钮解除暂停。
+          暂停期间 AI 与倒计时已冻结，对局最长连续保留 <strong>3 天（72 小时）</strong>；<strong>双方随时均可</strong>暂停或点击下方按钮解除暂停，解除后重新开始 1 小时活跃留局。
         </p>
         <div className="pause-actions">
           <button type="button" className="btn btn-primary btn-lg pause-resume-btn" onClick={onResume}>

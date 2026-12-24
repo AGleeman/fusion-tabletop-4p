@@ -8,6 +8,7 @@ export const MQTT_PREFIX = 'ft-tabletop-v2';
 const CLIENT_TOKEN_KEY = 'ft_client_token';
 const ACTIVE_SESSION_KEY = 'ft_active_net_session';
 const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour (sliding, matches server)
+const PAUSED_SESSION_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days while paused
 
 export interface RoomSnapshotPayload {
   lobby: unknown;
@@ -43,6 +44,7 @@ export interface ActiveNetSession {
   mySeat: number;
   nickname: string;
   hostToken?: string;
+  paused?: boolean;
   savedAt: number;
 }
 
@@ -74,7 +76,8 @@ export function loadActiveNetSession(): ActiveNetSession | null {
     const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveNetSession;
-    if (!parsed?.roomCode || Date.now() - (parsed.savedAt || 0) > SESSION_TTL_MS) {
+    const ttl = parsed?.paused ? PAUSED_SESSION_TTL_MS : SESSION_TTL_MS;
+    if (!parsed?.roomCode || Date.now() - (parsed.savedAt || 0) > ttl) {
       localStorage.removeItem(ACTIVE_SESSION_KEY);
       return null;
     }
@@ -105,12 +108,41 @@ export function touchActiveNetSession(): void {
   }
 }
 
+export function setActiveNetSessionPaused(paused: boolean, roomCode?: string): void {
+  try {
+    const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ActiveNetSession;
+      if (parsed?.roomCode) {
+        parsed.paused = paused;
+        if (!paused) parsed.savedAt = Date.now();
+        localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(parsed));
+      }
+    }
+    if (roomCode) {
+      const bKey = awayBaselineKey(roomCode);
+      const bRaw = localStorage.getItem(bKey);
+      if (bRaw) {
+        const bParsed = JSON.parse(bRaw) as AwayBaseline;
+        if (bParsed?.roomCode) {
+          bParsed.paused = paused;
+          if (!paused) bParsed.savedAt = Date.now();
+          localStorage.setItem(bKey, JSON.stringify(bParsed));
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export interface AwayBaseline {
   roomCode: string;
   mySeat: number;
   turn: number;
   lastLogId: number;
   wasAutoBot: boolean;
+  paused?: boolean;
   pieceCountsBySeat: Record<number, Record<string, number>>;
   savedAt: number;
 }
@@ -133,7 +165,8 @@ export function loadAwayBaseline(roomCode: string): AwayBaseline | null {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AwayBaseline;
-    if (!parsed?.roomCode || Date.now() - (parsed.savedAt || 0) > SESSION_TTL_MS) {
+    const ttl = parsed?.paused ? PAUSED_SESSION_TTL_MS : SESSION_TTL_MS;
+    if (!parsed?.roomCode || Date.now() - (parsed.savedAt || 0) > ttl) {
       localStorage.removeItem(key);
       return null;
     }

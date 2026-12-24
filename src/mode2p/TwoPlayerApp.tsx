@@ -43,6 +43,7 @@ import {
   loadAwayBaseline,
   saveActiveNetSession,
   saveAwayBaseline,
+  setActiveNetSessionPaused,
   touchActiveNetSession,
 } from '../net/relayTransport';
 import {
@@ -378,6 +379,12 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   }, []);
 
   useEffect(() => {
+    if (netRole !== 'solo' && gameState && gameState.phase === 'playing') {
+      setActiveNetSessionPaused(Boolean(gameState.pausedBy), lobbyState?.roomCode);
+    }
+  }, [gameState?.pausedBy, gameState?.phase, lobbyState?.roomCode, netRole]);
+
+  useEffect(() => {
     if (gameState?.phase === 'ended' && netRole !== 'solo') {
       clearActiveNetSession();
     }
@@ -687,7 +694,14 @@ export const App: React.FC<TwoPlayerAppProps> = ({
           return;
         }
         if (msg.type === 'CLIENT_ACTION') {
-          const owned = peerSeatMapRef.current.get(peerId);
+          const owned =
+            peerSeatMapRef.current.get(peerId) ??
+            curLobby.slots.find((s) => s.peerId === peerId)?.seat;
+          if (msg.action.type === 'TOGGLE_PAUSE') {
+            const actorSeat = (owned ?? msg.action.seat) as Seat;
+            applyAndBroadcastHostAction({ ...msg.action, seat: actorSeat });
+            return;
+          }
           if (owned === undefined) return;
           const actor = getActionActorSeat(msg.action);
           if (actor !== null && actor !== owned) return;
@@ -1499,7 +1513,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 </span>
               )}
               <span className="my-seat-chip">我是 {SEAT_SHORT[mySeat]}军</span>
-              {netRole !== 'solo' && <span className="live-ttl-chip">⏱ 1小时留局</span>}
+              {netRole !== 'solo' && (
+                <span className="live-ttl-chip">
+                  {gameState.pausedBy ? '⏸ 暂停留局3天' : '⏱ 1小时留局'}
+                </span>
+              )}
               {gameState.phase === 'ended' && <span className="winner-chip">{gameState.winReason}</span>}
             </div>
             <div className="top-controls">

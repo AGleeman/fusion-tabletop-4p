@@ -499,4 +499,72 @@ describe('Self-hosted WebSocket game relay server', () => {
       fs.rmSync(tmpSaves, { recursive: true, force: true });
     }
   });
+
+  it('keeps paused matches alive past 1h hostGraceMs up to pausedGraceMs (3 days default) and across restart', async () => {
+    const tmpSaves = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-paused-'));
+    try {
+      srv = createGameServer({
+        port: 0,
+        keepaliveMs: 0,
+        savesDir: tmpSaves,
+        hostGraceMs: 120,
+        pausedGraceMs: 700,
+      });
+      const { port } = await srv.start();
+      const base = `http://127.0.0.1:${port}`;
+      const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+      const host = await openWs(wsUrl);
+      const readyP = nextJson(host);
+      host.send(JSON.stringify({ type: 'HOST_OPEN', roomCode: '2PAUS1', hostToken: 'ht-p' }));
+      await readyP;
+
+      host.send(
+        JSON.stringify({
+          type: 'SYNC_SNAPSHOT',
+          roomCode: '2PAUS1',
+          lobby: { roomCode: '2PAUS1', started: true, slots: [] },
+          gameState: { turn: 2, pausedBy: { seat: 0, name: '房主', pausedAt: Date.now() } },
+          seatTokens: {},
+        })
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      host.close();
+
+      // Wait longer than hostGraceMs (120ms) -> still alive because paused!
+      await new Promise((r) => setTimeout(r, 250));
+      const st1 = (await (await fetch(`${base}/api/rooms/2PAUS1/status`)).json()) as {
+        alive: boolean;
+        paused: boolean;
+      };
+      expect(st1.alive).toBe(true);
+      expect(st1.paused).toBe(true);
+
+      // Restart server while paused -> still alive!
+      await srv.close();
+      srv = createGameServer({
+        port: 0,
+        keepaliveMs: 0,
+        savesDir: tmpSaves,
+        hostGraceMs: 120,
+        pausedGraceMs: 700,
+      });
+      const restarted = await srv.start();
+      const st2 = (await (await fetch(`http://127.0.0.1:${restarted.port}/api/rooms/2PAUS1/status`)).json()) as {
+        alive: boolean;
+        paused: boolean;
+      };
+      expect(st2.alive).toBe(true);
+      expect(st2.paused).toBe(true);
+
+      // After pausedGraceMs elapses -> automatically expired!
+      await new Promise((r) => setTimeout(r, 600));
+      const st3 = (await (await fetch(`http://127.0.0.1:${restarted.port}/api/rooms/2PAUS1/status`)).json()) as {
+        alive: boolean;
+      };
+      expect(st3.alive).toBe(false);
+    } finally {
+      fs.rmSync(tmpSaves, { recursive: true, force: true });
+    }
+  });
 });

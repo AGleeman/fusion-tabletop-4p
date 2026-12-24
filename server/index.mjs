@@ -82,6 +82,11 @@ export function createGameServer(options = {}) {
   const port = options.port !== undefined ? Number(options.port) : Number(process.env.PORT || 3000);
   const keepaliveMs = options.keepaliveMs ?? 25000;
   const hostGraceMs = options.hostGraceMs ?? 60 * 60 * 1000;
+  const pausedGraceMs = options.pausedGraceMs ?? 3 * 24 * 60 * 60 * 1000; // 3 days (72 hours)
+
+  function isRoomPaused(room) {
+    return Boolean(room?.snapshot?.gameState?.pausedBy);
+  }
 
   /** @type {Set<WebSocket>} */
   const lobbySubs = new Set();
@@ -173,6 +178,7 @@ export function createGameServer(options = {}) {
         hostToken: room.hostToken,
         hostClientToken: room.hostClientToken || '',
         hostName: room.hostName || '',
+        paused: isRoomPaused(room),
         expiresAt: room.expiresAt,
         snapshot: room.snapshot,
       };
@@ -197,8 +203,11 @@ export function createGameServer(options = {}) {
       clearTimeout(cur.expiryTimer);
       cur.expiryTimer = null;
     }
+    const reason = isRoomPaused(cur)
+      ? '对局已连续暂停超过3天，房间已自动关闭'
+      : '对局已超过1小时无活动，房间已关闭';
     for (const guestWs of cur.guests.values()) {
-      safeSend(guestWs, { type: 'DISCONNECTED', reason: '对局已超过1小时无活动，房间已关闭' });
+      safeSend(guestWs, { type: 'DISCONNECTED', reason });
     }
     cur.guests.clear();
     cur.guestInfos.clear();
@@ -211,8 +220,18 @@ export function createGameServer(options = {}) {
   }
 
   function touchRoom(room, ttlOverrideMs) {
-    const ttl = ttlOverrideMs !== undefined ? ttlOverrideMs : hostGraceMs;
-    room.expiresAt = Date.now() + Math.max(0, ttl);
+    let ttl;
+    if (ttlOverrideMs !== undefined) {
+      ttl = ttlOverrideMs;
+      room.expiresAt = Date.now() + Math.max(0, ttl);
+    } else if (isRoomPaused(room)) {
+      const pausedAt = Number(room.snapshot?.gameState?.pausedBy?.pausedAt) || Date.now();
+      room.expiresAt = pausedAt + pausedGraceMs;
+      ttl = Math.max(0, room.expiresAt - Date.now());
+    } else {
+      ttl = hostGraceMs;
+      room.expiresAt = Date.now() + Math.max(0, ttl);
+    }
     if (room.expiryTimer) {
       clearTimeout(room.expiryTimer);
       room.expiryTimer = null;
@@ -223,6 +242,8 @@ export function createGameServer(options = {}) {
       if (typeof room.expiryTimer.unref === 'function') {
         room.expiryTimer.unref();
       }
+    } else if (isRoomPaused(room)) {
+      expireRoomNow(room.roomCode);
     }
   }
 
@@ -324,7 +345,7 @@ export function createGameServer(options = {}) {
             snapshot: parsed.snapshot,
           };
           gameRooms.set(code, room);
-          const remaining = Math.max(1000, room.expiresAt - now);
+          const remaining = Math.max(1, room.expiresAt - now);
           touchRoom(room, remaining);
         } catch {
           try { fs.unlinkSync(fp); } catch { /* ignore */ }
@@ -526,6 +547,7 @@ export function createGameServer(options = {}) {
           gameMode: room.gameMode,
           hostOnline: Boolean(room.hostWs && room.hostWs.readyState === WebSocket.OPEN),
           started: Boolean(room.snapshot?.lobby?.started || room.snapshot?.gameState),
+          paused: isRoomPaused(room),
           guestCount: room.guests.size,
           expiresAt: room.expiresAt,
           remainingSeconds: Math.max(0, Math.round((room.expiresAt - Date.now()) / 1000)),
@@ -860,8 +882,18 @@ export function createGameServer(options = {}) {
               snapshot: existing.snapshot,
               expiresAt: existing.expiresAt,
             });
-            for (const guestWs of existing.guests.values()) {
+            for (const [gid, guestWs] of existing.guests.entries()) {
               safeSend(guestWs, { type: 'HOST_BACK' });
+              const ginfo = existing.guestInfos.get(gid) || { name: '访客玩家' };
+              safeSend(ws, {
+                type: 'FROM_GUEST',
+                peerId: gid,
+                payload: {
+                  type: 'JOIN_HELLO',
+                  name: ginfo.name,
+                  clientToken: ginfo.clientToken,
+                },
+              });
             }
             break;
           }
