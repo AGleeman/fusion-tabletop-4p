@@ -362,7 +362,7 @@ export function normalizeSouthFormationFor2P(
   formation: Record<string, PieceKind>,
   seed = 12345
 ): Record<string, PieceKind> {
-  const nativeValid = Object.keys(formation).filter((id) => TOPOLOGY.nodes[id]?.owner === 0);
+  const nativeValid = Object.keys(formation).filter((id) => TOPOLOGY.nodes[id]?.ownerSeat === 0);
   if (nativeValid.length === FULL_PIECE_LIST.length) {
     return formation;
   }
@@ -375,7 +375,7 @@ export function normalizeSouthFormationFor2P(
     if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
     if (r >= 11 && r <= 16 && c >= 6 && c <= 10) {
       const mapped = nodeId(r - 5, c - 6);
-      if (TOPOLOGY.nodes[mapped]?.owner === 0) {
+      if (TOPOLOGY.nodes[mapped]?.ownerSeat === 0) {
         converted[mapped] = kind;
       }
     }
