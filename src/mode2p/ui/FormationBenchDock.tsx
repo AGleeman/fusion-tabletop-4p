@@ -25,6 +25,7 @@ export const FormationBenchDock: React.FC<Props> = ({
   const [enemySlot, setEnemySlot] = useState<'primary' | 'secondary'>('primary');
   const [showEnemyTest, setShowEnemyTest] = useState(false);
   const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
+  const [benchCollapsed, setBenchCollapsed] = useState(false);
 
   const me = state.players[mySeat];
   const enemySeat: Seat = mySeat === 0 ? 1 : 0;
@@ -74,10 +75,20 @@ export const FormationBenchDock: React.FC<Props> = ({
         <div className="bench-title-group">
           <strong>♟️ 排兵布阵 · 挂机换将台（{state.dualGenerals ? '双将测试模式' : '单将轮换模式'}）</strong>
           <span className="bench-sub">
-            双方操作由满级 AI 自动执行并自动结束回合 · 你随时可点击武将预约更换，<strong>下回合开始前生效</strong>
+            双方操作由满级 AI 自动执行 · <strong>回合开始、回合结束，或触发预备武将技能时立即换将</strong>（回合外技能切将每轮限 1 次）
           </span>
         </div>
         <div className="bench-header-actions">
+          <span className={`marker-chip status ${me.offTurnSwapUsed ? 'black' : 'red'}`} title="自己回合外触发预备武将技能并立即换将的本轮次数限制">
+            ⚡ 回合外切将：{me.offTurnSwapUsed ? '本轮已用' : '可用(1次)'}
+          </span>
+          <button
+            type="button"
+            className={`btn btn-sm ${benchCollapsed ? 'btn-primary' : ''}`}
+            onClick={() => setBenchCollapsed((v) => !v)}
+          >
+            {benchCollapsed ? '🔽 展开选将池' : '🔼 收起选将池'}
+          </button>
           <button
             type="button"
             className={`btn btn-sm ${showHandInspector ? 'btn-gold' : ''}`}
@@ -139,6 +150,8 @@ export const FormationBenchDock: React.FC<Props> = ({
         )}
       </div>
 
+      {!benchCollapsed && (
+      <>
       {/* Slot Toggle (Dual-General Mode) */}
       {state.dualGenerals && (
         <div className="bench-slot-tabs">
@@ -275,6 +288,8 @@ export const FormationBenchDock: React.FC<Props> = ({
             })}
           </div>
         </div>
+      )}
+      </>
       )}
     </section>
   );

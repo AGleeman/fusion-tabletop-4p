@@ -628,8 +628,10 @@ export function getMissileEligibleTargets(board: BoardState, attackerSeat: Seat)
   const targets: string[] = [];
   for (const [id, p] of Object.entries(board)) {
     if (!p || !isEnemy(attackerSeat, p.owner)) continue;
-    if (p.kind !== 'flag') targets.push(id);
-    else if (p.revealed || getSeatPieceCount(board, p.owner) <= 1) targets.push(id);
+    const node = TOPOLOGY.nodes[id];
+    // 军旗、两个大本营与行营内棋子永久免疫导弹（亮旗后及第2发起同样免疫，避免泄露军旗位置）！
+    if (p.kind === 'flag' || !node || node.kind === 'camp' || node.kind === 'hq') continue;
+    targets.push(id);
   }
   return targets;
 }
@@ -661,6 +663,7 @@ export function getMobileNonFlagNodes(board: BoardState, seat: Seat): string[] {
   const res: string[] = [];
   for (const [id, p] of Object.entries(board)) {
     if (!p || p.owner !== seat) continue;
+    if (TOPOLOGY.nodes[id]?.kind === 'hq') continue;
     if (PIECE_META[p.kind].mobile) res.push(id);
   }
   return res;

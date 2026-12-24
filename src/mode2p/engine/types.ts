@@ -275,6 +275,7 @@ export interface PlayerState {
   xingshangCountThisTurn?: number;
   tianxiangUsedThisTurn?: boolean;
   beigeUsedThisTurn?: boolean;
+  offTurnSwapUsed?: boolean;
   handLimit: number;
   fallenPieces: PieceKind[];
   chained: boolean;
@@ -642,7 +643,11 @@ export type EffectKind =
   | 'peach'
   | 'wine'
   | 'trick'
-  | 'uno_reverse';
+  | 'uno_reverse'
+  | 'mj_chi'
+  | 'mj_peng'
+  | 'mj_gang'
+  | 'mj_hu';
 
 export interface CombatEffectEvent {
   id: number;
@@ -707,6 +712,7 @@ export interface OpeningGeneralSession {
 
 export interface GameConfig {
   enableGenerals: boolean;
+  enabledPacks?: GeneralPack[];
   playerGeneral: GeneralId;
   southFormation: Record<string, PieceKind>;
   southDingque?: MahjongSuit | null;
@@ -736,6 +742,7 @@ export interface GameState {
   skipSeats: Seat[];
   multiplier: number;
   enableGenerals: boolean;
+  enabledPacks?: GeneralPack[];
   formationMode?: boolean;
   dualGenerals?: boolean;
   enemyAutoSwap?: boolean;

@@ -4,6 +4,7 @@ import {
   GameConfig,
   GameState,
   GeneralId,
+  GeneralPack,
   LogCategory,
   PIECE_META,
   PieceKind,
@@ -199,6 +200,7 @@ export type TwoPlayerLaunchRequest =
         formation: Record<string, PieceKind>;
         initialPrimary: GeneralId;
         initialSecondary: GeneralId;
+        enabledPacks?: GeneralPack[];
       };
     }
   | {
@@ -209,6 +211,7 @@ export type TwoPlayerLaunchRequest =
         isPublic: boolean;
         preset: RoomPresetKey;
         enableGenerals: boolean;
+        enabledPacks?: GeneralPack[];
         formationMode?: boolean;
         dualGenerals?: boolean;
         benchMode?: 'all12' | 'split6';
@@ -884,6 +887,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         isPublic: boolean;
         preset: RoomPresetKey;
         enableGenerals: boolean;
+        enabledPacks?: GeneralPack[];
         formationMode?: boolean;
         dualGenerals?: boolean;
         benchMode?: 'all12' | 'split6';
@@ -905,6 +909,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         isPublic: opts.isPublic,
         preset: opts.preset,
         enableGenerals: opts.enableGenerals || Boolean(opts.formationMode),
+        enabledPacks: opts.enabledPacks,
         formationMode: Boolean(opts.formationMode),
         dualGenerals: Boolean(opts.dualGenerals),
         benchMode: opts.benchMode,
@@ -1106,6 +1111,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       if (cur.formationMode) setAiSpeed(1350);
       started = createInitialState({
         enableGenerals: cur.enableGenerals || Boolean(cur.formationMode),
+        enabledPacks: cur.enabledPacks,
         formationMode: Boolean(cur.formationMode),
         dualGenerals: Boolean(cur.dualGenerals),
         benchMode: cur.benchMode ?? 'all12',
@@ -1163,6 +1169,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     } else if (launch.mode === 'formation_solo') {
       const initial = createInitialState({
         enableGenerals: true,
+        enabledPacks: launch.opts.enabledPacks,
         formationMode: true,
         dualGenerals: launch.opts.dualGenerals,
         benchMode: launch.opts.benchMode,
@@ -1485,6 +1492,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             if (!cur || netRoleRef.current !== 'host') return;
             syncLobbyToGuests({ ...cur, enableGenerals: enabled });
           }}
+          onUpdateLobbyPacks={(packs) => {
+            const cur = lobbyRef.current;
+            if (!cur || netRoleRef.current !== 'host') return;
+            syncLobbyToGuests({ ...cur, enabledPacks: packs });
+          }}
           onClaimSeat={(seat) => {
             const cur = lobbyRef.current;
             if (!cur || cur.slots[seat].kind !== 'empty') return;
@@ -1563,6 +1575,20 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         <div className="game-layout">
           <header className="top-bar">
             <div className="top-title">
+              <button
+                type="button"
+                className="btn btn-sm btn-exit-lobby"
+                onClick={() => {
+                  const ended = gameState.phase === 'ended';
+                  handleLeaveRoom(true, ended);
+                  setGameState(null);
+                  setOpeningStep('none');
+                  onExitToUnifiedLobby();
+                }}
+                title="退出当前对局并返回大厅"
+              >
+                🚪 返回大厅
+              </button>
               <strong className="top-brand-title">五合一终极牌桌 · 2人极速版</strong>
               {gameState.turn === 0 ? (
                 <span className="turn-chip">🎲 开局掷骰定先手中</span>

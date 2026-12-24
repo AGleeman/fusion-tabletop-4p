@@ -279,6 +279,7 @@ export interface PlayerState {
   xingshangCountThisTurn?: number;
   tianxiangUsedThisTurn?: boolean;
   beigeUsedThisTurn?: boolean;
+  offTurnSwapUsed?: boolean;
   handLimit: number; // 主手牌上限（3 或 4）
   fallenPieces: PieceKind[]; // 已阵亡非军旗棋子（供桃/桃园/仁德复活）
   chained: boolean;
@@ -653,7 +654,11 @@ export type EffectKind =
   | 'peach'
   | 'wine'
   | 'trick'
-  | 'uno_reverse';
+  | 'uno_reverse'
+  | 'mj_chi'
+  | 'mj_peng'
+  | 'mj_gang'
+  | 'mj_hu';
 
 export interface CombatEffectEvent {
   id: number;
@@ -718,6 +723,7 @@ export interface OpeningGeneralSession {
 
 export interface GameConfig {
   enableGenerals: boolean;
+  enabledPacks?: GeneralPack[];
   playerGeneral: GeneralId;
   southFormation: Record<string, PieceKind>; // nodeId -> PieceKind (for seat 0)
   southDingque?: MahjongSuit;
@@ -747,6 +753,7 @@ export interface GameState {
   skipSeats: Seat[];     // UNO 跳过队列
   multiplier: number;    // 斗地主炸弹倍率
   enableGenerals: boolean;
+  enabledPacks?: GeneralPack[];
   formationMode?: boolean;
   dualGenerals?: boolean;
   enemyAutoSwap?: boolean;

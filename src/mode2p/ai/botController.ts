@@ -25,6 +25,7 @@ import {
   hasZhangbaSha,
   isCardUsableAsSha,
   isGuicaiCard,
+  isPlayableUnoReverse,
 } from '../engine/gameEngine';
 import { findBeatingCombos, findBestProactiveCombo } from '../engine/doudizhu';
 import { canPlayAsUno, chooseBestUnoColor } from '../engine/uno';
@@ -461,9 +462,7 @@ export function computeBotAction(state: GameState): GameAction | null {
       const seat = prompt.targetSeat;
       if (isEnemy(seat, prompt.sourceSeat) || prompt.isUnoSkip) {
         if (prompt.canUnoReverse) {
-          const rev = state.players[seat].mainHand.find(
-            (c) => c.category === 'uno' && c.unoAction === 'reverse'
-          );
+          const rev = state.players[seat].mainHand.find((c) => isPlayableUnoReverse(state, c));
           if (rev) {
             return { type: 'RESPOND_TRICK_REVERSE', seat, reverseCardId: rev.id };
           }

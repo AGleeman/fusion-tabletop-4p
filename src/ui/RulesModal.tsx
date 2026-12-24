@@ -16,7 +16,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
           <section>
             <h3>1. 无血量纯棋战（四角军棋 129 节点）</h3>
             <ul>
-              <li><strong>军旗濒死求桃</strong>：己方军旗即将被扛走或被导弹击中时，先向<strong>本人与队友</strong>弹窗求桃——<strong>本人</strong>可用【桃】/【酒】/叠层自救，<strong>队友仅可用【桃】/叠层救援（不可用【酒】）</strong>；救活军旗后立即<strong>反杀扛旗敌子</strong>（或拦截导弹）！</li>
+              <li><strong>军旗濒死求桃</strong>：己方军旗即将被敌子扛走时，先向<strong>本人与队友</strong>弹窗求桃——<strong>本人</strong>可用【桃】/【酒】/叠层自救，<strong>队友仅可用【桃】/叠层救援（不可用【酒】）</strong>；救活军旗后立即<strong>反杀扛旗敌子</strong>！</li>
               <li><strong>每回合 1 次基础移动 + 1 次免费【杀】</strong>：类似标准军棋吃子，<strong>免费【杀】攻击后立即消耗本回合移动力，不再赠送多余走子</strong>；若被【闪】/防具/空城挡掉则退回前一格。</li>
               <li><strong>张飞【咆哮】/诸葛连弩</strong>：基础走空位仍严格限 <strong>1 次</strong>；额外打出【杀】牌可获得 <strong>仅限进攻吃子</strong> 的追击移动（不会膨胀空位移动力！）。</li>
               <li><strong>延时锦囊 &amp; 八卦阵判定 + 司马懿【鬼才】</strong>：【闪电】/【乐不思蜀】/【兵粮寸断】/【八卦阵】均有明确翻牌判定动画，并在判定生效前询问<strong>司马懿</strong>是否以 <strong>三国杀牌或扑克牌</strong> 改判！</li>
@@ -40,7 +40,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
             <h3>3. 四人斗地主 &amp; 四川血流麻将</h3>
             <ul>
               <li><strong>飞机</strong>：全体步兵获得空降工兵 BUFF（2回合）；<strong>炸弹/王炸</strong>：倍率 ×2 + 空袭敌子；<strong>无人能接</strong>：同时获 +1 额外移动与 +1 斗地主叠层（可当 杀/闪/酒/桃/麻将摸切）。</li>
-              <li><strong>四川血流麻将（108 张）</strong>：开局定缺，回合结束必打 1 张；每次胡牌发射 <strong>1~2 枚导弹</strong>；碰完先打 1 张手牌；明/暗/补杠补摸 1 张（支持杠上开花 ×2番）+ 2 张主牌；<strong>牌墙摸空后触发流局，全员重新摸牌并重置右上角摸牌计数</strong>。</li>
+              <li><strong>四川血流麻将（108 张）</strong>：开局定缺，回合结束必打 1 张；每次胡牌发射 <strong>1~2 枚导弹</strong>（仅可摧毁敌方<strong>大本营与行营外</strong>的<strong>非军旗</strong>棋子——第1发及后续任意发、亮旗后均不可攻击军旗、两个大本营及行营内棋子）；<strong>侦察暗棋</strong>对两个大本营一视同仁（均不可侦察，不泄露旗位）；碰完先打 1 张手牌；明/暗/补杠补摸 1 张（支持杠上开花 ×2番）+ 2 张主牌；<strong>牌墙摸空后触发流局，全员重新摸牌并重置右上角摸牌计数</strong>。</li>
             </ul>
           </section>
 

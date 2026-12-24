@@ -60,8 +60,13 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
     wine: '#d97706',
     trick: '#b45309',
     uno_reverse: '#7c3aed',
+    mj_chi: '#10b981',
+    mj_peng: '#0ea5e9',
+    mj_gang: '#a855f7',
+    mj_hu: '#f59e0b',
   };
   const col = colorMap[effectiveKind];
+  const isMahjongVfx = effectiveKind.startsWith('mj_');
 
   // Build jagged multi-branch lightning paths for thunder_sha / 闪电
   const buildBolt = (sx: number, sy: number, ex: number, ey: number, amp = 22, seed = 1) => {
@@ -133,7 +138,7 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
       </defs>
 
       {/* Directional trajectory ribbon */}
-      {!isSelf && effectiveKind !== 'thunder_sha' && effectiveKind !== 'duel' && (
+      {!isSelf && !isMahjongVfx && effectiveKind !== 'thunder_sha' && effectiveKind !== 'duel' && (
         <g>
           <line
             x1={x1}
@@ -487,6 +492,70 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
           </g>
         </g>
       )}
+
+      {/* ============ 10. 麻将【吃 / 碰 / 杠 / 胡】国风动态特效 ============ */}
+      {(effectiveKind === 'mj_chi' || effectiveKind === 'mj_peng' || effectiveKind === 'mj_gang' || effectiveKind === 'mj_hu') && (() => {
+        const isHu = effectiveKind === 'mj_hu';
+        const isGang = effectiveKind === 'mj_gang';
+        const isChi = effectiveKind === 'mj_chi';
+        const stamp = isHu ? '胡' : isGang ? '杠' : isChi ? '吃' : '碰';
+        const tileCount = isHu ? 5 : isGang ? 4 : 3;
+        const fillBg = isHu ? 'rgba(153,27,27,0.94)' : isGang ? 'rgba(88,28,135,0.94)' : isChi ? 'rgba(6,78,59,0.94)' : 'rgba(7,89,133,0.94)';
+        const ringCol = isHu ? '#fde047' : isGang ? '#e879f9' : isChi ? '#6ee7b7' : '#7dd3fc';
+        return (
+          <g transform={`translate(${SIZE / 2}, ${SIZE / 2})`}>
+            {isHu && (
+              <g className="vfx-mj-sunburst">
+                {Array.from({ length: 12 }, (_, idx) => (
+                  <polygon
+                    key={idx}
+                    points="0,0 -14,-138 14,-138"
+                    fill="rgba(251,191,36,0.22)"
+                    transform={`rotate(${idx * 30})`}
+                  />
+                ))}
+              </g>
+            )}
+            <circle r={isHu ? 102 : 76} fill="none" stroke={ringCol} strokeWidth={isHu ? 5 : 3.5} strokeDasharray={isHu ? '18 10' : '12 7'} className="vfx-mj-ring" />
+            <circle r={isHu ? 78 : 58} fill={col} opacity={0.22} className="vfx-burst" />
+            {/* Fanned Mahjong tiles behind stamp */}
+            <g className="vfx-mj-tiles">
+              {Array.from({ length: tileCount }, (_, i) => {
+                const offset = i - (tileCount - 1) / 2;
+                return (
+                  <rect
+                    key={i}
+                    x={-16}
+                    y={-28}
+                    width={32}
+                    height={44}
+                    rx={6}
+                    fill="#fffbeb"
+                    stroke={ringCol}
+                    strokeWidth={2}
+                    transform={`rotate(${offset * 14}) translate(${offset * 22}, ${Math.abs(offset) * 4 - 8})`}
+                  />
+                );
+              })}
+            </g>
+            <g className="vfx-mj-stamp">
+              <circle r={isHu ? 52 : 40} fill={fillBg} stroke={ringCol} strokeWidth={isHu ? 4.5 : 3.5} />
+              <text
+                y={isHu ? 22 : 16}
+                textAnchor="middle"
+                fontSize={isHu ? 64 : 46}
+                fontWeight="900"
+                fill={isHu ? '#fef08a' : '#ffffff'}
+                stroke="#1c1917"
+                strokeWidth={1.6}
+                fontFamily="KaiTi, STKaiti, serif"
+              >
+                {stamp}
+              </text>
+            </g>
+          </g>
+        );
+      })()}
 
       {/* Floating who-hit-whom scroll banner at top */}
       <g className="vfx-banner" transform={`translate(${SIZE / 2}, ${52})`}>

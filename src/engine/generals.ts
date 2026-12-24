@@ -2,6 +2,14 @@ import { GeneralDef, GeneralId, GeneralPack } from './types';
 
 export const GENERAL_PACKS = ['全部', '标准', '风', '火', '林', '山', '将'] as const;
 export type GeneralPackFilter = (typeof GENERAL_PACKS)[number];
+export const ALL_GENERAL_PACKS: GeneralPack[] = ['标准', '风', '火', '林', '山', '将'];
+
+export function getEnabledGeneralIds(enabledPacks?: GeneralPack[]): GeneralId[] {
+  if (!enabledPacks || enabledPacks.length === 0) return [...PLAYABLE_GENERAL_IDS];
+  const set = new Set<GeneralPack>(enabledPacks);
+  const out = PLAYABLE_GENERAL_IDS.filter((id) => set.has(GENERALS[id].pack));
+  return out.length > 0 ? out : [...PLAYABLE_GENERAL_IDS];
+}
 
 export const LIMITED_SKILL_LABEL: Record<string, string> = {
   niepan: '涅槃',

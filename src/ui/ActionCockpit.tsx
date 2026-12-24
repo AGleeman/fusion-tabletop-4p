@@ -21,6 +21,7 @@ import {
   getTingTiles,
 } from '../engine/mahjong';
 import {
+  canCardBeWuxie,
   canUseShaThisTurn,
   getBeatingCombosForPrompt,
   getEffectiveHandLimit,
@@ -31,10 +32,12 @@ import {
   getValidEndTurnStatus,
   hasAwakened,
   hasGeneral,
+  hasPendingGeneral,
   hasUsedLimited,
   hasZhangbaSha,
   isCardUsableAsSha,
   isGuicaiCard,
+  isPlayableUnoReverse,
 } from '../engine/gameEngine';
 import { MarkerBar } from './MarkerBar';
 import {
@@ -1289,13 +1292,44 @@ export const ActionCockpit: React.FC<Props> = ({
         </div>
       )}
 
+      {!isMyMainTurn &&
+        !prompt &&
+        state.turnPhase === 'action' &&
+        !me.eliminated &&
+        (() => {
+          const offRevs = me.mainHand.filter((c) => isPlayableUnoReverse(state, c));
+          if (offRevs.length === 0) return null;
+          return (
+            <div className="prompt-banner uno off-turn-uno-bar">
+              <div>
+                <strong>⇄ 回合外可插打【UNO反转】：</strong>
+                当前 UNO 色/牌面匹配，可像【无懈可击】一样在他人回合随时打出！
+              </div>
+              <div className="prompt-actions">
+                {offRevs.slice(0, 2).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="btn btn-sm btn-uno"
+                    onClick={() => onDispatch({ type: 'PLAY_UNO_CARD', seat: mySeat, cardId: c.id })}
+                  >
+                    ⇄ 打出 {c.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
       {isMyTrickReverse && (
         <div className="prompt-banner uno">
           <div>
             <strong>{prompt.canUnoReverse ? '⇄ 锦囊反制响应：' : '🛡 无懈可击响应：'}</strong>
             {SEAT_SHORT[prompt.sourceSeat]}军打出【{prompt.trickCard.name}】
             {prompt.isUnoSkip
-              ? '（将跳过你的回合）'
+              ? prompt.canUnoReverse
+                ? '（将跳过你的回合 — 可用匹配的【UNO反转】反弹或【无懈可击】抵消！）'
+                : '（将跳过你的回合）'
               : prompt.canUnoReverse
                 ? ` — 反转效果：${getReversedTrickHint(prompt.trickCard.name)}`
                 : '（群体/自身锦囊不可反转，仅可无懈可击抵消）'}
@@ -1303,7 +1337,7 @@ export const ActionCockpit: React.FC<Props> = ({
           <div className="prompt-actions">
             {prompt.canUnoReverse &&
               me.mainHand
-                .filter((c) => c.category === 'uno' && c.unoAction === 'reverse')
+                .filter((c) => isPlayableUnoReverse(state, c))
                 .slice(0, 2)
                 .map((c) => (
                   <button
@@ -1311,20 +1345,20 @@ export const ActionCockpit: React.FC<Props> = ({
                     className="btn btn-sm btn-uno"
                     onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: mySeat, reverseCardId: c.id })}
                   >
-                    ⇄ 打出 {c.name}（效果相反）
+                    ⇄ 打出 {c.name}（{prompt.isUnoSkip ? '反弹跳过' : '效果相反'}）
                   </button>
                 ))}
             {prompt.canWuxie &&
               me.mainHand
-                .filter((c) => c.name === '无懈可击')
-                .slice(0, 1)
+                .filter((c) => canCardBeWuxie(state, me, c))
+                .slice(0, 2)
                 .map((c) => (
                   <button
                     key={c.id}
                     className="btn btn-sm btn-primary"
                     onClick={() => onDispatch({ type: 'RESPOND_TRICK_REVERSE', seat: mySeat, wuxieCardId: c.id })}
                   >
-                    🛡 打出 无懈可击（抵消）
+                    🛡 {c.name === '无懈可击' ? '打出 无懈可击（抵消）' : `看破·${c.name}（抵消）`}
                   </button>
                 ))}
             <button
@@ -1932,27 +1966,31 @@ export const ActionCockpit: React.FC<Props> = ({
               { gid: 'zhonghui', skill: 'paiyi', label: '排异', tip: '觉醒【自立】后移1「权」令目标摸2牌', disabled: !hasAwakened(me, 'zili') || (me.markerPiles?.['权']?.length ?? 0) === 0 },
             ];
             return extraDefs
-              .filter((d) => hasGeneral(state, me, d.gid))
-              .map((d) => (
-                <button
-                  key={d.skill}
-                  type="button"
-                  className={`skill-btn ${d.skill === 'luanwu' ? 'limited-skill' : ''}`}
-                  disabled={!isMyMainTurn || me.leBuSiShuActive || usedArr.includes(d.skill) || Boolean(d.disabled)}
-                  title={d.tip}
-                  onClick={() => {
-                    onDispatch({
-                      type: 'USE_GENERAL_SKILL',
-                      seat: mySeat,
-                      skill: d.skill,
-                      cardIds: selectedCardIds.length > 0 ? selectedCardIds : undefined,
-                    });
-                    clearSelection();
-                  }}
-                >
-                  {d.label}
-                </button>
-              ));
+              .filter((d) => hasGeneral(state, me, d.gid) || hasPendingGeneral(state, me, d.gid))
+              .map((d) => {
+                const isPend = !hasGeneral(state, me, d.gid) && hasPendingGeneral(state, me, d.gid);
+                return (
+                  <button
+                    key={d.skill}
+                    type="button"
+                    className={`skill-btn ${d.skill === 'luanwu' ? 'limited-skill' : ''} ${isPend ? 'pending-skill' : ''}`}
+                    disabled={!isMyMainTurn || me.leBuSiShuActive || usedArr.includes(d.skill) || Boolean(d.disabled)}
+                    title={`${isPend ? '【预备武将技能·点击立即切将发动】' : ''}${d.tip}`}
+                    onClick={() => {
+                      onDispatch({
+                        type: 'USE_GENERAL_SKILL',
+                        seat: mySeat,
+                        skill: d.skill,
+                        cardIds: selectedCardIds.length > 0 ? selectedCardIds : undefined,
+                      });
+                      clearSelection();
+                    }}
+                  >
+                    {isPend ? '⚡' : ''}
+                    {d.label}
+                  </button>
+                );
+              });
           })()}
         </div>
 

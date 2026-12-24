@@ -5,6 +5,8 @@ import {
   campLocalToGlobal,
   generatePresetFormation,
   getLegalMoves,
+  getMissileEligibleTargets,
+  getMobileNonFlagNodes,
   getNonFlagNodes,
   getOutsideCampNonFlagNodes,
   getReviveEligibleNodeIds,
@@ -14,6 +16,13 @@ import {
   resolvePieceCombat,
   validateCampFormation,
 } from '../boardTopology';
+import {
+  formationToLocal,
+  localToFormation,
+  parseImportedFormation,
+  serializeFormationForExport,
+} from '../formationStorage';
+import { GENERALS, getEnabledGeneralIds } from '../generals';
 import { createMainDeck } from '../junzhengDeck';
 import { analyzeCombo, findAllProactiveCombos } from '../doudizhu';
 import { canPlayAsUno, isUnoPlayableCard } from '../uno';
@@ -27,6 +36,7 @@ import {
   getEffectiveHandLimit,
   getRemainingChessMoves,
   getRevivablePieceKinds,
+  getScoutEligibleNodeIds,
   getValidEndTurnStatus,
   hasAwakened,
   hasGeneral,
@@ -691,7 +701,9 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     s.board[myCampId] = { id: 'my_camp_p', owner: 0, kind: 'company', revealed: true };
     const eastOut = getTrickEligibleTargets(s.board, 1)[0];
     const duel = makeCard('d_1', '决斗', 'spade', 1, { category: 'trick' });
-    const rev = makeCard('r_1', 'UNO反转', 'uno', 0, { unoColor: 'red', unoAction: 'reverse' });
+    const rev = makeCard('r_1', 'UNO反转', 'uno', 0, { category: 'uno', unoColor: 'red', unoAction: 'reverse' });
+    s.unoTopCard = null;
+    s.unoActiveColor = 'red';
     s.players[0].mainHand = [duel, makeCard('keep_s', '闪', 'club', 2)];
     s.players[1].mainHand = [rev];
     s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: duel.id, targetSeat: 1, sourceNodeId: myCampId, targetNodeId: eastOut });
@@ -1610,23 +1622,36 @@ describe('Flag Dying Rescue (濒死求桃/酒) & Mahjong 碰/杠/杠上开花 Fi
     expect(s.board[flagId]?.id).toBe('s0_flag');
     expect(s.board[atkId]).toBeNull();
 
-    // 3. Missile hitting revealed flag triggers FLAG_DYING_RESCUE; saving intercepts missile, declining eliminates player!
-    s.players[0].mainHand = [makeCard('s_p_miss', '桃', 'heart', 6), sKeep];
-    s.players[2].mainHand = [];
+    // 3. Missiles CANNOT target flags (even revealed) or pieces inside camps!
+    const southCampId = TOPOLOGY.campNodesBySeat[0].find((n) => n.kind === 'camp')!.id;
+    s.board[southCampId] = { id: 's0_camp_safe', owner: 0, kind: 'platoon', revealed: true };
     s.pendingPrompt = { kind: 'MISSILE_TARGET', queue: [1], sourceReason: '血流胡牌' };
-    s = dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 1, targetNodeId: flagId });
-    expect(s.pendingPrompt?.kind).toBe('FLAG_DYING_RESCUE');
-    s = dispatchAction(s, { type: 'RESPOND_FLAG_DYING', seat: 0, save: true, cardId: 's_p_miss' });
-    expect(s.board[flagId]?.id).toBe('s0_flag');
-    expect(s.players[0].eliminated).toBe(false);
+    const missileTargets = getMissileEligibleTargets(s.board, 1);
+    expect(missileTargets).not.toContain(flagId);
+    expect(missileTargets).not.toContain(southCampId);
+    expect(dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 1, targetNodeId: flagId })).toBe(s);
+    expect(dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 1, targetNodeId: southCampId })).toBe(s);
+    expect(s.pendingPrompt?.kind).toBe('MISSILE_TARGET');
+    s.pendingPrompt = null;
 
+    // 4. Declining FLAG_DYING_RESCUE from an adjacent enemy chess attack eliminates Seat 0 and clears flag!
+    s.currentSeat = 1;
+    s.turnPhase = 'action';
+    s.turnFlags.movedPiece = false;
+    s.turnFlags.baseMovesUsed = 0;
+    s.turnFlags.playedShaCount = 0;
+    s.board[atkId] = { id: 'e1_final', owner: 1, kind: 'corps', revealed: true };
+    const eSha3 = makeCard('f_sha3', '杀', 'heart', 9);
+    s.players[1].mainHand = [eSha3, eKeep];
     s.players[0].mainHand = [makeCard('s_p_decl', '桃', 'heart', 7), sKeep];
-    s.pendingPrompt = { kind: 'MISSILE_TARGET', queue: [1], sourceReason: '炸弹空袭' };
-    s = dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 1, targetNodeId: flagId });
+    s.players[2].mainHand = [];
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 1, fromId: atkId, toId: flagId, shaCardId: eSha3.id });
+    s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 0, accept: true });
     expect(s.pendingPrompt?.kind).toBe('FLAG_DYING_RESCUE');
     s = dispatchAction(s, { type: 'RESPOND_FLAG_DYING', seat: 0, save: false });
     expect(s.players[0].eliminated).toBe(true);
-    expect(s.board[flagId]).toBeNull();
+    expect(s.board[flagId]?.owner).toBe(1);
+    expect(s.board[flagId]?.id).toBe('e1_final');
   });
 
   it('handles 明杠 replacement draw + 杠上开花, 碰 discard claiming, and 自摸 removing exact lastDrawnMahjongTileId', () => {
@@ -1979,10 +2004,12 @@ describe('Player-Chosen Card Selections & Non-Random Effects (4P)', () => {
       s = dispatchAction(s, { type: 'PASS_DDZ', seat: s.pendingPrompt.chain.pendingSeat });
     }
     expect(s.pendingPrompt?.kind).toBe('SCOUT_PIECE_PICK');
-    const enemyHidden = Object.entries(s.board)
-      .filter(([, p]) => p && (p.owner === 1 || p.owner === 3) && !p.revealed && p.kind !== 'flag')
-      .slice(0, 2)
-      .map(([id]) => id);
+    const enemyHidden = getScoutEligibleNodeIds(s.board, 0).slice(0, 2);
+    const eastHqs = TOPOLOGY.campNodesBySeat[1].filter((n) => n.kind === 'hq').map((n) => n.id);
+    expect(eastHqs.length).toBe(2);
+    for (const hqId of eastHqs) {
+      expect(getScoutEligibleNodeIds(s.board, 0)).not.toContain(hqId);
+    }
     s = dispatchAction(s, { type: 'PICK_SCOUT_PIECE', seat: 0, targetNodeId: enemyHidden[0] });
     expect(s.board[enemyHidden[0]]?.revealed).toBe(true);
     expect(s.pendingPrompt?.kind).toBe('SCOUT_PIECE_PICK');
@@ -2462,5 +2489,247 @@ describe('风火林山 + 钟会 + 太阳神5牌观星 + 限定/觉醒技 (4P)', 
       steps += 1;
     }
     expect(steps).toBeGreaterThan(20);
+  });
+});
+
+describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mahjong VFX & UNO Reverse (4P)', () => {
+  it('excludes all flags (revealed/unrevealed), BOTH HQs, and camp pieces across 1st & 2nd+ 4P missiles and scout/mobile targeting', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5001),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5001,
+    });
+    const eastHqs = TOPOLOGY.campNodesBySeat[1].filter((n) => n.kind === 'hq').map((n) => n.id);
+    expect(eastHqs.length).toBe(2);
+    const eastFlagId = Object.keys(s.board).find((id) => s.board[id]?.owner === 1 && s.board[id]?.kind === 'flag')!;
+    const eastOtherHqId = eastHqs.find((id) => id !== eastFlagId)!;
+    const eastCampId = TOPOLOGY.campNodesBySeat[1].find((n) => n.kind === 'camp')!.id;
+    const eastOutsideId = getOutsideCampNonFlagNodes(s.board, 1)[0];
+    const eastCommanderId = Object.keys(s.board).find((id) => s.board[id]?.owner === 1 && s.board[id]?.kind === 'commander')!;
+    s.board[eastCampId] = { id: 'e_in_camp', owner: 1, kind: 'engineer', revealed: true };
+    s.board[eastOtherHqId] = { id: 'e_other_hq', owner: 1, kind: 'platoon', revealed: false };
+
+    // Both HQs strictly excluded from scout, missile, and mobile-node lists
+    const scouts = getScoutEligibleNodeIds(s.board, 0);
+    const mobiles = getMobileNonFlagNodes(s.board, 1);
+    const targets1 = getMissileEligibleTargets(s.board, 0);
+    for (const hqId of eastHqs) {
+      expect(scouts).not.toContain(hqId);
+      expect(mobiles).not.toContain(hqId);
+      expect(targets1).not.toContain(hqId);
+    }
+    expect(targets1).not.toContain(eastCampId);
+    expect(targets1).toContain(eastOutsideId);
+
+    // Multi-shot sequence: Missile #1 destroys East commander -> flag revealed -> Missile #2 STILL excludes revealed flag & both HQs & camp!
+    s.pendingPrompt = { kind: 'MISSILE_TARGET', queue: [0, 0], sourceReason: '血流双响' };
+    s = dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 0, targetNodeId: eastCommanderId });
+    expect(s.board[eastFlagId]?.revealed).toBe(true);
+    expect(s.players[1].flagRevealed).toBe(true);
+    expect(s.pendingPrompt?.kind).toBe('MISSILE_TARGET');
+
+    const targets2 = getMissileEligibleTargets(s.board, 0);
+    expect(targets2).not.toContain(eastFlagId);
+    expect(targets2).not.toContain(eastOtherHqId);
+    expect(targets2).not.toContain(eastCampId);
+    expect(dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 0, targetNodeId: eastFlagId })).toBe(s);
+    expect(dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 0, targetNodeId: eastOtherHqId })).toBe(s);
+    expect(dispatchAction(s, { type: 'LAUNCH_MISSILE', seat: 0, targetNodeId: eastCampId })).toBe(s);
+  });
+
+  it('filters general pools, benches, and zuoci avatar strictly to enabledPacks: ["标准"] (4P)', () => {
+    const stdIds = new Set(getEnabledGeneralIds(['标准']));
+    expect(stdIds.size).toBe(12);
+    for (const id of stdIds) {
+      expect(GENERALS[id].pack).toBe('标准');
+    }
+    const s = createInitialState({
+      enableGenerals: true,
+      enabledPacks: ['标准'],
+      formationMode: true,
+      playerGeneral: 'zuoci', // disabled pack -> should fall back to standard
+      southFormation: generatePresetFormation(0, 'balanced', 5002),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5002,
+    });
+    for (const p of s.players) {
+      expect(stdIds.has(p.generalId)).toBe(true);
+      if (p.generalBench) {
+        expect(p.generalBench.every((gid) => stdIds.has(gid))).toBe(true);
+      }
+      if (p.zuociAvatarGeneralId) {
+        expect(stdIds.has(p.zuociAvatarGeneralId)).toBe(true);
+      }
+    }
+  });
+
+  it('round-trips custom formations across 4P/2P coordinates and validates JSON import/export', () => {
+    const fm4P = generatePresetFormation(0, 'balanced', 5003);
+    const local4P = formationToLocal(fm4P, 0, '4p');
+    const restored4P = localToFormation(local4P, 0, '4p');
+    expect(restored4P).toEqual(fm4P);
+
+    const exported = serializeFormationForExport('测试铁桶阵', local4P);
+    const parsed = parseImportedFormation(exported);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.name).toBe('测试铁桶阵');
+      expect(parsed.cells).toEqual(local4P);
+      // Cross-mode load into 2P South board
+      const restored2P = localToFormation(parsed.cells, 0, '2p');
+      expect(Object.keys(restored2P).length).toBe(25);
+    }
+
+    expect(parseImportedFormation('not-json').ok).toBe(false);
+    expect(parseImportedFormation(JSON.stringify({ '0,0': 'flag' })).ok).toBe(false);
+    const badFlag = { ...local4P };
+    const flagKey = Object.keys(badFlag).find((k) => badFlag[k] === 'flag')!;
+    badFlag[flagKey] = 'engineer';
+    badFlag['0,0'] = 'flag';
+    expect(parseImportedFormation(JSON.stringify({ cells: badFlag })).ok).toBe(false);
+  });
+
+  it('emits mj_peng, mj_gang, and mj_hu VFX events on Mahjong claims & zimo Hu (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5004),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5004,
+    });
+    s.players.forEach((p) => { p.dingque = 'wan'; p.hasHu = false; });
+
+    // 1. 碰 -> mj_peng
+    s.players[0].mahjongHand = [makeTile('v_d1', 'tong', 5), makeTile('v_k1', 'tiao', 9)];
+    s.players[1].mahjongHand = [makeTile('vp1', 'tong', 5), makeTile('vp2', 'tong', 5), makeTile('vp3', 'tiao', 2)];
+    s.players[2].mahjongHand = [makeTile('v2_x', 'wan', 2)];
+    s.players[3].mahjongHand = [makeTile('v3_x', 'wan', 3)];
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s.players[0].mainHand = [];
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: 'v_d1' });
+    expect(s.pendingPrompt?.kind).toBe('MAHJONG_CLAIM');
+    s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: 1, decision: 'peng' });
+    expect(s.lastEffect?.kind).toBe('mj_peng');
+
+    // 2. 暗杠 -> mj_gang
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    s.players[0].mahjongHand = [
+      makeTile('ag1', 'tiao', 7), makeTile('ag2', 'tiao', 7), makeTile('ag3', 'tiao', 7), makeTile('ag4', 'tiao', 7),
+      makeTile('ag5', 'tong', 2),
+    ];
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'an_gang', tileKey: 'tiao_7' });
+    expect(s.lastEffect?.kind).toBe('mj_gang');
+
+    // 3. 自摸胡 -> mj_hu
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    s.players[0].mahjongMelds = [];
+    s.players[0].mahjongHand = [
+      makeTile('hu1', 'tiao', 1), makeTile('hu2', 'tiao', 1), makeTile('hu3', 'tiao', 1),
+      makeTile('hu4', 'tiao', 2), makeTile('hu5', 'tiao', 2), makeTile('hu6', 'tiao', 2),
+      makeTile('hu7', 'tiao', 3), makeTile('hu8', 'tiao', 3), makeTile('hu9', 'tiao', 3),
+      makeTile('hu10', 'tong', 4), makeTile('hu11', 'tong', 4), makeTile('hu12', 'tong', 4),
+      makeTile('hu13', 'tong', 9), makeTile('hu14', 'tong', 9),
+    ];
+    s.players[0].lastDrawnMahjongTileId = 'hu14';
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.lastEffect?.kind).toBe('mj_hu');
+  });
+
+  it('enforces canPlayAsUno on UNO Reverse, reverses 过河拆桥/顺手牵羊/借刀(weaponless)/UNO跳过, and allows off-turn Reverse (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5005),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5005,
+    });
+    s.players.forEach((p) => { p.isBot = false; p.mainHand = []; p.equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null }; });
+    s.unoTopCard = makeCard('u_top_b', '蓝 5', 'spade', 5, { category: 'uno', unoColor: 'blue', unoNumber: 5 });
+    s.unoActiveColor = 'blue';
+
+    // 1. Mismatched red Reverse does NOT trigger SGS_TRICK_REVERSE and cannot be played off-turn
+    const redRev = makeCard('r_rev_bad', 'UNO反转', 'uno', 0, { category: 'uno', unoColor: 'red', unoAction: 'reverse' });
+    const chai = makeCard('t_chai', '过河拆桥', 'spade', 3, { category: 'trick' });
+    s.players[0].mainHand = [chai, makeCard('keep0', '闪', 'heart', 2)];
+    s.players[1].mainHand = [redRev];
+    expect(dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 1, cardId: redRev.id })).toBe(s);
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: chai.id, targetSeat: 1 });
+    expect(s.pendingPrompt?.kind).not.toBe('SGS_TRICK_REVERSE');
+
+    // 2. Matching blue Reverse reverses 过河拆桥 -> Seat 1 gets TRICK_ZONE_PICK against Seat 0
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    const blueRev1 = makeCard('b_rev1', 'UNO反转', 'uno', 0, { category: 'uno', unoColor: 'blue', unoAction: 'reverse' });
+    const chai2 = makeCard('t_chai2', '过河拆桥', 'spade', 4, { category: 'trick' });
+    const keep0b = makeCard('keep0b', '桃', 'heart', 6);
+    s.players[0].mainHand = [chai2, keep0b];
+    s.players[1].mainHand = [blueRev1];
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: chai2.id, targetSeat: 1 });
+    expect(s.pendingPrompt?.kind).toBe('SGS_TRICK_REVERSE');
+    s = dispatchAction(s, { type: 'RESPOND_TRICK_REVERSE', seat: 1, reverseCardId: blueRev1.id });
+    expect(s.pendingPrompt?.kind).toBe('TRICK_ZONE_PICK');
+    if (s.pendingPrompt?.kind === 'TRICK_ZONE_PICK') {
+      expect(s.pendingPrompt.casterSeat).toBe(1);
+      expect(s.pendingPrompt.targetSeat).toBe(0);
+    }
+
+    // 3. Reversing weaponless 借刀杀人 falls back to dismantling 1 card from original caster
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    const jiedao = makeCard('t_jd', '借刀杀人', 'club', 12, { category: 'trick' });
+    const blueRev2 = makeCard('b_rev2', 'UNO反转', 'uno', 0, { category: 'uno', unoColor: 'blue', unoAction: 'reverse' });
+    s.players[0].mainHand = [jiedao, makeCard('s0_lose', '闪', 'diamond', 2)];
+    s.players[0].equipment.weapon = null;
+    s.players[1].equipment.weapon = makeCard('wp1', '诸葛连弩', 'club', 1, { category: 'weapon' });
+    s.players[1].mainHand = [blueRev2];
+    const e1Node = getOutsideCampNonFlagNodes(s.board, 1)[0];
+    const s0Node = getOutsideCampNonFlagNodes(s.board, 0)[0];
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: jiedao.id, targetSeat: 1, sourceNodeId: e1Node, targetNodeId: s0Node });
+    expect(s.pendingPrompt?.kind).toBe('SGS_TRICK_REVERSE');
+    s = dispatchAction(s, { type: 'RESPOND_TRICK_REVERSE', seat: 1, reverseCardId: blueRev2.id });
+    expect(s.pendingPrompt?.kind).toBe('TRICK_ZONE_PICK');
+    if (s.pendingPrompt?.kind === 'TRICK_ZONE_PICK') {
+      expect(s.pendingPrompt.trickName).toBe('过河拆桥');
+      expect(s.pendingPrompt.casterSeat).toBe(1);
+      expect(s.pendingPrompt.targetSeat).toBe(0);
+    }
+
+    // 4. Reversing UNO 跳过 bounces skip onto original caster
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    s.skipSeats = [];
+    const skipCard = makeCard('u_skip', '蓝 跳过', 'uno', 0, { category: 'uno', unoColor: 'blue', unoAction: 'skip' });
+    const blueRev3 = makeCard('b_rev3', 'UNO反转', 'uno', 0, { category: 'uno', unoColor: 'blue', unoAction: 'reverse' });
+    s.players[0].mainHand = [skipCard];
+    s.players[1].mainHand = [blueRev3];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: skipCard.id });
+    expect(s.pendingPrompt?.kind).toBe('SGS_TRICK_REVERSE');
+    s = dispatchAction(s, { type: 'RESPOND_TRICK_REVERSE', seat: 1, reverseCardId: blueRev3.id });
+    expect(s.skipSeats).toContain(0);
+
+    // 5. Proactive off-turn PLAY_UNO_CARD with matching Reverse flips turnDirection & emits uno_reverse
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s.turnPhase = 'action';
+    s.turnDirection = 1;
+    const blueRevOff = makeCard('b_rev_off', 'UNO反转', 'uno', 0, { category: 'uno', unoColor: 'blue', unoAction: 'reverse' });
+    s.players[2].mainHand = [blueRevOff];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 2, cardId: blueRevOff.id });
+    expect(s.turnDirection).toBe(-1);
+    expect(s.lastEffect?.kind).toBe('uno_reverse');
   });
 });

@@ -11,6 +11,7 @@ import {
   GameAction,
   GameState,
   GeneralId,
+  GeneralPack,
   PieceKind,
   SEAT_SHORT,
   Seat,
@@ -56,6 +57,7 @@ export interface RoomLobbyState {
   isPublic: boolean;
   preset: RoomPresetKey;
   enableGenerals: boolean;
+  enabledPacks?: GeneralPack[];
   slots: [RoomSeatSlot, RoomSeatSlot, RoomSeatSlot, RoomSeatSlot];
   started: boolean;
   savedMatch?: SavedRoomSummary;

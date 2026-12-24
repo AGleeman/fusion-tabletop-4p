@@ -11,6 +11,7 @@ import {
   GameAction,
   GameState,
   GeneralId,
+  GeneralPack,
   PieceKind,
   SEAT_SHORT,
   Seat,
@@ -53,6 +54,7 @@ export interface RoomLobbyState {
   isPublic: boolean;
   preset: RoomPresetKey;
   enableGenerals: boolean;
+  enabledPacks?: GeneralPack[];
   formationMode?: boolean;
   dualGenerals?: boolean;
   benchMode?: 'all12' | 'split6';

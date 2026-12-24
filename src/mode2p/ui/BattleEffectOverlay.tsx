@@ -62,8 +62,13 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
     wine: '#d97706',
     trick: '#b45309',
     uno_reverse: '#7c3aed',
+    mj_chi: '#10b981',
+    mj_peng: '#0ea5e9',
+    mj_gang: '#a855f7',
+    mj_hu: '#f59e0b',
   };
   const col = colorMap[effectiveKind];
+  const isMahjongVfx = effectiveKind.startsWith('mj_');
 
   const buildBolt = (sx: number, sy: number, ex: number, ey: number, amp = 18, seed = 1) => {
     const dx = ex - sx;
@@ -126,7 +131,7 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
         </linearGradient>
       </defs>
 
-      {!isSelf && effectiveKind !== 'thunder_sha' && effectiveKind !== 'duel' && (
+      {!isSelf && !isMahjongVfx && effectiveKind !== 'thunder_sha' && effectiveKind !== 'duel' && (
         <g>
           <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={col} strokeWidth={7} strokeOpacity={0.32} strokeLinecap="round" className="vfx-beam" />
           <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={effectiveKind === 'shan' ? '#a7f3d0' : '#fef08a'} strokeWidth={2.2} strokeLinecap="round" strokeDasharray="14 8" markerEnd={`url(#arrow_${active.id})`} className="vfx-beam" />
@@ -277,6 +282,68 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
           </g>
         </g>
       )}
+
+      {(effectiveKind === 'mj_chi' || effectiveKind === 'mj_peng' || effectiveKind === 'mj_gang' || effectiveKind === 'mj_hu') && (() => {
+        const isHu = effectiveKind === 'mj_hu';
+        const isGang = effectiveKind === 'mj_gang';
+        const isChi = effectiveKind === 'mj_chi';
+        const stamp = isHu ? '胡' : isGang ? '杠' : isChi ? '吃' : '碰';
+        const tileCount = isHu ? 5 : isGang ? 4 : 3;
+        const fillBg = isHu ? 'rgba(153,27,27,0.94)' : isGang ? 'rgba(88,28,135,0.94)' : isChi ? 'rgba(6,78,59,0.94)' : 'rgba(7,89,133,0.94)';
+        const ringCol = isHu ? '#fde047' : isGang ? '#e879f9' : isChi ? '#6ee7b7' : '#7dd3fc';
+        return (
+          <g transform={`translate(${VIEW_W / 2}, ${VIEW_H / 2})`}>
+            {isHu && (
+              <g className="vfx-mj-sunburst">
+                {Array.from({ length: 12 }, (_, idx) => (
+                  <polygon
+                    key={idx}
+                    points="0,0 -11,-108 11,-108"
+                    fill="rgba(251,191,36,0.24)"
+                    transform={`rotate(${idx * 30})`}
+                  />
+                ))}
+              </g>
+            )}
+            <circle r={isHu ? 78 : 58} fill="none" stroke={ringCol} strokeWidth={isHu ? 4 : 3} strokeDasharray={isHu ? '14 8' : '10 6'} className="vfx-mj-ring" />
+            <circle r={isHu ? 60 : 44} fill={col} opacity={0.22} className="vfx-burst" />
+            <g className="vfx-mj-tiles">
+              {Array.from({ length: tileCount }, (_, i) => {
+                const offset = i - (tileCount - 1) / 2;
+                return (
+                  <rect
+                    key={i}
+                    x={-13}
+                    y={-22}
+                    width={26}
+                    height={36}
+                    rx={5}
+                    fill="#fffbeb"
+                    stroke={ringCol}
+                    strokeWidth={1.8}
+                    transform={`rotate(${offset * 14}) translate(${offset * 18}, ${Math.abs(offset) * 3 - 6})`}
+                  />
+                );
+              })}
+            </g>
+            <g className="vfx-mj-stamp">
+              <circle r={isHu ? 40 : 32} fill={fillBg} stroke={ringCol} strokeWidth={isHu ? 3.8 : 3} />
+              <text
+                y={isHu ? 17 : 13}
+                textAnchor="middle"
+                fontSize={isHu ? 48 : 36}
+                fontWeight="900"
+                fill={isHu ? '#fef08a' : '#ffffff'}
+                stroke="#1c1917"
+                strokeWidth={1.4}
+                fontFamily="KaiTi, STKaiti, serif"
+              >
+                {stamp}
+              </text>
+            </g>
+          </g>
+        );
+      })()}
 
       <g transform={`translate(${VIEW_W / 2}, 26)`}>
         <rect x={-130} y={-14} width={260} height={28} rx={14} fill="rgba(18,12,10,0.9)" stroke={col} strokeWidth={1.8} />

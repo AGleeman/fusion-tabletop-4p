@@ -5,6 +5,7 @@ import {
   GameConfig,
   GameState,
   GeneralId,
+  GeneralPack,
   LogCategory,
   MahjongSuit,
   PIECE_META,
@@ -918,6 +919,7 @@ export const App: React.FC = () => {
         isPublic: boolean;
         preset: RoomPresetKey;
         enableGenerals: boolean;
+        enabledPacks?: GeneralPack[];
       },
       savedMatch?: RoomLobbyState['savedMatch'],
       savedState?: GameState
@@ -935,6 +937,7 @@ export const App: React.FC = () => {
         isPublic: opts.isPublic,
         preset: opts.preset,
         enableGenerals: opts.enableGenerals,
+        enabledPacks: opts.enabledPacks,
         slots: createPresetSlots(opts.nickname, tempHostId, opts.preset),
         started: false,
         savedMatch,
@@ -1286,6 +1289,7 @@ export const App: React.FC = () => {
     } else {
       const config: GameConfig = {
         enableGenerals: cur.enableGenerals,
+        enabledPacks: cur.enabledPacks,
         playerGeneral: cur.slots[hostSeat].generalId,
         southFormation: cur.slots[0].formation ?? generatePresetFormation(0, 'balanced', 2026),
         seatBots,
@@ -1803,6 +1807,11 @@ export const App: React.FC = () => {
           onRefreshLobby={() => lobbyDirRef.current?.refresh()}
           onApplyPreset={handleApplyPreset}
           onToggleLobbyGenerals={handleToggleLobbyGenerals}
+          onUpdateLobbyPacks={(packs) => {
+            const cur = lobbyRef.current;
+            if (!cur || netRoleRef.current !== 'host') return;
+            syncLobbyToGuests({ ...cur, enabledPacks: packs });
+          }}
           onClaimSeat={handleClaimSeat}
           onSetSeatAi={handleSetSeatAi}
           onKickSeat={handleKickSeat}
@@ -1826,6 +1835,19 @@ export const App: React.FC = () => {
         <div className="game-layout">
           <header className="top-bar">
             <div className="top-title">
+              <button
+                type="button"
+                className="btn btn-sm btn-exit-lobby"
+                onClick={() => {
+                  const ended = gameState.phase === 'ended';
+                  handleLeaveRoom(true, ended);
+                  setGameState(null);
+                  setOpeningStep('none');
+                }}
+                title="退出当前对局并返回大厅"
+              >
+                🚪 返回大厅
+              </button>
               <strong className="top-brand-title">五合一终极牌桌</strong>
               {gameState.turn === 0 ? (
                 <span className="turn-chip">🎲 开局掷骰定先手中</span>

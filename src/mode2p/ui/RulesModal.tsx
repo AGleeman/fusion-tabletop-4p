@@ -30,7 +30,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
             <ul>
               <li>仅保留 <strong>万 1–6 + 条 1–6（共 48 张，无筒子、无需定缺）</strong>，起手 <strong>7 张牌</strong>，8 张即可胡牌（2 副面子 + 1 对将）！</li>
               <li>牌墙摸空后触发 <strong>流局重开</strong>：全员重新洗牌发牌，右上角 <strong>摸牌计数自动重置</strong>（保留累计胡牌番数与战绩）。</li>
-              <li>仍采用血流规则与回合结束必打 1 张麻将，胡牌发射 1~2 枚导弹。</li>
+              <li>仍采用血流规则与回合结束必打 1 张麻将，胡牌发射 1~2 枚导弹（仅可摧毁敌方<strong>大本营与行营外</strong>的<strong>非军旗</strong>棋子——第1发及后续任意发、亮旗后均不可攻击军旗、两个大本营及行营内棋子）；<strong>侦察暗棋</strong>对两个大本营一视同仁（均不可侦察，不泄露旗位）。</li>
             </ul>
           </section>
           <section>

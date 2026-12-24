@@ -3,6 +3,7 @@ import {
   FormationStyle,
   GameConfig,
   GeneralId,
+  GeneralPack,
   PIECE_META,
   PieceKind,
   SEAT_SHORT,
@@ -14,7 +15,17 @@ import {
   nodeId,
   validateCampFormation,
 } from '../engine/boardTopology';
-import { GENERAL_PACKS, GENERAL_PACK_COLOR, GeneralPackFilter, GENERALS, PLAYABLE_GENERAL_IDS } from '../engine/generals';
+import { ALL_GENERAL_PACKS, GENERAL_PACKS, GENERAL_PACK_COLOR, GeneralPackFilter, GENERALS, getEnabledGeneralIds, PLAYABLE_GENERAL_IDS } from '../engine/generals';
+import {
+  SavedFormationEntry,
+  deleteFormationPreset,
+  formationToLocal,
+  loadSavedFormations,
+  localToFormation,
+  parseImportedFormation,
+  saveFormationPreset,
+  serializeFormationForExport,
+} from '../../engine/formationStorage';
 import {
   ROOM_PRESET_LABELS,
   RoomLobbyState,
@@ -47,12 +58,14 @@ interface Props {
     isPublic: boolean;
     preset: RoomPresetKey;
     enableGenerals: boolean;
+    enabledPacks?: GeneralPack[];
   }) => void;
   onJoinRoom: (roomCode: string, nickname: string) => void;
   onLeaveRoom: () => void;
   onRefreshLobby: () => void;
   onApplyPreset: (preset: RoomPresetKey) => void;
   onToggleLobbyGenerals: (enabled: boolean) => void;
+  onUpdateLobbyPacks?: (packs: GeneralPack[]) => void;
   onClaimSeat: (seat: Seat) => void;
   onSetSeatAi: (seat: Seat, asAi: boolean) => void;
   onKickSeat: (seat: Seat) => void;
@@ -88,6 +101,7 @@ export const SetupScreen: React.FC<Props> = ({
   onRefreshLobby,
   onApplyPreset,
   onToggleLobbyGenerals,
+  onUpdateLobbyPacks,
   onClaimSeat,
   onSetSeatAi,
   onKickSeat,
@@ -127,6 +141,40 @@ export const SetupScreen: React.FC<Props> = ({
   const [lobbyGeneral, setLobbyGeneral] = useState<GeneralId>('zhangfei');
   const [lastSeatSynced, setLastSeatSynced] = useState<Seat | null>(null);
   const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
+  const [enabledPacks, setEnabledPacks] = useState<GeneralPack[]>([...ALL_GENERAL_PACKS]);
+  const [savedFormations, setSavedFormations] = useState<SavedFormationEntry[]>(() => loadSavedFormations());
+  const [formationSaveName, setFormationSaveName] = useState('');
+  const [formationIoMsg, setFormationIoMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [showPasteImport, setShowPasteImport] = useState(false);
+  const [pasteImportText, setPasteImportText] = useState('');
+
+  const effectiveEnabledPacks: GeneralPack[] =
+    modeTab === 'lobby' && lobbyState?.enabledPacks && lobbyState.enabledPacks.length > 0
+      ? lobbyState.enabledPacks
+      : enabledPacks;
+  const enabledGeneralIds = useMemo(
+    () => getEnabledGeneralIds(effectiveEnabledPacks),
+    [effectiveEnabledPacks]
+  );
+  const applyPacksChange = (next: GeneralPack[]) => {
+    if (next.length === 0) return;
+    if (modeTab === 'lobby' && lobbyState) {
+      if (netRole === 'host') onUpdateLobbyPacks?.(next);
+    } else {
+      setEnabledPacks(next);
+      const allowed = getEnabledGeneralIds(next);
+      if (!allowed.includes(playerGeneral)) setPlayerGeneral(allowed[0]);
+      if (packFilter !== '全部' && !next.includes(packFilter)) setPackFilter('全部');
+    }
+  };
+  const togglePack = (pk: GeneralPack) => {
+    if (effectiveEnabledPacks.includes(pk)) {
+      if (effectiveEnabledPacks.length <= 1) return;
+      applyPacksChange(effectiveEnabledPacks.filter((x) => x !== pk));
+    } else {
+      applyPacksChange([...effectiveEnabledPacks, pk]);
+    }
+  };
 
   useEffect(() => {
     try { localStorage.setItem('ft_nickname', nickname); } catch { /* ignore */ }
@@ -241,6 +289,160 @@ export const SetupScreen: React.FC<Props> = ({
         <button className="btn btn-sm" onClick={() => applyPresetFormation('defensive')}>铁桶防守阵</button>
         <button className="btn btn-sm" onClick={() => applyPresetFormation('random')}>随机合法阵</button>
       </div>
+      <div className="formation-io-bar">
+        <div className="fm-io-row">
+          <input
+            type="text"
+            className="text-input fm-name-input"
+            placeholder="输入布局名称"
+            value={formationSaveName}
+            maxLength={24}
+            onChange={(e) => setFormationSaveName(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm btn-gold"
+            disabled={!validation.valid}
+            onClick={() => {
+              const cells = formationToLocal(currentFormation, activeEditSeat, '2p');
+              const next = saveFormationPreset(formationSaveName, cells);
+              setSavedFormations(next);
+              setFormationIoMsg({ kind: 'ok', text: `已保存布局「${next[0]?.name}」` });
+              setFormationSaveName('');
+            }}
+          >
+            💾 保存
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!validation.valid}
+            onClick={() => {
+              const cells = formationToLocal(currentFormation, activeEditSeat, '2p');
+              const json = serializeFormationForExport(formationSaveName || '我的2P军棋布局', cells);
+              const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `${(formationSaveName || 'junqi-formation').trim()}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+              navigator.clipboard?.writeText(json).catch(() => {});
+              setFormationIoMsg({ kind: 'ok', text: '已导出 JSON 文件' });
+            }}
+          >
+            📤 导出
+          </button>
+          <label className="btn btn-sm fm-import-label">
+            📥 导入
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const res = parseImportedFormation(String(reader.result ?? ''));
+                  if (!res.ok) {
+                    setFormationIoMsg({ kind: 'err', text: res.error });
+                    return;
+                  }
+                  const mapped = localToFormation(res.cells, activeEditSeat, '2p');
+                  if (modeTab === 'lobby' && lobbyState) {
+                    setLobbyFormation(mapped);
+                    onUpdateMyLobbySetup(mapped, lobbyGeneral);
+                  } else {
+                    setFormation(mapped);
+                  }
+                  setSavedFormations(saveFormationPreset(res.name, res.cells));
+                  setFormationIoMsg({ kind: 'ok', text: `已导入「${res.name}」` });
+                };
+                reader.readAsText(file);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className={`btn btn-sm ${showPasteImport ? 'btn-primary' : ''}`}
+            onClick={() => setShowPasteImport((v) => !v)}
+          >
+            📋 粘贴
+          </button>
+        </div>
+        {showPasteImport && (
+          <div className="fm-paste-box">
+            <textarea
+              className="fm-paste-area"
+              rows={3}
+              placeholder="在此粘贴导出的布局 JSON 文本..."
+              value={pasteImportText}
+              onChange={(e) => setPasteImportText(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={() => {
+                const res = parseImportedFormation(pasteImportText);
+                if (!res.ok) {
+                  setFormationIoMsg({ kind: 'err', text: res.error });
+                  return;
+                }
+                const mapped = localToFormation(res.cells, activeEditSeat, '2p');
+                if (modeTab === 'lobby' && lobbyState) {
+                  setLobbyFormation(mapped);
+                  onUpdateMyLobbySetup(mapped, lobbyGeneral);
+                } else {
+                  setFormation(mapped);
+                }
+                setSavedFormations(saveFormationPreset(res.name, res.cells));
+                setPasteImportText('');
+                setShowPasteImport(false);
+                setFormationIoMsg({ kind: 'ok', text: `已导入「${res.name}」` });
+              }}
+            >
+              ✓ 确认导入
+            </button>
+          </div>
+        )}
+        {savedFormations.length > 0 && (
+          <div className="fm-saved-list">
+            {savedFormations.map((entry) => (
+              <span key={entry.id} className="fm-saved-chip">
+                <button
+                  type="button"
+                  className="fm-saved-load"
+                  onClick={() => {
+                    const mapped = localToFormation(entry.cells, activeEditSeat, '2p');
+                    if (modeTab === 'lobby' && lobbyState) {
+                      setLobbyFormation(mapped);
+                      onUpdateMyLobbySetup(mapped, lobbyGeneral);
+                    } else {
+                      setFormation(mapped);
+                    }
+                    setFormationIoMsg({ kind: 'ok', text: `已载入「${entry.name}」` });
+                  }}
+                >
+                  {entry.name}
+                </button>
+                <button
+                  type="button"
+                  className="fm-saved-del"
+                  title="删除此布局"
+                  onClick={() => setSavedFormations(deleteFormationPreset(entry.id))}
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {formationIoMsg && (
+          <div className={`fm-io-msg ${formationIoMsg.kind}`}>{formationIoMsg.text}</div>
+        )}
+      </div>
       <div className="formation-grid">
         {Array.from({ length: 6 }, (_, lr) =>
           Array.from({ length: 5 }, (_, lc) => {
@@ -264,7 +466,7 @@ export const SetupScreen: React.FC<Props> = ({
       </div>
       <p className="hint-text">军旗须在大本营 · 地雷须在后两排 · 炸弹不可放第一排 · 行营留空</p>
       <div className="dingque-box">
-        <span className="dq-label">⚡ 2人极速麻将：仅万/条（72 张），起手 10 张，无需定缺，11 张直接胡牌发射导弹！</span>
+        <span className="dq-label">⚡ 2人极速麻将：仅万1~6 + 条1~6（48 张），起手 7 张，无需定缺，8 张直接胡牌发射导弹！</span>
       </div>
     </div>
   );
@@ -296,8 +498,32 @@ export const SetupScreen: React.FC<Props> = ({
                 👑 双方武将不可重复；开局掷骰后还会自动分配完全互斥的武将池，确保绝对不会选重。
               </p>
             )}
+            <div className="pack-toggle-bar">
+              <span className="pack-toggle-title">📦 启用武将包（{enabledGeneralIds.length}将）：</span>
+              {ALL_GENERAL_PACKS.map((pk) => {
+                const checked = effectiveEnabledPacks.includes(pk);
+                const ro = Boolean(modeTab === 'lobby' && lobbyState && netRole !== 'host');
+                return (
+                  <button
+                    key={`en2_${pk}`}
+                    type="button"
+                    disabled={ro}
+                    className={`pack-toggle-chip ${checked ? 'active' : ''}`}
+                    onClick={() => togglePack(pk)}
+                  >
+                    {checked ? '✓' : '○'} {pk}
+                  </button>
+                );
+              })}
+              {!(modeTab === 'lobby' && lobbyState && netRole !== 'host') && (
+                <div className="pack-quick-btns">
+                  <button type="button" className="btn btn-xs" onClick={() => applyPacksChange([...ALL_GENERAL_PACKS])}>全选</button>
+                  <button type="button" className="btn btn-xs" onClick={() => applyPacksChange(['标准'])}>仅标准</button>
+                </div>
+              )}
+            </div>
             <div className="pack-filter-row">
-              {GENERAL_PACKS.map((pk) => (
+              {GENERAL_PACKS.filter((pk) => pk === '全部' || effectiveEnabledPacks.includes(pk)).map((pk) => (
                 <button
                   key={pk}
                   type="button"
@@ -308,11 +534,11 @@ export const SetupScreen: React.FC<Props> = ({
                 </button>
               ))}
               <span className="pack-count-hint">
-                共 {PLAYABLE_GENERAL_IDS.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将
+                共 {enabledGeneralIds.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将
               </span>
             </div>
             <div className="general-grid">
-              {PLAYABLE_GENERAL_IDS.filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter).map((gid) => {
+              {enabledGeneralIds.filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter).map((gid) => {
                 const g = GENERALS[gid];
                 const active = currentGeneral === gid;
                 const takenSeat = takenBySeat.get(gid);

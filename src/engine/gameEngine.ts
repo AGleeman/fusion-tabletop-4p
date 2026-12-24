@@ -63,7 +63,7 @@ import {
   SUIT_LABEL,
   tileKey,
 } from './mahjong';
-import { GENERALS, PLAYABLE_GENERAL_IDS } from './generals';
+import { ALL_GENERAL_PACKS, GENERALS, getEnabledGeneralIds } from './generals';
 
 // ===== Pure Deterministic RNG & Clone =====
 function randNext(state: GameState): number {
@@ -126,6 +126,55 @@ function formatCardShort(card: SgsCard): string {
 }
 
 // ===== SGS Base Rule Helpers (Exported for UI & AI) =====
+export function hasPendingGeneral(state: GameState, player: PlayerState, id: GeneralId): boolean {
+  if (!state.enableGenerals || !state.formationMode || id === 'none') return false;
+  if (player.pendingGeneralId === id) return true;
+  if (state.dualGenerals && player.pendingSecondaryGeneralId === id) return true;
+  return false;
+}
+
+export function isPlayableUnoReverse(state: GameState, card: SgsCard): boolean {
+  return (
+    card.category === 'uno' &&
+    card.unoAction === 'reverse' &&
+    canPlayAsUno(card, state.unoTopCard, state.unoActiveColor)
+  );
+}
+
+/**
+ * 排兵布阵模式：当需要使用预备武将技能时立即触发更换。
+ * 规则：在自己的回合外（player.seat !== state.currentSeat）每轮限触发 1 次（下个己方回合开始重置）。
+ */
+function activatePendingGeneralIfMatches(
+  state: GameState,
+  player: PlayerState,
+  id: GeneralId,
+  reason: string
+): boolean {
+  if (!hasPendingGeneral(state, player, id)) return false;
+  const isOffTurn = player.seat !== state.currentSeat;
+  if (isOffTurn && player.offTurnSwapUsed) return false;
+  let swapped = false;
+  if (player.pendingGeneralId === id) {
+    player.generalId = id;
+    player.pendingGeneralId = null;
+    swapped = true;
+  } else if (state.dualGenerals && player.pendingSecondaryGeneralId === id) {
+    player.secondaryGeneralId = id;
+    player.pendingSecondaryGeneralId = null;
+    swapped = true;
+  }
+  if (!swapped) return false;
+  if (isOffTurn) player.offTurnSwapUsed = true;
+  player.handLimit = computeGeneralHandLimit(state, player);
+  addLog(
+    state,
+    'general',
+    `👑⚡ 【排兵布阵·${isOffTurn ? '回合外即刻切将(限1次)' : '即刻切将'}】${SEAT_SHORT[player.seat]}军触发预备武将【${GENERALS[id].name}】${reason}，立即完成换将！`
+  );
+  return true;
+}
+
 export function hasGeneral(state: GameState, player: PlayerState, id: GeneralId): boolean {
   if (!state.enableGenerals || id === 'none') return false;
   if (player.generalId === id) return true;
@@ -315,15 +364,20 @@ function scoreBenchGeneralForTurn(state: GameState, p: PlayerState, gId: General
   }
 }
 
-function applyPendingGeneralSwaps(state: GameState, upcomingSeat: Seat): void {
+function applyPendingGeneralSwaps(
+  state: GameState,
+  upcomingSeat: Seat,
+  stage: '回合开始' | '回合结束' = '回合开始'
+): void {
   if (!state.enableGenerals) return;
   if (state.formationMode && state.enemyAutoSwap) {
     for (const pl of state.players) {
       if (pl.eliminated || pl.seat === 0) continue;
+      if (stage === '回合结束' && pl.seat !== state.currentSeat) continue;
       const bench = pl.generalBench;
       if (!bench || bench.length < 2) continue;
       if (pl.pendingGeneralId || pl.pendingSecondaryGeneralId) continue;
-      const isUpcoming = upcomingSeat === pl.seat;
+      const isUpcoming = stage === '回合开始' && upcomingSeat === pl.seat;
       const ranked = [...bench].sort(
         (a, b) => scoreBenchGeneralForTurn(state, pl, b, isUpcoming) - scoreBenchGeneralForTurn(state, pl, a, isUpcoming)
       );
@@ -349,7 +403,7 @@ function applyPendingGeneralSwaps(state: GameState, upcomingSeat: Seat): void {
       addLog(
         state,
         'general',
-        `👑 【排兵布阵生效】${SEAT_SHORT[pl.seat]}军主将切换为【${GENERALS[pl.generalId].name}】（${GENERALS[pl.generalId].skillNames.join('·')}）！`
+        `👑 【排兵布阵·${stage}生效】${SEAT_SHORT[pl.seat]}军主将切换为【${GENERALS[pl.generalId].name}】（${GENERALS[pl.generalId].skillNames.join('·')}）！`
       );
     } else if (pl.pendingGeneralId === pl.generalId) {
       pl.pendingGeneralId = null;
@@ -361,7 +415,7 @@ function applyPendingGeneralSwaps(state: GameState, upcomingSeat: Seat): void {
       addLog(
         state,
         'general',
-        `👑 【排兵布阵生效】${SEAT_SHORT[pl.seat]}军副将切换为【${GENERALS[pl.secondaryGeneralId].name}】（${GENERALS[pl.secondaryGeneralId].skillNames.join('·')}）！`
+        `👑 【排兵布阵·${stage}生效】${SEAT_SHORT[pl.seat]}军副将切换为【${GENERALS[pl.secondaryGeneralId].name}】（${GENERALS[pl.secondaryGeneralId].skillNames.join('·')}）！`
       );
     } else if (pl.pendingSecondaryGeneralId === pl.secondaryGeneralId) {
       pl.pendingSecondaryGeneralId = null;
@@ -439,13 +493,17 @@ export function getEffectiveHandLimit(p: PlayerState): number {
 function findGuicaiModifier(state: GameState): { seat: Seat; kind: 'guicai' | 'guidao' } | null {
   if (!state.enableGenerals) return null;
   for (const p of state.players) {
-    if (!p.eliminated && hasGeneral(state, p, 'simayi') && p.mainHand.some(isGuicaiCard)) {
-      return { seat: p.seat, kind: 'guicai' };
+    if (!p.eliminated && (hasGeneral(state, p, 'simayi') || hasPendingGeneral(state, p, 'simayi')) && p.mainHand.some(isGuicaiCard)) {
+      if (hasGeneral(state, p, 'simayi') || activatePendingGeneralIfMatches(state, p, 'simayi', '【鬼才】')) {
+        return { seat: p.seat, kind: 'guicai' };
+      }
     }
   }
   for (const p of state.players) {
-    if (!p.eliminated && hasGeneral(state, p, 'zhangjiao') && p.mainHand.some((c) => isGuicaiCard(c) && isBlackCard(c))) {
-      return { seat: p.seat, kind: 'guidao' };
+    if (!p.eliminated && (hasGeneral(state, p, 'zhangjiao') || hasPendingGeneral(state, p, 'zhangjiao')) && p.mainHand.some((c) => isGuicaiCard(c) && isBlackCard(c))) {
+      if (hasGeneral(state, p, 'zhangjiao') || activatePendingGeneralIfMatches(state, p, 'zhangjiao', '【鬼道】')) {
+        return { seat: p.seat, kind: 'guidao' };
+      }
     }
   }
   return null;
@@ -939,7 +997,7 @@ function handlePieceKilled(
 
     // Optional general death skills (NO HP!) — independent blocks so dual generals stack cleanly!
     if (state.enableGenerals && !p.eliminated) {
-      if (hasGeneral(state, p, 'caocao')) {
+      if (hasGeneral(state, p, 'caocao') || activatePendingGeneralIfMatches(state, p, 'caocao', '【奸雄】')) {
         if (damageSource?.cards && damageSource.cards.length > 0) {
           const taken: SgsCard[] = [];
           for (const card of damageSource.cards) {
@@ -967,11 +1025,11 @@ function handlePieceKilled(
           );
         }
       }
-      if (hasGeneral(state, p, 'guojia')) {
+      if (hasGeneral(state, p, 'guojia') || activatePendingGeneralIfMatches(state, p, 'guojia', '【遗计】')) {
         drawMainCards(state, owner, 2);
         addLog(state, 'general', `👑 ${SEAT_SHORT[owner]}军·郭嘉【遗计】阵亡棋子摸 2 张主牌！`);
       }
-      if (hasGeneral(state, p, 'simayi') && killerSeat !== undefined && killerSeat !== owner) {
+      if (killerSeat !== undefined && killerSeat !== owner && (hasGeneral(state, p, 'simayi') || activatePendingGeneralIfMatches(state, p, 'simayi', '【反馈】'))) {
         const src = state.players[killerSeat];
         if (src.mainHand.length > 0) {
           if (!p.isBot && !state.pendingPrompt && src.mainHand.length > 1) {
@@ -988,7 +1046,7 @@ function handlePieceKilled(
         }
       }
       // 钟会【权计】
-      if (hasGeneral(state, p, 'zhonghui')) {
+      if (hasGeneral(state, p, 'zhonghui') || activatePendingGeneralIfMatches(state, p, 'zhonghui', '【权计】')) {
         const drawn = drawMainCards(state, owner, 1);
         if (drawn.length > 0) {
           const moved = removeCardFromHand(p, drawn[0].id);
@@ -999,7 +1057,7 @@ function handlePieceKilled(
         }
       }
       // 邓艾【屯田】
-      if (hasGeneral(state, p, 'dengai') && owner !== state.currentSeat) {
+      if (owner !== state.currentSeat && (hasGeneral(state, p, 'dengai') || activatePendingGeneralIfMatches(state, p, 'dengai', '【屯田】'))) {
         const judge = drawTopJudgeCard(state);
         if (judge) {
           if (getEffectiveSuit(state, p, judge) !== 'heart') {
@@ -1044,7 +1102,7 @@ function handlePieceKilled(
       }
       // 左慈【新生】
       if (hasGeneral(state, p, 'zuoci')) {
-        const pool = PLAYABLE_GENERAL_IDS.filter((id) => id !== 'zuoci' && id !== p.zuociAvatarGeneralId);
+        const pool = getEnabledGeneralIds(state.enabledPacks).filter((id) => id !== 'zuoci' && id !== p.zuociAvatarGeneralId);
         const picked = pool[Math.floor(randNext(state) * pool.length)];
         p.zuociAvatarGeneralId = picked;
         addLog(state, 'general', `👑 ${SEAT_SHORT[owner]}军·左慈【新生】化身切换为【${GENERALS[picked].name}】！`);
@@ -1257,6 +1315,9 @@ function startFlagDyingRescue(
   dyingPlayer.flagRevealed = true;
 
   // 庞统【限定技·涅槃】
+  if (state.enableGenerals && !dyingPlayer.eliminated && !hasGeneral(state, dyingPlayer, 'pangtong') && !hasUsedLimited(dyingPlayer, 'niepan')) {
+    activatePendingGeneralIfMatches(state, dyingPlayer, 'pangtong', '【限定技·涅槃】');
+  }
   if (state.enableGenerals && !dyingPlayer.eliminated && hasGeneral(state, dyingPlayer, 'pangtong') && !hasUsedLimited(dyingPlayer, 'niepan')) {
     markLimitedUsed(dyingPlayer, 'niepan');
     if (dyingPlayer.mainHand.length > 0) {
@@ -1277,6 +1338,9 @@ function startFlagDyingRescue(
   }
 
   // 周泰【不屈】
+  if (state.enableGenerals && !dyingPlayer.eliminated && !hasGeneral(state, dyingPlayer, 'zhoutai') && (dyingPlayer.markerPiles?.['创']?.length ?? 0) < 3) {
+    activatePendingGeneralIfMatches(state, dyingPlayer, 'zhoutai', '【不屈】');
+  }
   if (state.enableGenerals && !dyingPlayer.eliminated && hasGeneral(state, dyingPlayer, 'zhoutai') && (dyingPlayer.markerPiles?.['创']?.length ?? 0) < 3) {
     const chuang = drawTopJudgeCard(state);
     if (chuang) {
@@ -1570,9 +1634,11 @@ export function getScoutEligibleNodeIds(board: GameState['board'], pickerSeat: S
   const candidates: string[] = [];
   for (const [id, piece] of Object.entries(board)) {
     if (!piece || piece.revealed) continue;
+    // 两个大本营一视同仁：均不可侦察，避免泄露军旗位置
+    if (piece.kind === 'flag' || TOPOLOGY.nodes[id]?.kind === 'hq') continue;
     if (targetSeat !== undefined) {
-      if (piece.owner === targetSeat && piece.kind !== 'flag') candidates.push(id);
-    } else if (isEnemy(pickerSeat, piece.owner) && piece.kind !== 'flag') {
+      if (piece.owner === targetSeat) candidates.push(id);
+    } else if (isEnemy(pickerSeat, piece.owner)) {
       candidates.push(id);
     }
   }
@@ -1638,12 +1704,13 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
   }
 
   // Apply queued 排兵布阵 general swaps BEFORE the upcoming turn begins!
-  applyPendingGeneralSwaps(state, cur);
+  applyPendingGeneralSwaps(state, cur, '回合开始');
 
   state.currentSeat = cur;
   state.turnPhase = 'action';
   state.turn += 1;
   const p = state.players[cur];
+  p.offTurnSwapUsed = false;
   const caocaoExtra = p.caocaoBonusSha ?? 0;
   p.caocaoBonusSha = 0;
   state.turnFlags = {
@@ -1682,7 +1749,9 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
 
   // 左慈【化身】
   if (state.enableGenerals && hasGeneral(state, p, 'zuoci')) {
-    const pool = PLAYABLE_GENERAL_IDS.filter((id) => id !== 'zuoci' && id !== p.zuociAvatarGeneralId);
+    const pool = getEnabledGeneralIds(state.enabledPacks).filter(
+      (id) => id !== 'zuoci' && id !== p.zuociAvatarGeneralId,
+    );
     const picked = pool[Math.floor(randNext(state) * pool.length)];
     p.zuociAvatarGeneralId = picked;
     addLog(state, 'general', `👑 ${SEAT_SHORT[cur]}军·左慈【化身】本回合化身为【${GENERALS[picked].name}】（${GENERALS[picked].skillNames.join('·')}）！`);
@@ -1969,6 +2038,10 @@ function finishCurrentTurn(state: GameState): void {
   if (state.turnFlags.extraMovesRemaining > 0) {
     curP.extraChessBonus += state.turnFlags.extraMovesRemaining;
   }
+  // 排兵布阵：回合结束阶段触发一次换将
+  if (state.formationMode) {
+    applyPendingGeneralSwaps(state, nextSeat(state.currentSeat, state.turnDirection), '回合结束');
+  }
   // Strictly follow seat direction (only UNO 反转 / 跳过 modify turn order!)
   advanceToSeat(state, nextSeat(state.currentSeat, state.turnDirection));
 }
@@ -1998,6 +2071,10 @@ export function createInitialState(config: GameConfig): GameState {
     skipSeats: [],
     multiplier: 1,
     enableGenerals: config.enableGenerals || Boolean(config.formationMode),
+    enabledPacks:
+      config.enabledPacks && config.enabledPacks.length > 0
+        ? [...config.enabledPacks]
+        : [...ALL_GENERAL_PACKS],
     formationMode: Boolean(config.formationMode),
     dualGenerals: Boolean(config.dualGenerals),
     enemyAutoSwap: Boolean(config.enemyAutoSwap),
@@ -2108,16 +2185,18 @@ export function createInitialState(config: GameConfig): GameState {
   }
 
   if (state.enableGenerals) {
-    const pool = [...PLAYABLE_GENERAL_IDS];
+    const enabledPool = getEnabledGeneralIds(state.enabledPacks);
+    const pool = [...enabledPool];
     shuffleInPlace(pool, state);
     if (state.formationMode) {
       for (const s of [0, 1, 2, 3] as Seat[]) {
         if (config.seatBenches?.[s]) {
           state.players[s].generalBench = [...config.seatBenches[s]!];
         } else if (config.benchMode === 'split6') {
-          state.players[s].generalBench = pool.slice(s * 3, s * 3 + 3);
+          const sliceSize = Math.max(1, Math.floor(pool.length / 4));
+          state.players[s].generalBench = pool.slice(s * sliceSize, s * sliceSize + sliceSize);
         } else {
-          state.players[s].generalBench = [...PLAYABLE_GENERAL_IDS];
+          state.players[s].generalBench = [...enabledPool];
         }
       }
     }
@@ -2125,13 +2204,16 @@ export function createInitialState(config: GameConfig): GameState {
     if (config.seatGenerals) {
       for (const s of [0, 1, 2, 3] as Seat[]) {
         const g = config.seatGenerals[s];
-        if (g && g !== 'none' && (!assigned.has(g) || state.formationMode)) {
+        if (g && g !== 'none' && enabledPool.includes(g) && (!assigned.has(g) || state.formationMode)) {
           state.players[s].generalId = g;
           assigned.add(g);
         }
       }
     } else {
-      const seat0Gen: GeneralId = config.playerGeneral === 'none' ? pool[0] : config.playerGeneral;
+      const seat0Gen: GeneralId =
+        config.playerGeneral !== 'none' && enabledPool.includes(config.playerGeneral)
+          ? config.playerGeneral
+          : pool[0];
       state.players[0].generalId = seat0Gen;
       assigned.add(seat0Gen);
     }
@@ -2433,7 +2515,7 @@ function executeSingleTargetTrick(
   if (card.name === '过河拆桥' || card.name === '顺手牵羊') {
     const zoneCount = getTargetZoneItemCount(victim);
     if (zoneCount === 0) {
-      addLog(state, 'sgs', `${SEAT_SHORT[targetSeat]}军无可${card.name === '过河拆桥' ? '拆' : '顺'}的牌或装备`);
+      addLog(state, 'sgs', `${SEAT_SHORT[victimSeat]}军无可${card.name === '过河拆桥' ? '拆' : '顺'}的牌或装备`);
       return;
     }
     if (opts?.targetZone) {
@@ -2471,6 +2553,22 @@ function executeSingleTargetTrick(
 
   if (card.name === '借刀杀人') {
     if (!victim.equipment.weapon) {
+      if (reversed && getTargetZoneItemCount(victim) > 0) {
+        addLog(state, 'uno', `⇄ 【借刀杀人】反转反弹！${SEAT_SHORT[victimSeat]}军无武器，改为拆毁其 1 张牌/装备！`);
+        if (!caster.isBot) {
+          state.pendingPrompt = {
+            kind: 'TRICK_ZONE_PICK',
+            casterSeat,
+            targetSeat: victimSeat,
+            trickName: '过河拆桥',
+            reversed: true,
+          };
+        } else {
+          const z = victim.equipment.armor ? 'armor' : victim.mainHand.length > 0 ? 'hand' : victim.equipment.horsePlus ? 'horsePlus' : victim.equipment.horseMinus ? 'horseMinus' : 'delay';
+          applyTrickZonePick(state, casterSeat, victimSeat, '过河拆桥', z, victim.delayTricks[0]?.id, true);
+        }
+        return;
+      }
       addLog(state, 'sgs', `🗡 【借刀杀人】${SEAT_SHORT[victimSeat]}军未装备武器，锦囊落空！`);
       return;
     }
@@ -2614,18 +2712,21 @@ function findWuxieResponder(
   sourceSeat: Seat,
   preferredSeat?: Seat
 ): Seat | null {
+  const canWx = (pl: PlayerState) =>
+    pl.mainHand.some((c) => canCardBeWuxie(state, pl, c)) ||
+    (hasPendingGeneral(state, pl, 'wolong') && !pl.offTurnSwapUsed && pl.mainHand.some(isBlackCard));
   if (
     preferredSeat !== undefined &&
     preferredSeat !== sourceSeat &&
     !state.players[preferredSeat].eliminated &&
-    state.players[preferredSeat].mainHand.some((c) => canCardBeWuxie(state, state.players[preferredSeat], c))
+    canWx(state.players[preferredSeat])
   ) {
     return preferredSeat;
   }
   for (const offset of [1, 2, 3]) {
     const s = ((sourceSeat + offset) % 4) as Seat;
     const p = state.players[s];
-    if (!p.eliminated && isEnemy(sourceSeat, s) && p.mainHand.some((c) => canCardBeWuxie(state, p, c))) {
+    if (!p.eliminated && isEnemy(sourceSeat, s) && canWx(p)) {
       return s;
     }
   }
@@ -2819,6 +2920,7 @@ function finalizeMahjongClaims(
         'mahjong',
         `🀄 ${SEAT_SHORT[s]}军血流【胡牌 ×${p.huCount}】（${patterns}，${fan}番）点炮：${SEAT_SHORT[fromSeat]}军 ${formatTile(tile)}！🚀 发射 ${missileCount} 枚导弹！`
       );
+      emitEffect(state, 'mj_hu', s, fromSeat, `🀄 ${SEAT_SHORT[s]}军胡牌！（${patterns}·${fan}番）`);
       if (getMissileEligibleTargets(state.board, s).length > 0) {
         for (let m = 0; m < missileCount; m++) missileQueue.push(s);
       }
@@ -2862,6 +2964,7 @@ function finalizeMahjongClaims(
       fromSeat,
     });
     if (decision === 'gang') {
+      emitEffect(state, 'mj_gang', claimer.seat, fromSeat, `🀄 ${SEAT_SHORT[claimer.seat]}军明杠【${formatTile(tile)}】`);
       drawMainCards(state, claimer.seat, 2);
       const drawn = drawMahjongTile(state, claimer.seat);
       if (drawn) {
@@ -2880,6 +2983,7 @@ function finalizeMahjongClaims(
       return;
     }
 
+    emitEffect(state, 'mj_peng', claimer.seat, fromSeat, `🀄 ${SEAT_SHORT[claimer.seat]}军碰【${formatTile(tile)}】`);
     addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[claimer.seat]}军【碰】${formatTile(tile)}（先打回 1 张手牌，不改变回合顺序）！`);
     if (p.mahjongHand.length > 0) {
       state.pendingPrompt = { kind: 'MAHJONG_PENG_DISCARD', seat: claimer.seat, resumeChain };
@@ -3159,7 +3263,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         `🎲 开局投骰子决定先手：南(${rolls[0]})、东(${rolls[1]})、北(${rolls[2]})、西(${rolls[3]}) → ${SEAT_SHORT[winnerSeat]}军点数最大，率先行动！`
       );
       if (state.enableGenerals && state.players.some((pl) => !pl.isBot)) {
-        const pool = [...PLAYABLE_GENERAL_IDS];
+        const pool = getEnabledGeneralIds(state.enabledPacks);
         shuffleInPlace(pool, state);
         const pickedSeats: Seat[] = [];
         for (const pl of state.players) {
@@ -3396,8 +3500,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const targetSeat = defender.owner;
       const target = state.players[targetSeat];
 
-      // Check 诸葛亮【空城】 -> retreat to previous square!
-      if (hasGeneral(state, target, 'zhugeliang') && target.mainHand.length === 0) {
+      // Check 诸葛亮【空城】 (including pending swap) -> retreat to previous square!
+      if (target.mainHand.length === 0 && (hasGeneral(state, target, 'zhugeliang') || activatePendingGeneralIfMatches(state, target, 'zhugeliang', '【空城】'))) {
         retreatAttacker(state, action.fromId, retreatId);
         addLog(state, 'general', `👑 诸葛亮【空城】免疫进攻，${SEAT_SHORT[action.seat]}军无法吃子并退回前一格！`);
         checkZeroCardUnoBurst(state, action.seat);
@@ -3478,6 +3582,9 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       // 八卦阵 / 卧龙【八阵】 real deck-top red/black judge (with animated flip + 司马懿【鬼才】/张角【鬼道】!)
+      if (!ignoreArmor && !target.equipment.armor && !hasGeneral(state, target, 'wolong')) {
+        activatePendingGeneralIfMatches(state, target, 'wolong', '【八阵】');
+      }
       if (!ignoreArmor && hasEffectiveBagua(state, target)) {
         const bgRes = judgeBaguaArray(state, targetSeat);
         if (bgRes.judgeCard) {
@@ -3826,10 +3933,11 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         const targetPlayer = state.players[targetSeat];
         const targetHasReverse =
           targetSeat !== p.seat &&
-          targetPlayer.mainHand.some((c) => c.category === 'uno' && c.unoAction === 'reverse');
+          targetPlayer.mainHand.some((c) => isPlayableUnoReverse(state, c));
         const targetHasWuxie =
           targetSeat !== p.seat &&
-          targetPlayer.mainHand.some((c) => canCardBeWuxie(state, targetPlayer, c));
+          (targetPlayer.mainHand.some((c) => canCardBeWuxie(state, targetPlayer, c)) ||
+            (hasPendingGeneral(state, targetPlayer, 'wolong') && !targetPlayer.offTurnSwapUsed && targetPlayer.mainHand.some(isBlackCard)));
 
         if (targetHasReverse || targetHasWuxie) {
           addLog(
@@ -4564,11 +4672,20 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const { sourceSeat, targetSeat, trickCard, canUnoReverse, canWuxie, isGroupTrick, isUnoSkip, originalTargetSeat, sourceNodeId, targetNodeId } = prompt;
       state.pendingPrompt = null;
 
-      // Priority 1: 【无懈可击】 (或卧龙【看破】黑色牌!) cancels trick or UNO Skip!
+      // Priority 1: 【无懈可击】 (或卧龙【看破】黑色牌，支持预备卧龙即刻切将!) cancels trick or UNO Skip!
       if (action.wuxieCardId && canWuxie) {
-        const idx = responder.mainHand.findIndex((c) => c.id === action.wuxieCardId && canCardBeWuxie(state, responder, c));
+        const idx = responder.mainHand.findIndex(
+          (c) =>
+            c.id === action.wuxieCardId &&
+            (canCardBeWuxie(state, responder, c) ||
+              (hasPendingGeneral(state, responder, 'wolong') && !responder.offTurnSwapUsed && isBlackCard(c)))
+        );
         if (idx !== -1) {
-          const wx = responder.mainHand.splice(idx, 1)[0];
+          const wx = responder.mainHand[idx];
+          if (wx.name !== '无懈可击' && !hasGeneral(state, responder, 'wolong')) {
+            activatePendingGeneralIfMatches(state, responder, 'wolong', '【看破】');
+          }
+          responder.mainHand.splice(idx, 1);
           state.mainDiscard.push(wx);
           if (trickCard.category === 'delay') state.mainDiscard.push(trickCard);
           addLog(state, 'sgs', `🛡 ${SEAT_SHORT[action.seat]}军打出${wx.name === '无懈可击' ? '【无懈可击】' : `【看破·${formatCardShort(wx)}】`}抵消了【${trickCard.name}】！`);
@@ -4577,10 +4694,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         }
       }
 
-      // Priority 2: 【UNO反转】 reverses single-target tricks ONLY (never group tricks or UNO Skip!)
-      if (action.reverseCardId && canUnoReverse && !isGroupTrick && !isUnoSkip) {
+      // Priority 2: 【UNO反转】 reverses single-target tricks AND UNO Skip (when UNO color/symbol matches)!
+      if (action.reverseCardId && canUnoReverse && !isGroupTrick) {
         const idx = responder.mainHand.findIndex(
-          (c) => c.id === action.reverseCardId && c.category === 'uno' && c.unoAction === 'reverse'
+          (c) => c.id === action.reverseCardId && isPlayableUnoReverse(state, c)
         );
         if (idx !== -1) {
           const revCard = responder.mainHand.splice(idx, 1)[0];
@@ -4588,13 +4705,24 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           state.unoTopCard = revCard;
           state.unoLastPlayedBy = action.seat;
           if (revCard.unoColor !== 'wild') state.unoActiveColor = revCard.unoColor;
-          addLog(
-            state,
-            'uno',
-            `⇄ ${SEAT_SHORT[action.seat]}军打出 ${formatCardShort(revCard)} 反制单体锦囊【${trickCard.name}】！${getReversedTrickHint(trickCard.name)}`
-          );
-          emitEffect(state, 'uno_reverse', action.seat, sourceSeat, `${SEAT_SHORT[action.seat]}军 ⇄反转${trickCard.name} ➔ ${SEAT_SHORT[sourceSeat]}军`);
-          executeSingleTargetTrick(state, sourceSeat, originalTargetSeat ?? targetSeat, trickCard, true, { sourceNodeId, targetNodeId });
+          state.turnDirection = state.turnDirection === 1 ? -1 : 1;
+          if (isUnoSkip) {
+            state.skipSeats.push(sourceSeat);
+            addLog(
+              state,
+              'uno',
+              `⇄ ${SEAT_SHORT[action.seat]}军打出 ${formatCardShort(revCard)} 反弹【UNO 跳过】并反转回合方向！${SEAT_SHORT[sourceSeat]}军下回合将被跳过！`
+            );
+            emitEffect(state, 'uno_reverse', action.seat, sourceSeat, `${SEAT_SHORT[action.seat]}军 ⇄反弹跳过 ➔ ${SEAT_SHORT[sourceSeat]}军`);
+          } else {
+            addLog(
+              state,
+              'uno',
+              `⇄ ${SEAT_SHORT[action.seat]}军打出 ${formatCardShort(revCard)} 反制单体锦囊【${trickCard.name}】并反转回合方向！${getReversedTrickHint(trickCard.name)}`
+            );
+            emitEffect(state, 'uno_reverse', action.seat, sourceSeat, `${SEAT_SHORT[action.seat]}军 ⇄反转${trickCard.name} ➔ ${SEAT_SHORT[sourceSeat]}军`);
+            executeSingleTargetTrick(state, sourceSeat, originalTargetSeat ?? targetSeat, trickCard, true, { sourceNodeId, targetNodeId });
+          }
           grantUnoClearStackIfCleared(state, action.seat, true);
           checkZeroCardUnoBurst(state, action.seat);
           return state;
@@ -4866,22 +4994,26 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
-    // ----- 6. Play UNO Card (UNLIMITED per turn; +2/+4 self-draw!) -----
+    // ----- 6. Play UNO Card (UNLIMITED per turn; +2/+4 self-draw; Reverse allowed off-turn!) -----
     case 'PLAY_UNO_CARD': {
       if (state.pendingPrompt || state.turnPhase !== 'action') return prevState;
-      if (action.seat !== state.currentSeat) return prevState;
       const p = state.players[action.seat];
-      if (p.leBuSiShuActive) return prevState;
-
+      if (!p || p.eliminated) return prevState;
       const card = p.mainHand.find((c) => c.id === action.cardId);
       if (!card) return prevState;
-      if (!canPlayAsUno(card, state.unoTopCard, state.unoActiveColor)) return prevState;
+      const isOffTurn = action.seat !== state.currentSeat;
+      if (isOffTurn) {
+        if (!isPlayableUnoReverse(state, card)) return prevState;
+      } else {
+        if (p.leBuSiShuActive) return prevState;
+        if (!canPlayAsUno(card, state.unoTopCard, state.unoActiveColor)) return prevState;
+      }
 
       removeCardFromHand(p, card.id);
       state.mainDiscard.push(card);
       state.unoTopCard = card;
       state.unoLastPlayedBy = action.seat;
-      state.turnFlags.playedCardsCount += 1;
+      if (!isOffTurn) state.turnFlags.playedCardsCount += 1;
 
       const newColor: UnoActiveColor =
         card.unoColor === 'wild'
@@ -4889,23 +5021,31 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           : card.unoColor;
       state.unoActiveColor = newColor;
 
-      addLog(state, 'uno', `🎴 ${SEAT_SHORT[action.seat]}军按 UNO 打出 ${formatCardShort(card)}（当前色：${UNO_COLOR_LABEL[newColor]}）`);
+      addLog(
+        state,
+        'uno',
+        `🎴 ${SEAT_SHORT[action.seat]}军${isOffTurn ? '（回合外插打！）' : ''}按 UNO 打出 ${formatCardShort(card)}（当前色：${UNO_COLOR_LABEL[newColor]}）`
+      );
       state.lastPlayedInfo = `UNO：${SEAT_SHORT[action.seat]}军 ${card.name} → ${UNO_COLOR_LABEL[newColor]}`;
 
       if (card.unoAction === 'reverse') {
         state.turnDirection = state.turnDirection === 1 ? -1 : 1;
-        addLog(state, 'uno', `⇄ 【UNO 反转】行动方向切换为 ${state.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}！`);
+        emitEffect(state, 'uno_reverse', action.seat, state.currentSeat, `${SEAT_SHORT[action.seat]}军 ⇄反转${isOffTurn ? '(回合外)' : ''}`);
+        addLog(state, 'uno', `⇄ 【UNO 反转${isOffTurn ? '·回合外' : ''}】行动方向切换为 ${state.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}！`);
       } else if (card.unoAction === 'skip') {
         const skipped = nextSeat(action.seat, state.turnDirection);
-        if (state.players[skipped].mainHand.some((c) => c.name === '无懈可击')) {
-          addLog(state, 'uno', `⊘ 【UNO 跳过】指向 ${SEAT_SHORT[skipped]}军 → 可打出【无懈可击】抵消！`);
+        const skP = state.players[skipped];
+        const skHasWx = skP.mainHand.some((c) => canCardBeWuxie(state, skP, c));
+        const skHasRev = skP.mainHand.some((c) => isPlayableUnoReverse(state, c));
+        if (skHasWx || skHasRev) {
+          addLog(state, 'uno', `⊘ 【UNO 跳过】指向 ${SEAT_SHORT[skipped]}军 → 可打出【${skHasRev ? 'UNO反转/' : ''}无懈可击】响应！`);
           state.pendingPrompt = {
             kind: 'SGS_TRICK_REVERSE',
             targetSeat: skipped,
             sourceSeat: action.seat,
             trickCard: card,
-            canUnoReverse: false,
-            canWuxie: true,
+            canUnoReverse: skHasRev,
+            canWuxie: skHasWx,
             isUnoSkip: true,
           };
           grantUnoClearStackIfCleared(state, action.seat, card.category === 'uno');
@@ -5074,6 +5214,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           'mahjong',
           `🀄 ${SEAT_SHORT[p.seat]}军【${isGangKai ? '杠上开花' : isMoqieHu ? '额外摸切自摸' : '自摸胡牌'} ×${p.huCount}】（${self.huResult.patterns.join('·')}，${self.huResult.fan}番）${huTileLabel}！🚀 发射 ${missileCount} 枚导弹！`
         );
+        emitEffect(state, 'mj_hu', p.seat, p.seat, `🀄 ${SEAT_SHORT[p.seat]}军${isGangKai ? '杠上开花' : '自摸胡牌'}！（${self.huResult.patterns.join('·')}·${self.huResult.fan}番）`);
         state.turnFlags.gangKaiPending = false;
         state.pendingPrompt = null;
         if (getMissileEligibleTargets(state.board, p.seat).length > 0) {
@@ -5103,6 +5244,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         drawMahjongTile(state, p.seat);
         state.turnFlags.gangKaiPending = true;
         drawMainCards(state, p.seat, 2);
+        emitEffect(state, 'mj_gang', p.seat, p.seat, `🀄 ${SEAT_SHORT[p.seat]}军暗杠【${formatTileKey(action.tileKey)}】`);
         addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[p.seat]}军【暗杠】${formatTileKey(action.tileKey)}：补摸 1 张麻将（可杠上开花）+ 军需补给 2 张主牌！`);
         return state;
       }
@@ -5119,6 +5261,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           drawMahjongTile(state, p.seat);
           state.turnFlags.gangKaiPending = true;
           drawMainCards(state, p.seat, 2);
+          emitEffect(state, 'mj_gang', p.seat, p.seat, `🀄 ${SEAT_SHORT[p.seat]}军补杠【${formatTileKey(action.tileKey)}】`);
           addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[p.seat]}军【补杠】${formatTileKey(action.tileKey)}：补摸 1 张麻将（可杠上开花）+ 军需补给 2 张主牌！`);
         }
         return state;
@@ -5240,20 +5383,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const eligible = getMissileEligibleTargets(state.board, shooter);
       if (!eligible.includes(action.targetNodeId)) return prevState;
 
-      const target = state.board[action.targetNodeId]!;
-      if (
-        target.kind === 'flag' &&
-        startFlagDyingRescue(state, {
-          dyingSeat: target.owner,
-          killerSeat: shooter,
-          flagNodeId: action.targetNodeId,
-          sourceType: 'missile',
-          resumeMissileQueue: prompt.queue.slice(1),
-          resumeMissileReason: prompt.sourceReason,
-          resumeChain: prompt.resumeChain,
-        })
-      ) {
-        return state;
+      const target = state.board[action.targetNodeId];
+      const targetNode = TOPOLOGY.nodes[action.targetNodeId];
+      if (!target || target.kind === 'flag' || !targetNode || targetNode.kind === 'camp' || targetNode.kind === 'hq') {
+        return prevState;
       }
       state.board[action.targetNodeId] = null;
       state.players[shooter].missileHits += 1;
@@ -5293,6 +5426,21 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (p.leBuSiShuActive) return prevState;
       const usedSet = p.usedSkillsThisTurn ?? (p.usedSkillThisTurn ? [action.skill] : []);
       if (usedSet.includes(action.skill)) return prevState;
+
+      // 排兵布阵：若需要发动的是预备武将技能，则立即触发换将生效！
+      const SKILL_OWNER_MAP: Record<string, GeneralId> = {
+        zhiheng: 'sunquan', rende: 'liubei', tuxi: 'zhangliao',
+        shensu: 'xiahouyuan', jushou: 'caoren', guhuo: 'yuji',
+        qiangxi: 'dianwei', quhu: 'xunyu', huoji: 'wolong',
+        lianhuan: 'pangtong', tianyi: 'taishici', luanji: 'yuanshao',
+        shuangxiong: 'yanliangwenchou', duanliang: 'xuhuang', dimeng: 'lusu',
+        luanwu: 'jiaxu', qiaobian: 'zhanghe', jixi: 'dengai',
+        tiaoxin: 'jiangwei', paiyi: 'zhonghui',
+      };
+      const reqGen = SKILL_OWNER_MAP[action.skill];
+      if (reqGen && !hasGeneral(state, p, reqGen)) {
+        activatePendingGeneralIfMatches(state, p, reqGen, `发动【${action.skill}】`);
+      }
 
       if (action.skill === 'zhiheng' && hasGeneral(state, p, 'sunquan') && action.cardIds && action.cardIds.length > 0) {
         let count = 0;
@@ -5724,7 +5872,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const dup = state.players.find((x) => x.seat !== action.seat && x.generalId === action.generalId);
       if (dup) {
         const used = new Set(state.players.map((x) => x.generalId));
-        const spare = PLAYABLE_GENERAL_IDS.find((id) => id !== action.generalId && !used.has(id)) ?? prevId;
+        const spare = getEnabledGeneralIds(state.enabledPacks).find((id) => id !== action.generalId && !used.has(id)) ?? prevId;
         dup.generalId = spare;
         dup.handLimit = GENERALS[spare].handLimit;
       }
@@ -5801,6 +5949,9 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       // Discard phase according to effective hand limit (general max-HP + UNO stacks!)
+      if (!p.usedKillThisTurn && p.mainHand.length > getEffectiveHandLimit(p) && !hasGeneral(state, p, 'lumeng')) {
+        activatePendingGeneralIfMatches(state, p, 'lumeng', '【克己】');
+      }
       const isLumengKeji = hasGeneral(state, p, 'lumeng') && !p.usedKillThisTurn;
       const handLimit = getEffectiveHandLimit(p);
       if (isLumengKeji) {
@@ -5839,6 +5990,9 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
 
       // Enter mandatory End-Phase Mahjong discard (no skill can skip!)
       if (!state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
+        if (state.formationMode) {
+          applyPendingGeneralSwaps(state, nextSeat(state.currentSeat, state.turnDirection), '回合结束');
+        }
         state.turnPhase = 'end_mahjong';
         addLog(state, 'mahjong', `🀄 进入回合结束阶段：${SEAT_SHORT[p.seat]}军必须打出 1 张麻将牌（任何技能不可跳过）！`);
         return state;
@@ -5877,6 +6031,9 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
 
       // Enter mandatory End-Phase Mahjong discard (no skill can skip!)
       if (!state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
+        if (state.formationMode) {
+          applyPendingGeneralSwaps(state, nextSeat(state.currentSeat, state.turnDirection), '回合结束');
+        }
         state.turnPhase = 'end_mahjong';
         addLog(state, 'mahjong', `🀄 进入回合结束阶段：${SEAT_SHORT[p.seat]}军必须打出 1 张麻将牌（任何技能不可跳过）！`);
         return state;
