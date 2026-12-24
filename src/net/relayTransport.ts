@@ -7,7 +7,34 @@ export const MQTT_PREFIX = 'ft-tabletop-v2';
 
 const CLIENT_TOKEN_KEY = 'ft_client_token';
 const ACTIVE_SESSION_KEY = 'ft_active_net_session';
-const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour (sliding, matches server)
+
+export interface RoomSnapshotPayload {
+  lobby: unknown;
+  gameState: unknown;
+  seatTokens: Record<string, string>;
+  updatedAt?: number;
+}
+
+export interface PromotedHostPayload {
+  ws: WebSocket;
+  peerId: string;
+  hostToken: string;
+  roomCode: string;
+  yourSeat: number | null;
+  snapshot: RoomSnapshotPayload | null;
+  reattachedGuests: string[];
+  expiresAt?: number;
+}
+
+export interface RoomAliveStatus {
+  alive: boolean;
+  hostOnline?: boolean;
+  started?: boolean;
+  gameMode?: '2p' | '4p';
+  expiresAt?: number;
+  remainingSeconds?: number;
+}
 
 export interface ActiveNetSession {
   roomCode: string;
@@ -62,6 +89,47 @@ export function clearActiveNetSession(): void {
     localStorage.removeItem(ACTIVE_SESSION_KEY);
   } catch {
     /* ignore */
+  }
+}
+
+export function touchActiveNetSession(): void {
+  try {
+    const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as ActiveNetSession;
+    if (!parsed?.roomCode) return;
+    parsed.savedAt = Date.now();
+    localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(parsed));
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function checkRoomAlive(roomCode: string): Promise<RoomAliveStatus> {
+  const code = roomCode.trim().toUpperCase();
+  if (!code) return { alive: false };
+  const mode = await detectRelayMode();
+  if (mode !== 'self-host') return { alive: false };
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = window.setTimeout(() => ctrl?.abort(), 2000);
+  try {
+    const url = new URL(`/api/rooms/${encodeURIComponent(code)}/status`, window.location.origin);
+    const res = await fetch(url.toString(), { cache: 'no-store', signal: ctrl?.signal });
+    if (!res.ok) return { alive: false };
+    const data = (await res.json()) as Partial<RoomAliveStatus> & { ok?: boolean };
+    if (!data?.ok || !data.alive) return { alive: false };
+    return {
+      alive: true,
+      hostOnline: data.hostOnline,
+      started: data.started,
+      gameMode: data.gameMode,
+      expiresAt: data.expiresAt,
+      remainingSeconds: data.remainingSeconds,
+    };
+  } catch {
+    return { alive: false };
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -144,7 +212,7 @@ export interface VirtualPeerConn<TMsg = unknown> {
 }
 
 export interface RelayHostCallbacks<TMsg> {
-  onReady: (peerId: string, roomCode: string) => void;
+  onReady: (peerId: string, roomCode: string, snapshot?: RoomSnapshotPayload | null) => void;
   onClientMessage: (peerId: string, msg: TMsg) => void;
   onPeerDisconnected: (peerId: string) => void;
   onError: (err: string) => void;
@@ -159,6 +227,20 @@ export interface RelayGuestCallbacks<TMsg> {
   onError: (err: string) => void;
   onReconnecting?: (attempt: number) => void;
   onReconnected?: () => void;
+  onPromotedToHost?: (info: PromotedHostPayload) => void;
+}
+
+export interface RelayHostSessionOptions {
+  adoptedWs?: WebSocket;
+  peerId?: string;
+  reattachedGuests?: string[];
+  clientToken?: string;
+  hostName?: string;
+}
+
+export interface RelayGuestSessionOptions {
+  mode?: 'join' | 'rejoin';
+  preferredSeat?: number;
 }
 
 export class RelayHostSession<TMsg = unknown> {
@@ -170,14 +252,35 @@ export class RelayHostSession<TMsg = unknown> {
   private ws: WebSocket | null = null;
   private mqttClient: MqttClient | null = null;
   private hostPeerId = '';
+  private clientToken: string;
+  private hostName: string;
+  private lastSnapshot: RoomSnapshotPayload | null = null;
   private readyFired = false;
   private reconnectAttempt = 0;
   private reconnectTimer: number | null = null;
   private wakeHandler: (() => void) | null = null;
 
-  constructor(roomCode: string, cb: RelayHostCallbacks<TMsg>, hostToken?: string) {
+  constructor(
+    roomCode: string,
+    cb: RelayHostCallbacks<TMsg>,
+    hostToken?: string,
+    opts?: RelayHostSessionOptions
+  ) {
     this.roomCode = roomCode.trim().toUpperCase();
     this.hostToken = hostToken || `htok-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    this.clientToken = opts?.clientToken || getOrCreateClientToken();
+    this.hostName = opts?.hostName || '';
+    if (opts?.adoptedWs) {
+      this.mode = 'self-host';
+      this.hostPeerId = opts.peerId || `host-${this.roomCode}`;
+      this.readyFired = true;
+      for (const gid of opts.reattachedGuests || []) {
+        this.ensureGuestConn(gid);
+      }
+      this.bindWakeListeners(cb);
+      this.attachWsHandlers(opts.adoptedWs, cb);
+      return;
+    }
     void this.init(cb);
   }
 
@@ -237,27 +340,8 @@ export class RelayHostSession<TMsg = unknown> {
     return conn;
   }
 
-  private startWsHost(cb: RelayHostCallbacks<TMsg>): void {
-    if (this.destroyed) return;
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(getSelfHostWsUrl());
-    } catch {
-      cb.onError('无法连接自建联机服务器');
-      return;
-    }
+  private attachWsHandlers(ws: WebSocket, cb: RelayHostCallbacks<TMsg>): void {
     this.ws = ws;
-
-    ws.onopen = () => {
-      if (this.destroyed) return;
-      ws.send(
-        JSON.stringify({
-          type: 'HOST_OPEN',
-          roomCode: this.roomCode,
-          hostToken: this.hostToken,
-        })
-      );
-    };
 
     ws.onmessage = (ev) => {
       if (this.destroyed) return;
@@ -271,13 +355,23 @@ export class RelayHostSession<TMsg = unknown> {
         this.hostPeerId = String(msg.peerId || `host-${this.roomCode}`);
         const reattached = Array.isArray(msg.reattachedGuests) ? (msg.reattachedGuests as string[]) : [];
         for (const gid of reattached) this.ensureGuestConn(gid);
+        const snapshot = (msg.snapshot as RoomSnapshotPayload | null | undefined) ?? null;
 
         if (!this.readyFired) {
           this.readyFired = true;
           this.reconnectAttempt = 0;
-          cb.onReady(this.hostPeerId, this.roomCode);
+          cb.onReady(this.hostPeerId, this.roomCode, snapshot);
         } else {
           this.reconnectAttempt = 0;
+          if (this.lastSnapshot && ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'SYNC_SNAPSHOT',
+                roomCode: this.roomCode,
+                ...this.lastSnapshot,
+              })
+            );
+          }
           cb.onReconnected?.();
         }
         return;
@@ -324,6 +418,32 @@ export class RelayHostSession<TMsg = unknown> {
       this.clearReconnectTimer();
       this.reconnectTimer = window.setTimeout(() => this.startWsHost(cb), delay);
     };
+  }
+
+  private startWsHost(cb: RelayHostCallbacks<TMsg>): void {
+    if (this.destroyed) return;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(getSelfHostWsUrl());
+    } catch {
+      cb.onError('无法连接自建联机服务器');
+      return;
+    }
+
+    ws.onopen = () => {
+      if (this.destroyed) return;
+      ws.send(
+        JSON.stringify({
+          type: 'HOST_OPEN',
+          roomCode: this.roomCode,
+          hostToken: this.hostToken,
+          clientToken: this.clientToken,
+          hostName: this.hostName,
+        })
+      );
+    };
+
+    this.attachWsHandlers(ws, cb);
   }
 
   private startMqttHost(cb: RelayHostCallbacks<TMsg>): void {
@@ -458,7 +578,27 @@ export class RelayHostSession<TMsg = unknown> {
     }
   }
 
-  destroy(): void {
+  syncSnapshot(snapshot: RoomSnapshotPayload): void {
+    this.lastSnapshot = snapshot;
+    if (this.destroyed) return;
+    if (this.mode === 'self-host' && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(
+          JSON.stringify({
+            type: 'SYNC_SNAPSHOT',
+            roomCode: this.roomCode,
+            lobby: snapshot.lobby,
+            gameState: snapshot.gameState,
+            seatTokens: snapshot.seatTokens,
+          })
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  destroy(explicitClose = false): void {
     if (this.destroyed) return;
     this.destroyed = true;
     this.clearReconnectTimer();
@@ -469,7 +609,7 @@ export class RelayHostSession<TMsg = unknown> {
     this.conns.clear();
     if (this.ws) {
       try {
-        if (this.ws.readyState === WebSocket.OPEN) {
+        if (explicitClose && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: 'HOST_CLOSE', roomCode: this.roomCode }));
         }
         this.ws.close();
@@ -480,7 +620,7 @@ export class RelayHostSession<TMsg = unknown> {
     }
     if (this.mqttClient) {
       try {
-        if (this.mqttClient.connected) {
+        if (explicitClose && this.mqttClient.connected) {
           this.mqttClient.publish(
             `${MQTT_PREFIX}/room/${this.roomCode}/bcast`,
             JSON.stringify({ _ctrl: 'HOST_CLOSED', reason: '房主已离开房间' }),
@@ -500,7 +640,10 @@ export class RelayGuestSession<TMsg = unknown> {
   private roomCode: string;
   private guestName: string;
   private clientToken: string;
+  private joinMode: 'join' | 'rejoin';
+  private preferredSeat?: number;
   private destroyed = false;
+  private handedOff = false;
   private permanentlyClosed = false;
   private mode: RelayMode | null = null;
   private ws: WebSocket | null = null;
@@ -513,10 +656,17 @@ export class RelayGuestSession<TMsg = unknown> {
   private reconnectTimer: number | null = null;
   private wakeHandler: (() => void) | null = null;
 
-  constructor(roomCode: string, guestName: string, cb: RelayGuestCallbacks<TMsg>) {
+  constructor(
+    roomCode: string,
+    guestName: string,
+    cb: RelayGuestCallbacks<TMsg>,
+    opts?: RelayGuestSessionOptions
+  ) {
     this.roomCode = roomCode.trim().toUpperCase();
     this.guestName = guestName || '访客玩家';
     this.clientToken = getOrCreateClientToken();
+    this.joinMode = opts?.mode || 'join';
+    this.preferredSeat = opts?.preferredSeat;
     void this.init(cb);
   }
 
@@ -580,14 +730,26 @@ export class RelayGuestSession<TMsg = unknown> {
 
     ws.onopen = () => {
       if (this.destroyed) return;
-      ws.send(
-        JSON.stringify({
-          type: 'GUEST_JOIN',
-          roomCode: this.roomCode,
-          guestName: this.guestName,
-          clientToken: this.clientToken,
-        })
-      );
+      if (this.joinMode === 'rejoin') {
+        ws.send(
+          JSON.stringify({
+            type: 'REJOIN_ROOM',
+            roomCode: this.roomCode,
+            nickname: this.guestName,
+            clientToken: this.clientToken,
+            preferredSeat: this.preferredSeat,
+          })
+        );
+      } else {
+        ws.send(
+          JSON.stringify({
+            type: 'GUEST_JOIN',
+            roomCode: this.roomCode,
+            guestName: this.guestName,
+            clientToken: this.clientToken,
+          })
+        );
+      }
     };
 
     ws.onmessage = (ev) => {
@@ -597,6 +759,32 @@ export class RelayGuestSession<TMsg = unknown> {
         msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
       } catch {
         return;
+      }
+      if (msg.type === 'PROMOTED_TO_HOST' || msg.type === 'REJOIN_AS_HOST') {
+        if (cb.onPromotedToHost) {
+          this.handedOff = true;
+          this.destroyed = true;
+          this.clearHandshakeTimer();
+          this.clearReconnectTimer();
+          this.unbindWakeListeners();
+          ws.onmessage = null;
+          ws.onclose = null;
+          ws.onerror = null;
+          this.ws = null;
+          cb.onPromotedToHost({
+            ws,
+            peerId: String(msg.peerId || `host-${this.roomCode}`),
+            hostToken: String(msg.hostToken || ''),
+            roomCode: String(msg.roomCode || this.roomCode),
+            yourSeat: typeof msg.yourSeat === 'number' ? msg.yourSeat : null,
+            snapshot: (msg.snapshot as RoomSnapshotPayload | null | undefined) ?? null,
+            reattachedGuests: Array.isArray(msg.reattachedGuests)
+              ? (msg.reattachedGuests as string[])
+              : [],
+            expiresAt: typeof msg.expiresAt === 'number' ? msg.expiresAt : undefined,
+          });
+          return;
+        }
       }
       if (msg.type === 'GUEST_CONNECTED') {
         this.myPeerId = String(msg.peerId || '');

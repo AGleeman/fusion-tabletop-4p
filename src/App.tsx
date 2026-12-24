@@ -39,8 +39,15 @@ import {
 } from './net/p2pRoom';
 import { LobbyDirectoryClient, PublicRoomSummary } from './net/lobbyDirectory';
 import {
+  ActiveNetSession,
+  PromotedHostPayload,
+  checkRoomAlive,
   clearActiveNetSession,
+  getCachedRelayMode,
+  getOrCreateClientToken,
+  loadActiveNetSession,
   saveActiveNetSession,
+  touchActiveNetSession,
 } from './net/relayTransport';
 import {
   loadGameMatch,
@@ -245,20 +252,44 @@ export const App: React.FC = () => {
   const peerSeatMapRef = useRef<Map<string, Seat>>(new Map());
   const seatTokenMapRef = useRef<Map<Seat, string>>(new Map());
   const hostPeerIdRef = useRef<string>('host');
+  const bannerTimerRef = useRef<number | null>(null);
+  const autoRejoinCheckedRef = useRef(false);
 
   lobbyRef.current = lobbyState;
   gameStateRef.current = gameState;
   netRoleRef.current = netRole;
   mySeatRef.current = mySeat;
 
-  // Cleanup networking on unmount
+  const flashReconnectBanner = useCallback((msg: string, durationMs = 4500) => {
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setReconnectBanner(msg);
+    if (durationMs > 0) {
+      bannerTimerRef.current = window.setTimeout(() => {
+        setReconnectBanner((cur) => (cur === msg ? null : cur));
+        bannerTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  // Cleanup networking on unmount (false = keep 1-hour live room alive on server!)
   useEffect(() => {
     return () => {
-      hostSessionRef.current?.destroy();
+      if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+      hostSessionRef.current?.destroy(false);
       guestSessionRef.current?.destroy();
       lobbyDirRef.current?.destroy();
     };
   }, []);
+
+  // Clear auto-rejoin record once match ends
+  useEffect(() => {
+    if (gameState?.phase === 'ended' && netRole !== 'solo') {
+      clearActiveNetSession();
+    }
+  }, [gameState?.phase, netRole]);
 
   useEffect(() => {
     setAudioMuted(officeMode);
@@ -305,6 +336,20 @@ export const App: React.FC = () => {
     updatedAt: Date.now(),
   });
 
+  const pushHostSnapshot = useCallback((lobby: RoomLobbyState | null, state: GameState | null) => {
+    if (netRoleRef.current !== 'host' || !hostSessionRef.current) return;
+    if (!lobby && !state) return;
+    const seatTokens: Record<string, string> = {};
+    for (const [st, tk] of seatTokenMapRef.current.entries()) {
+      seatTokens[String(st)] = tk;
+    }
+    hostSessionRef.current.syncSnapshot({
+      lobby,
+      gameState: state,
+      seatTokens,
+    });
+  }, []);
+
   const syncLobbyToGuests = useCallback((nextLobby: RoomLobbyState) => {
     setLobbyState(nextLobby);
     lobbyRef.current = nextLobby;
@@ -316,13 +361,14 @@ export const App: React.FC = () => {
           conn.send({ type: 'LOBBY_SYNC', lobby: nextLobby, yourSeat: assigned } satisfies P2PMessage);
         }
       }
+      pushHostSnapshot(nextLobby, gameStateRef.current);
     }
     const dir = lobbyDirRef.current;
     if (dir) {
       if (nextLobby.isPublic && !nextLobby.started) dir.announceRoom(toPublicSummary(nextLobby));
       else dir.removeRoom(nextLobby.roomCode);
     }
-  }, []);
+  }, [pushHostSnapshot]);
 
   const applyAndBroadcastHostAction = useCallback((action: GameAction) => {
     setGameState((prev) => {
@@ -332,6 +378,8 @@ export const App: React.FC = () => {
         playActionSfx(prev, action);
         if (netRoleRef.current === 'host' && hostSessionRef.current) {
           hostSessionRef.current.broadcast({ type: 'GAME_STATE_SYNC', state: next });
+          pushHostSnapshot(lobbyRef.current, next);
+          if (next.phase !== 'ended') touchActiveNetSession();
         }
       }
       return next;
@@ -341,7 +389,7 @@ export const App: React.FC = () => {
       setDdzShaArmed(false);
     }
     if (action.type === 'END_TURN') setPlayerTargetSession(null);
-  }, []);
+  }, [pushHostSnapshot]);
 
   const handleDispatch = useCallback(
     (action: GameAction) => {
@@ -383,12 +431,12 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const handleLeaveRoom = useCallback((clearSaved = false) => {
+  const handleLeaveRoom = useCallback((clearSaved = false, closeServerRoom = false) => {
     if (clearSaved) clearActiveNetSession();
     if (lobbyRef.current && lobbyDirRef.current) {
       lobbyDirRef.current.removeRoom(lobbyRef.current.roomCode);
     }
-    hostSessionRef.current?.destroy();
+    hostSessionRef.current?.destroy(closeServerRoom);
     hostSessionRef.current = null;
     guestSessionRef.current?.destroy();
     guestSessionRef.current = null;
@@ -405,6 +453,278 @@ export const App: React.FC = () => {
     setDisconnectedSeats([]);
   }, []);
 
+  const createHostCallbacks = useCallback(
+    (
+      nickname: string,
+      initialLobby?: RoomLobbyState,
+      isPublic?: boolean
+    ) => ({
+      onReady: (peerId: string, roomCode: string) => {
+        hostPeerIdRef.current = peerId;
+        const myToken = getOrCreateClientToken();
+        seatTokenMapRef.current.set(mySeatRef.current, myToken);
+        if (initialLobby) {
+          const updatedSlots = initialLobby.slots.map((s) =>
+            s.seat === 0 ? { ...s, peerId, name: nickname } : s
+          ) as RoomLobbyState['slots'];
+          const readyLobby = { ...initialLobby, slots: updatedSlots };
+          setLobbyState(readyLobby);
+          lobbyRef.current = readyLobby;
+          setMyLobbySeat(0);
+          setMySeat(0);
+          mySeatRef.current = 0;
+          setNetRole('host');
+          netRoleRef.current = 'host';
+          saveActiveNetSession({
+            roomCode,
+            gameMode: '4p',
+            role: 'host',
+            mySeat: 0,
+            nickname,
+            hostToken: hostSessionRef.current?.hostToken,
+          });
+          pushHostSnapshot(readyLobby, gameStateRef.current);
+          if (isPublic) {
+            lobbyDirRef.current?.announceRoom(toPublicSummary(readyLobby));
+          }
+        }
+      },
+      onClientMessage: (peerId: string, msg: P2PMessage) => {
+        const curLobby = lobbyRef.current;
+        const session = hostSessionRef.current;
+        if (!curLobby || !session) return;
+
+        if (msg.type === 'JOIN_HELLO') {
+          const token = msg.clientToken;
+          let rejoinSeat: Seat | null = null;
+          if (token) {
+            for (const [st, tk] of seatTokenMapRef.current.entries()) {
+              if (tk === token) { rejoinSeat = st; break; }
+            }
+          }
+          if (rejoinSeat === null && curLobby.started) {
+            const disc = curLobby.slots.find(
+              (s) => s.kind === 'human' && !s.connected && s.seat !== mySeatRef.current && s.name === msg.name
+            );
+            if (disc) rejoinSeat = disc.seat;
+          }
+          if (rejoinSeat !== null && rejoinSeat === mySeatRef.current) {
+            // Avoid stealing the current host's own seat
+            return;
+          }
+          if (rejoinSeat !== null) {
+            peerSeatMapRef.current.set(peerId, rejoinSeat);
+            if (token) seatTokenMapRef.current.set(rejoinSeat, token);
+            const nextSlots = curLobby.slots.map((s) =>
+              s.seat === rejoinSeat ? { ...s, kind: 'human' as const, name: msg.name || s.name, peerId, connected: true } : s
+            ) as RoomLobbyState['slots'];
+            const nextLobby = { ...curLobby, slots: nextSlots };
+            syncLobbyToGuests(nextLobby);
+            session.sendTo(peerId, { type: 'LOBBY_SYNC', lobby: nextLobby, yourSeat: rejoinSeat });
+            setDisconnectedSeats((prev) => prev.filter((x) => x !== rejoinSeat));
+            const curGame = gameStateRef.current;
+            if (curGame) {
+              if (curGame.players[rejoinSeat].isBot) {
+                applyAndBroadcastHostAction({ type: 'TOGGLE_SEAT_BOT', seat: rejoinSeat, isBot: false });
+              } else {
+                session.sendTo(peerId, { type: 'GAME_STATE_SYNC', state: curGame });
+              }
+            }
+            return;
+          }
+          if (curLobby.started) {
+            session.sendTo(peerId, { type: 'ERROR_MSG', message: '该房间已开始对局' });
+            return;
+          }
+          const emptySlot = curLobby.slots.find((s) => s.kind === 'empty');
+          if (!emptySlot) {
+            session.sendTo(peerId, { type: 'ERROR_MSG', message: '房间已满，请等待房主腾出空位' });
+            return;
+          }
+          const nextSlots = curLobby.slots.map((s) =>
+            s.seat === emptySlot.seat
+              ? { ...s, kind: 'human' as const, name: msg.name, peerId, connected: true }
+              : s
+          ) as RoomLobbyState['slots'];
+          peerSeatMapRef.current.set(peerId, emptySlot.seat);
+          if (token) seatTokenMapRef.current.set(emptySlot.seat, token);
+          syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          return;
+        }
+
+        if (msg.type === 'CLAIM_SEAT') {
+          if (curLobby.started) return;
+          const target = curLobby.slots[msg.seat];
+          if (!target || target.kind !== 'empty') return;
+          const oldSeat = peerSeatMapRef.current.get(peerId);
+          const nextSlots = curLobby.slots.map((s) => {
+            if (oldSeat !== undefined && s.seat === oldSeat) {
+              return { ...s, kind: 'empty' as const, name: `空位(${SEAT_SHORT[s.seat]}军)`, peerId: undefined, formation: undefined, connected: false };
+            }
+            if (s.seat === msg.seat) {
+              return { ...s, kind: 'human' as const, name: msg.name, peerId, connected: true };
+            }
+            return s;
+          }) as RoomLobbyState['slots'];
+          peerSeatMapRef.current.set(peerId, msg.seat);
+          if (oldSeat !== undefined) {
+            const oldTk = seatTokenMapRef.current.get(oldSeat);
+            seatTokenMapRef.current.delete(oldSeat);
+            if (oldTk) seatTokenMapRef.current.set(msg.seat, oldTk);
+          }
+          syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          return;
+        }
+
+        if (msg.type === 'UPDATE_MY_SETUP') {
+          const owned = peerSeatMapRef.current.get(peerId);
+          if (owned === undefined || owned !== msg.seat) return;
+          const nextSlots = curLobby.slots.map((s) =>
+            s.seat === msg.seat ? { ...s, formation: msg.formation, generalId: msg.generalId } : s
+          ) as RoomLobbyState['slots'];
+          syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          return;
+        }
+
+        if (msg.type === 'CLIENT_ACTION') {
+          const owned = peerSeatMapRef.current.get(peerId);
+          if (owned === undefined) return;
+          const actor = getActionActorSeat(msg.action);
+          if (actor !== null && actor !== owned) return;
+          applyAndBroadcastHostAction(msg.action);
+        }
+      },
+      onPeerDisconnected: (peerId: string) => {
+        const seat = peerSeatMapRef.current.get(peerId);
+        peerSeatMapRef.current.delete(peerId);
+        if (seat === undefined) return;
+
+        const curGame = gameStateRef.current;
+        const curLobby = lobbyRef.current;
+        if (curGame && curGame.phase !== 'ended') {
+          setDisconnectedSeats((prev) => (prev.includes(seat) ? prev : [...prev, seat]));
+          if (curLobby) {
+            const nextSlots = curLobby.slots.map((s) =>
+              s.seat === seat ? { ...s, connected: false, peerId: undefined } : s
+            ) as RoomLobbyState['slots'];
+            syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          }
+          return;
+        }
+        if (curLobby && !curLobby.started) {
+          seatTokenMapRef.current.delete(seat);
+          const nextSlots = curLobby.slots.map((s) =>
+            s.seat === seat
+              ? { ...s, kind: 'empty' as const, name: `空位(${SEAT_SHORT[seat]}军)`, peerId: undefined, formation: undefined, connected: false }
+              : s
+          ) as RoomLobbyState['slots'];
+          syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+        }
+      },
+      onReconnecting: (attempt: number) =>
+        setReconnectBanner(`🔄 网络波动，正在自动重连服务器（第 ${attempt} 次）…`),
+      onReconnected: () => {
+        flashReconnectBanner('✅ 已恢复连接，状态已同步', 3000);
+        if (lobbyRef.current) syncLobbyToGuests(lobbyRef.current);
+        if (gameStateRef.current) {
+          hostSessionRef.current?.broadcast({ type: 'GAME_STATE_SYNC', state: gameStateRef.current });
+          pushHostSnapshot(lobbyRef.current, gameStateRef.current);
+        }
+      },
+      onError: (err: string) => setNetError(err),
+    }),
+    [syncLobbyToGuests, applyAndBroadcastHostAction, pushHostSnapshot, flashReconnectBanner]
+  );
+
+  const adoptAsHost = useCallback(
+    (info: PromotedHostPayload, myNickname: string) => {
+      // Socket already handed off; do NOT call destroy() on the old guest wrapper
+      guestSessionRef.current = null;
+      peerSeatMapRef.current.clear();
+
+      const snap = info.snapshot;
+      const snapLobby = (snap?.lobby as RoomLobbyState | null | undefined) ?? lobbyRef.current;
+      const snapGame = (snap?.gameState as GameState | null | undefined) ?? gameStateRef.current;
+
+      const resolvedSeat = ((info.yourSeat ?? mySeatRef.current ?? 0) as Seat);
+      seatTokenMapRef.current.clear();
+      if (snap?.seatTokens && typeof snap.seatTokens === 'object') {
+        for (const [k, v] of Object.entries(snap.seatTokens)) {
+          const s = Number(k);
+          if (Number.isInteger(s) && v) seatTokenMapRef.current.set(s as Seat, v);
+        }
+      }
+      seatTokenMapRef.current.set(resolvedSeat, getOrCreateClientToken());
+
+      hostPeerIdRef.current = info.peerId;
+      setNetRole('host');
+      netRoleRef.current = 'host';
+      setMySeat(resolvedSeat);
+      mySeatRef.current = resolvedSeat;
+      setMyLobbySeat(resolvedSeat);
+      setNetError(null);
+
+      // Build updated lobby marking myself online and absent human seats temporarily offline
+      const offlineSeats: Seat[] = [];
+      let nextLobby: RoomLobbyState | null = null;
+      if (snapLobby) {
+        const nextSlots = snapLobby.slots.map((sl) => {
+          if (sl.seat === resolvedSeat) {
+            return { ...sl, kind: 'human' as const, name: myNickname || sl.name, peerId: info.peerId, connected: true };
+          }
+          if (sl.kind === 'human') {
+            offlineSeats.push(sl.seat);
+            return { ...sl, connected: false, peerId: undefined };
+          }
+          return sl;
+        }) as RoomLobbyState['slots'];
+        nextLobby = { ...snapLobby, slots: nextSlots };
+        setLobbyState(nextLobby);
+        lobbyRef.current = nextLobby;
+      }
+
+      if (snapGame) {
+        prevTurnRef.current = snapGame.turn;
+        setOpeningStep('none');
+        setGameState(snapGame);
+        gameStateRef.current = snapGame;
+        setDisconnectedSeats(snapGame.phase === 'playing' ? offlineSeats : []);
+      }
+
+      const hostSession = new P2PHostSession(
+        info.roomCode,
+        createHostCallbacks(myNickname),
+        info.hostToken,
+        {
+          adoptedWs: info.ws,
+          peerId: info.peerId,
+          reattachedGuests: info.reattachedGuests,
+          clientToken: getOrCreateClientToken(),
+          hostName: myNickname,
+        }
+      );
+      hostSessionRef.current = hostSession;
+
+      saveActiveNetSession({
+        roomCode: info.roomCode,
+        gameMode: '4p',
+        role: 'host',
+        mySeat: resolvedSeat,
+        nickname: myNickname,
+        hostToken: info.hostToken,
+      });
+
+      if (nextLobby || snapGame) {
+        pushHostSnapshot(nextLobby, snapGame ?? null);
+      }
+      flashReconnectBanner(
+        `🔄 已自动联回对局 #${info.roomCode}（可直接操作，对方回来后自动同步，对局保留 1 小时）`,
+        5500
+      );
+    },
+    [createHostCallbacks, pushHostSnapshot, flashReconnectBanner]
+  );
+
   const handleCreateRoom = useCallback(
     (
       opts: {
@@ -418,7 +738,7 @@ export const App: React.FC = () => {
       savedState?: GameState
     ) => {
       ensureLobbyDirectory();
-      handleLeaveRoom();
+      handleLeaveRoom(false, true);
       setNetError(null);
       loadedSaveStateRef.current = savedState ?? null;
       const code = generateRoomCode();
@@ -435,232 +755,130 @@ export const App: React.FC = () => {
         savedMatch,
       };
 
-      const session = new P2PHostSession(code, {
-        onReady: (peerId) => {
-          hostPeerIdRef.current = peerId;
-          const updatedSlots = initialLobby.slots.map((s) =>
-            s.seat === 0 ? { ...s, peerId, name: opts.nickname } : s
-          ) as RoomLobbyState['slots'];
-          const readyLobby = { ...initialLobby, slots: updatedSlots };
-          setLobbyState(readyLobby);
-          lobbyRef.current = readyLobby;
-          setMyLobbySeat(0);
-          setMySeat(0);
-          setNetRole('host');
-          netRoleRef.current = 'host';
-          if (opts.isPublic) {
-            lobbyDirRef.current?.announceRoom(toPublicSummary(readyLobby));
-          }
-        },
-        onClientMessage: (peerId, msg) => {
-          const curLobby = lobbyRef.current;
-          if (!curLobby) return;
-
-          if (msg.type === 'JOIN_HELLO') {
-            const token = msg.clientToken;
-            let rejoinSeat: Seat | null = null;
-            if (token) {
-              for (const [st, tk] of seatTokenMapRef.current.entries()) {
-                if (tk === token) { rejoinSeat = st; break; }
-              }
-            }
-            if (rejoinSeat === null && curLobby.started) {
-              const disc = curLobby.slots.find((s) => s.kind === 'human' && !s.connected && s.name === msg.name);
-              if (disc) rejoinSeat = disc.seat;
-            }
-            if (rejoinSeat !== null) {
-              peerSeatMapRef.current.set(peerId, rejoinSeat);
-              if (token) seatTokenMapRef.current.set(rejoinSeat, token);
-              const nextSlots = curLobby.slots.map((s) =>
-                s.seat === rejoinSeat ? { ...s, kind: 'human' as const, name: msg.name || s.name, peerId, connected: true } : s
-              ) as RoomLobbyState['slots'];
-              const nextLobby = { ...curLobby, slots: nextSlots };
-              syncLobbyToGuests(nextLobby);
-              session.sendTo(peerId, { type: 'LOBBY_SYNC', lobby: nextLobby, yourSeat: rejoinSeat });
-              setDisconnectedSeats((prev) => prev.filter((x) => x !== rejoinSeat));
-              const curGame = gameStateRef.current;
-              if (curGame) {
-                if (curGame.players[rejoinSeat].isBot) {
-                  applyAndBroadcastHostAction({ type: 'TOGGLE_SEAT_BOT', seat: rejoinSeat, isBot: false });
-                } else {
-                  session.sendTo(peerId, { type: 'GAME_STATE_SYNC', state: curGame });
-                }
-              }
-              return;
-            }
-            if (curLobby.started) {
-              session.sendTo(peerId, { type: 'ERROR_MSG', message: '该房间已开始对局' });
-              return;
-            }
-            const emptySlot = curLobby.slots.find((s) => s.kind === 'empty');
-            if (!emptySlot) {
-              session.sendTo(peerId, { type: 'ERROR_MSG', message: '房间已满，请等待房主腾出空位' });
-              return;
-            }
-            const nextSlots = curLobby.slots.map((s) =>
-              s.seat === emptySlot.seat
-                ? { ...s, kind: 'human' as const, name: msg.name, peerId, connected: true }
-                : s
-            ) as RoomLobbyState['slots'];
-            peerSeatMapRef.current.set(peerId, emptySlot.seat);
-            if (token) seatTokenMapRef.current.set(emptySlot.seat, token);
-            syncLobbyToGuests({ ...curLobby, slots: nextSlots });
-            return;
-          }
-
-          if (msg.type === 'CLAIM_SEAT') {
-            if (curLobby.started) return;
-            const target = curLobby.slots[msg.seat];
-            if (!target || target.kind !== 'empty') return;
-            const oldSeat = peerSeatMapRef.current.get(peerId);
-            const nextSlots = curLobby.slots.map((s) => {
-              if (oldSeat !== undefined && s.seat === oldSeat) {
-                return { ...s, kind: 'empty' as const, name: `空位(${SEAT_SHORT[s.seat]}军)`, peerId: undefined, formation: undefined, connected: false };
-              }
-              if (s.seat === msg.seat) {
-                return { ...s, kind: 'human' as const, name: msg.name, peerId, connected: true };
-              }
-              return s;
-            }) as RoomLobbyState['slots'];
-            peerSeatMapRef.current.set(peerId, msg.seat);
-            syncLobbyToGuests({ ...curLobby, slots: nextSlots });
-            return;
-          }
-
-          if (msg.type === 'UPDATE_MY_SETUP') {
-            const owned = peerSeatMapRef.current.get(peerId);
-            if (owned === undefined || owned !== msg.seat) return;
-            const nextSlots = curLobby.slots.map((s) =>
-              s.seat === msg.seat ? { ...s, formation: msg.formation, generalId: msg.generalId } : s
-            ) as RoomLobbyState['slots'];
-            syncLobbyToGuests({ ...curLobby, slots: nextSlots });
-            return;
-          }
-
-          if (msg.type === 'CLIENT_ACTION') {
-            const owned = peerSeatMapRef.current.get(peerId);
-            if (owned === undefined) return;
-            const actor = getActionActorSeat(msg.action);
-            if (actor !== null && actor !== owned) return;
-            applyAndBroadcastHostAction(msg.action);
-          }
-        },
-        onPeerDisconnected: (peerId) => {
-          const seat = peerSeatMapRef.current.get(peerId);
-          peerSeatMapRef.current.delete(peerId);
-          if (seat === undefined) return;
-
-          const curGame = gameStateRef.current;
-          const curLobby = lobbyRef.current;
-          if (curGame && curGame.phase !== 'ended') {
-            setDisconnectedSeats((prev) => (prev.includes(seat) ? prev : [...prev, seat]));
-            if (curLobby) {
-              const nextSlots = curLobby.slots.map((s) =>
-                s.seat === seat ? { ...s, connected: false, peerId: undefined } : s
-              ) as RoomLobbyState['slots'];
-              syncLobbyToGuests({ ...curLobby, slots: nextSlots });
-            }
-            return;
-          }
-          if (curLobby && !curLobby.started) {
-            seatTokenMapRef.current.delete(seat);
-            const nextSlots = curLobby.slots.map((s) =>
-              s.seat === seat
-                ? { ...s, kind: 'empty' as const, name: `空位(${SEAT_SHORT[seat]}军)`, peerId: undefined, formation: undefined, connected: false }
-                : s
-            ) as RoomLobbyState['slots'];
-            syncLobbyToGuests({ ...curLobby, slots: nextSlots });
-          }
-        },
-        onReconnecting: (attempt) => setReconnectBanner(`🔄 网络波动，正在自动重连服务器（第 ${attempt} 次）…`),
-        onReconnected: () => {
-          setReconnectBanner(null);
-          if (lobbyRef.current) syncLobbyToGuests(lobbyRef.current);
-          if (gameStateRef.current) {
-            hostSessionRef.current?.broadcast({ type: 'GAME_STATE_SYNC', state: gameStateRef.current });
-          }
-        },
-        onError: (err) => setNetError(err),
-      });
+      const session = new P2PHostSession(
+        code,
+        createHostCallbacks(opts.nickname, initialLobby, opts.isPublic),
+        undefined,
+        { clientToken: getOrCreateClientToken(), hostName: opts.nickname }
+      );
 
       hostSessionRef.current = session;
       setLobbyState(initialLobby);
       lobbyRef.current = initialLobby;
       setMyLobbySeat(0);
       setMySeat(0);
+      mySeatRef.current = 0;
       setNetRole('host');
       netRoleRef.current = 'host';
     },
-    [ensureLobbyDirectory, handleLeaveRoom, syncLobbyToGuests, applyAndBroadcastHostAction]
+    [ensureLobbyDirectory, handleLeaveRoom, createHostCallbacks]
   );
 
   const handleJoinRoom = useCallback(
-    (roomCode: string, nickname: string) => {
+    (roomCode: string, nickname: string, rejoinOpts?: { mode: 'rejoin'; preferredSeat?: number }) => {
       ensureLobbyDirectory();
-      handleLeaveRoom();
+      handleLeaveRoom(false, false);
       setNetError(null);
-      const guest = new P2PGuestSession(roomCode, nickname, {
-        onConnected: () => {
-          setNetRole('guest');
-          netRoleRef.current = 'guest';
-          setReconnectBanner(null);
-          saveActiveNetSession({
-            roomCode: roomCode.trim().toUpperCase(),
-            gameMode: '4p',
-            role: 'guest',
-            mySeat: mySeatRef.current,
-            nickname,
-          });
-        },
-        onMessage: (msg) => {
-          if (msg.type === 'ERROR_MSG') {
-            setNetError(msg.message);
-            return;
-          }
-          if (msg.type === 'LOBBY_SYNC') {
-            setLobbyState(msg.lobby);
-            lobbyRef.current = msg.lobby;
-            if (msg.yourSeat !== undefined && msg.yourSeat !== null) {
-              setMyLobbySeat(msg.yourSeat);
-              setMySeat(msg.yourSeat);
-              saveActiveNetSession({
-                roomCode: msg.lobby.roomCode,
-                gameMode: '4p',
-                role: 'guest',
-                mySeat: msg.yourSeat,
-                nickname,
+      const guest = new P2PGuestSession(
+        roomCode,
+        nickname,
+        {
+          onConnected: () => {
+            setNetRole('guest');
+            netRoleRef.current = 'guest';
+            setReconnectBanner(null);
+            saveActiveNetSession({
+              roomCode: roomCode.trim().toUpperCase(),
+              gameMode: '4p',
+              role: 'guest',
+              mySeat: rejoinOpts?.preferredSeat ?? mySeatRef.current,
+              nickname,
+            });
+          },
+          onMessage: (msg) => {
+            if (msg.type === 'ERROR_MSG') {
+              setNetError(msg.message);
+              return;
+            }
+            if (msg.type === 'LOBBY_SYNC') {
+              setLobbyState(msg.lobby);
+              lobbyRef.current = msg.lobby;
+              if (msg.yourSeat !== undefined && msg.yourSeat !== null) {
+                setMyLobbySeat(msg.yourSeat);
+                setMySeat(msg.yourSeat);
+                mySeatRef.current = msg.yourSeat;
+                saveActiveNetSession({
+                  roomCode: msg.lobby.roomCode,
+                  gameMode: '4p',
+                  role: 'guest',
+                  mySeat: msg.yourSeat,
+                  nickname,
+                });
+              }
+              return;
+            }
+            if (msg.type === 'GAME_STATE_SYNC') {
+              setReconnectBanner(null);
+              touchActiveNetSession();
+              setGameState((prev) => {
+                if (prev && prev.turn === 0 && msg.state.turn > 0) {
+                  setOpeningStep('dingque');
+                  setPickTimeLeft(DINGQUE_PICK_SECONDS);
+                }
+                return msg.state;
               });
             }
-            return;
-          }
-          if (msg.type === 'GAME_STATE_SYNC') {
+          },
+          onPromotedToHost: (info) => adoptAsHost(info, nickname),
+          onReconnecting: (attempt) =>
+            setReconnectBanner(
+              attempt === 0
+                ? '⏳ 房主暂离（对局保留 1 小时），等待房主回来继续…'
+                : `🔄 网络断开，正在自动重连（第 ${attempt} 次）…`
+            ),
+          onReconnected: () => setReconnectBanner(null),
+          onDisconnected: () => {
             setReconnectBanner(null);
-            setGameState((prev) => {
-              if (prev && prev.turn === 0 && msg.state.turn > 0) {
-                setOpeningStep('dingque');
-                setPickTimeLeft(DINGQUE_PICK_SECONDS);
-              }
-              return msg.state;
-            });
-          }
+            setNetError('与房主断开连接');
+          },
+          onError: (err) => {
+            if (rejoinOpts?.mode === 'rejoin') {
+              clearActiveNetSession();
+            }
+            setNetError(err);
+          },
         },
-        onReconnecting: (attempt) =>
-          setReconnectBanner(
-            attempt === 0
-              ? '⏳ 房主网络短暂波动，等待房主自动重连（约30秒）…'
-              : `🔄 网络断开，正在自动重连（第 ${attempt} 次）…`
-          ),
-        onReconnected: () => setReconnectBanner(null),
-        onDisconnected: () => {
-          setReconnectBanner(null);
-          setNetError('与房主断开连接');
-        },
-        onError: (err) => setNetError(err),
-      });
+        rejoinOpts
+      );
       guestSessionRef.current = guest;
     },
-    [ensureLobbyDirectory, handleLeaveRoom]
+    [ensureLobbyDirectory, handleLeaveRoom, adoptAsHost]
   );
+
+  // Automatic 1-hour room rejoin on page load (when self-host server reports room alive)
+  useEffect(() => {
+    if (autoRejoinCheckedRef.current) return;
+    autoRejoinCheckedRef.current = true;
+    const saved = loadActiveNetSession();
+    if (!saved) return;
+    if (initialRoomCode && initialRoomCode !== saved.roomCode) return;
+    if (twoPlayerLaunch) return;
+
+    void checkRoomAlive(saved.roomCode).then((status) => {
+      if (status.alive) {
+        if (saved.gameMode === '2p' || saved.roomCode.startsWith('2')) {
+          setTwoPlayerLaunch({ mode: 'auto_rejoin', session: saved });
+        } else {
+          handleJoinRoom(saved.roomCode, saved.nickname, {
+            mode: 'rejoin',
+            preferredSeat: saved.mySeat,
+          });
+        }
+      } else if (getCachedRelayMode() === 'self-host') {
+        clearActiveNetSession();
+      }
+    });
+  }, [initialRoomCode, twoPlayerLaunch, handleJoinRoom]);
 
   const handleApplyPreset = useCallback(
     (preset: RoomPresetKey) => {
@@ -699,6 +917,21 @@ export const App: React.FC = () => {
         }) as RoomLobbyState['slots'];
         setMyLobbySeat(seat);
         setMySeat(seat);
+        mySeatRef.current = seat;
+        if (myOld !== undefined) {
+          seatTokenMapRef.current.delete(myOld);
+        }
+        seatTokenMapRef.current.set(seat, getOrCreateClientToken());
+        if (hostSessionRef.current) {
+          saveActiveNetSession({
+            roomCode: cur.roomCode,
+            gameMode: '4p',
+            role: 'host',
+            mySeat: seat,
+            nickname: myName,
+            hostToken: hostSessionRef.current.hostToken,
+          });
+        }
         syncLobbyToGuests({ ...cur, slots: nextSlots });
       } else if (netRoleRef.current === 'guest') {
         const myName = myLobbySeat !== null ? cur.slots[myLobbySeat]?.name || '访客' : '访客';
@@ -816,14 +1049,16 @@ export const App: React.FC = () => {
     lobbyDirRef.current?.removeRoom(cur.roomCode);
 
     setMySeat(hostSeat);
+    mySeatRef.current = hostSeat;
     setGameState(started);
     gameStateRef.current = started;
     setSelectedPieceNodeId(null);
     setBoardTargetSession(null);
     setDisconnectedSeats([]);
     hostSessionRef.current?.broadcast({ type: 'GAME_STATE_SYNC', state: started });
+    pushHostSnapshot(startedLobby, started);
     setOpeningStep('none');
-  }, [myLobbySeat, syncLobbyToGuests]);
+  }, [myLobbySeat, syncLobbyToGuests, pushHostSnapshot]);
 
   const handleSaveCurrentMatch = useCallback(async (forceNewCode = false) => {
     const cur = gameStateRef.current;
@@ -1306,7 +1541,9 @@ export const App: React.FC = () => {
           onLeaveLobbyTab={handleLeaveLobbyTab}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
-          onLeaveRoom={handleLeaveRoom}
+          onLeaveRoom={() =>
+            handleLeaveRoom(true, netRoleRef.current === 'host' && !lobbyRef.current?.started)
+          }
           onRefreshLobby={() => lobbyDirRef.current?.refresh()}
           onApplyPreset={handleApplyPreset}
           onToggleLobbyGenerals={handleToggleLobbyGenerals}
@@ -1322,7 +1559,7 @@ export const App: React.FC = () => {
         <div className="game-layout">
           <header className="top-bar">
             <div className="top-title">
-              <strong>五合一终极牌桌</strong>
+              <strong className="top-brand-title">五合一终极牌桌</strong>
               {gameState.turn === 0 ? (
                 <span className="turn-chip">🎲 开局掷骰定先手中</span>
               ) : (
@@ -1334,20 +1571,8 @@ export const App: React.FC = () => {
                 </span>
               )}
               <span className="my-seat-chip">我是 {SEAT_SHORT[mySeat]}军</span>
-              {gameState.phase === 'playing' && (
-            <FloatingEventToasts
-              turn={gameState.turn}
-              logs={gameState.logs}
-              isMyTurn={gameState.turn > 0 && !gameState.pendingPrompt && gameState.currentSeat === mySeat}
-              isMyPrompt={getPendingActorSeat(gameState) === mySeat}
-              promptHint={gameState.pendingPrompt ? (PROMPT_HINTS[gameState.pendingPrompt.kind] ?? null) : null}
-              bossKeyActive={bossKeyActive}
-              desktopNotify={desktopNotify}
-              baseTitle={GAME_TITLE}
-            />
-          )}
-
-          {gameState.phase === 'ended' && (
+              {netRole !== 'solo' && <span className="live-ttl-chip">⏱ 1小时留局</span>}
+              {gameState.phase === 'ended' && (
                 <span className="winner-chip">{gameState.winReason}</span>
               )}
             </div>
@@ -1417,7 +1642,8 @@ export const App: React.FC = () => {
               <button
                 className="btn btn-sm"
                 onClick={() => {
-                  handleLeaveRoom(true);
+                  const ended = gameState.phase === 'ended';
+                  handleLeaveRoom(true, ended);
                   setGameState(null);
                   setOpeningStep('none');
                 }}
@@ -1429,12 +1655,12 @@ export const App: React.FC = () => {
 
           {reconnectBanner && <div className="reconnect-banner">{reconnectBanner}</div>}
 
-          {/* Mid-game disconnect AI takeover banner on Host */}
+          {/* Mid-game disconnect banner on Host */}
           {netRole === 'host' && disconnectedSeats.length > 0 && (
             <div className="disconnect-banner">
               {disconnectedSeats.map((ds) => (
                 <span key={ds} className="disc-item">
-                  ⚠ {SEAT_SHORT[ds]}军玩家已掉线
+                  ⏳ {SEAT_SHORT[ds]}军暂离（对局保留 1 小时，你可继续出牌，对方联回自动续上）
                   <button
                     className="btn btn-xs btn-gold"
                     onClick={() => {
@@ -1442,7 +1668,7 @@ export const App: React.FC = () => {
                       setDisconnectedSeats((prev) => prev.filter((x) => x !== ds));
                     }}
                   >
-                    🤖 AI 接管
+                    🤖 临时 AI 接管
                   </button>
                 </span>
               ))}
@@ -1557,7 +1783,7 @@ export const App: React.FC = () => {
                 <button
                   className="btn btn-primary btn-lg"
                   onClick={() => {
-                    handleLeaveRoom();
+                    handleLeaveRoom(true, true);
                     setGameState(null);
                     setOpeningStep('none');
                   }}

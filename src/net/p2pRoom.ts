@@ -1,4 +1,11 @@
-import { RelayGuestSession, RelayHostSession } from './relayTransport';
+import {
+  PromotedHostPayload,
+  RelayGuestSession,
+  RelayGuestSessionOptions,
+  RelayHostSession,
+  RelayHostSessionOptions,
+  RoomSnapshotPayload,
+} from './relayTransport';
 import {
   FormationStyle,
   GameAction,
@@ -190,7 +197,7 @@ export function detectPresetFromSlots(
 }
 
 export interface HostCallbacks {
-  onReady: (peerId: string, roomCode: string) => void;
+  onReady: (peerId: string, roomCode: string, snapshot?: RoomSnapshotPayload | null) => void;
   onClientMessage: (peerId: string, msg: P2PMessage) => void;
   onPeerDisconnected: (peerId: string) => void;
   onError: (err: string) => void;
@@ -205,16 +212,27 @@ export interface GuestCallbacks {
   onError: (err: string) => void;
   onReconnecting?: (attempt: number) => void;
   onReconnected?: () => void;
+  onPromotedToHost?: (info: PromotedHostPayload) => void;
 }
 
 export class P2PHostSession extends RelayHostSession<P2PMessage> {
-  constructor(roomCode: string, cb: HostCallbacks, hostToken?: string) {
-    super(roomCode, cb, hostToken);
+  constructor(
+    roomCode: string,
+    cb: HostCallbacks,
+    hostToken?: string,
+    opts?: RelayHostSessionOptions
+  ) {
+    super(roomCode, cb, hostToken, opts);
   }
 }
 
 export class P2PGuestSession extends RelayGuestSession<P2PMessage> {
-  constructor(roomCode: string, guestName: string, cb: GuestCallbacks) {
-    super(roomCode, guestName, cb);
+  constructor(
+    roomCode: string,
+    guestName: string,
+    cb: GuestCallbacks,
+    opts?: RelayGuestSessionOptions
+  ) {
+    super(roomCode, guestName, cb, opts);
   }
 }

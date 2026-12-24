@@ -25,7 +25,9 @@ export const TurnRecapPanel: React.FC<{
   logs: ActivityLogEntry[];
 }> = ({ turn, logs }) => {
   const [viewMode, setViewMode] = useState<'current' | 'prev'>('current');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 640 : true
+  );
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {

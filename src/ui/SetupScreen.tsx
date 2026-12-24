@@ -58,6 +58,7 @@ interface Props {
           };
         }
       | { mode: 'join'; roomCode: string; nickname: string }
+      | { mode: 'auto_rejoin'; session: ActiveNetSession }
       | { mode: 'resume_solo'; save: SavedMatchRecord }
       | { mode: 'resume_room'; save: SavedMatchRecord; nickname: string }
   ) => void;
@@ -78,7 +79,7 @@ interface Props {
     preset: RoomPresetKey;
     enableGenerals: boolean;
   }) => void;
-  onJoinRoom: (roomCode: string, nickname: string) => void;
+  onJoinRoom: (roomCode: string, nickname: string, rejoinOpts?: { mode: 'rejoin'; preferredSeat?: number }) => void;
   onLeaveRoom: () => void;
   onRefreshLobby: () => void;
   onApplyPreset: (preset: RoomPresetKey) => void;
@@ -153,10 +154,7 @@ export const SetupScreen: React.FC<Props> = ({
   const [saveLoading, setSaveLoading] = useState(false);
   const [recentSaves, setRecentSaves] = useState<SavedMatchMeta[]>([]);
   const [copiedTip, setCopiedTip] = useState(false);
-  const [savedSession, setSavedSession] = useState<ActiveNetSession | null>(() => {
-    const s = loadActiveNetSession();
-    return s && s.role === 'guest' ? s : null;
-  });
+  const [savedSession, setSavedSession] = useState<ActiveNetSession | null>(() => loadActiveNetSession());
 
   useEffect(() => {
     if (modeTab === 'lobby' && !lobbyState) {
@@ -514,9 +512,9 @@ export const SetupScreen: React.FC<Props> = ({
                       const s = savedSession;
                       setSavedSession(null);
                       if (s.gameMode === '2p' || s.roomCode.startsWith('2')) {
-                        onLaunch2P({ mode: 'join', roomCode: s.roomCode, nickname: s.nickname });
+                        onLaunch2P({ mode: 'auto_rejoin', session: s });
                       } else {
-                        onJoinRoom(s.roomCode, s.nickname);
+                        onJoinRoom(s.roomCode, s.nickname, { mode: 'rejoin', preferredSeat: s.mySeat });
                       }
                     }}
                   >

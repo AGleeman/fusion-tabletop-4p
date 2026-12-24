@@ -79,16 +79,214 @@ export function createGameServer(options = {}) {
   const host = options.host || process.env.HOST || '0.0.0.0';
   const port = options.port !== undefined ? Number(options.port) : Number(process.env.PORT || 3000);
   const keepaliveMs = options.keepaliveMs ?? 25000;
-  const hostGraceMs = options.hostGraceMs ?? 30000;
+  const hostGraceMs = options.hostGraceMs ?? 60 * 60 * 1000;
 
   /** @type {Set<WebSocket>} */
   const lobbySubs = new Set();
   /** @type {Map<string, { room: any, ownerWs: WebSocket }>} */
   const lobbyRooms = new Map();
-  /** @type {Map<string, { roomCode: string, hostWs: WebSocket | null, hostPeerId: string, hostToken: string, graceTimer: ReturnType<typeof setTimeout> | null, guests: Map<string, WebSocket> }>} */
+  /** @type {Map<string, {
+   *   roomCode: string,
+   *   gameMode: '2p' | '4p',
+   *   hostWs: WebSocket | null,
+   *   hostPeerId: string,
+   *   hostToken: string,
+   *   hostClientToken: string,
+   *   hostName: string,
+   *   expiresAt: number,
+   *   expiryTimer: ReturnType<typeof setTimeout> | null,
+   *   guests: Map<string, WebSocket>,
+   *   guestInfos: Map<string, { name: string, clientToken?: string }>,
+   *   snapshot: { lobby: any, gameState: any, seatTokens: Record<string, string>, updatedAt: number } | null
+   * }>} */
   const gameRooms = new Map();
   /** @type {WeakMap<WebSocket, { role?: 'host' | 'guest', roomCode?: string, peerId?: string, announcedCodes: Set<string>, isAlive: boolean }>} */
   const metaMap = new WeakMap();
+
+  function liveFilePath(code) {
+    return path.join(savesDir, `_live_${code}.json`);
+  }
+
+  function deleteLiveRoomFile(code) {
+    try {
+      const fp = liveFilePath(code);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    } catch {
+      // ignore
+    }
+  }
+
+  function persistLiveRoom(room) {
+    if (!room || !room.snapshot) return;
+    try {
+      fs.mkdirSync(savesDir, { recursive: true });
+      const data = {
+        roomCode: room.roomCode,
+        gameMode: room.gameMode,
+        hostPeerId: room.hostPeerId,
+        hostToken: room.hostToken,
+        hostClientToken: room.hostClientToken || '',
+        hostName: room.hostName || '',
+        expiresAt: room.expiresAt,
+        snapshot: room.snapshot,
+      };
+      const target = liveFilePath(room.roomCode);
+      const tmp = `${target}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data), 'utf-8');
+      fs.renameSync(tmp, target);
+    } catch {
+      // ignore disk write error
+    }
+  }
+
+  function expireRoomNow(code) {
+    const cur = gameRooms.get(code);
+    if (!cur) return;
+    if (cur.hostWs && cur.hostWs.readyState === WebSocket.OPEN) {
+      // Keep alive while host is actively connected
+      touchRoom(cur);
+      return;
+    }
+    if (cur.expiryTimer) {
+      clearTimeout(cur.expiryTimer);
+      cur.expiryTimer = null;
+    }
+    for (const guestWs of cur.guests.values()) {
+      safeSend(guestWs, { type: 'DISCONNECTED', reason: '对局已超过1小时无活动，房间已关闭' });
+    }
+    cur.guests.clear();
+    cur.guestInfos.clear();
+    gameRooms.delete(code);
+    deleteLiveRoomFile(code);
+    if (removeLobbyRoomByCode(code)) {
+      broadcastLobbyList();
+    }
+  }
+
+  function touchRoom(room, ttlOverrideMs) {
+    const ttl = ttlOverrideMs !== undefined ? ttlOverrideMs : hostGraceMs;
+    room.expiresAt = Date.now() + Math.max(0, ttl);
+    if (room.expiryTimer) {
+      clearTimeout(room.expiryTimer);
+      room.expiryTimer = null;
+    }
+    if (ttl > 0) {
+      const code = room.roomCode;
+      room.expiryTimer = setTimeout(() => expireRoomNow(code), ttl);
+      if (typeof room.expiryTimer.unref === 'function') {
+        room.expiryTimer.unref();
+      }
+    }
+  }
+
+  function matchSeatFromSnapshot(snapshot, clientToken, nickname, preferredSeat) {
+    if (!snapshot) return typeof preferredSeat === 'number' ? preferredSeat : null;
+    const seatTokens = snapshot.seatTokens;
+    if (clientToken && seatTokens && typeof seatTokens === 'object') {
+      for (const [stKey, tkVal] of Object.entries(seatTokens)) {
+        if (tkVal === clientToken) {
+          const parsed = Number(stKey);
+          if (Number.isInteger(parsed)) return parsed;
+        }
+      }
+    }
+    const slots = snapshot.lobby?.slots;
+    if (Array.isArray(slots)) {
+      if (typeof preferredSeat === 'number') {
+        const pref = slots.find((s) => s && s.seat === preferredSeat && s.kind === 'human');
+        if (pref) return pref.seat;
+      }
+      if (nickname) {
+        const byName = slots.find((s) => s && s.kind === 'human' && s.name === nickname);
+        if (byName) return byName.seat;
+      }
+    }
+    return typeof preferredSeat === 'number' ? preferredSeat : null;
+  }
+
+  function promoteSocketToHost(room, ws, targetMeta, opts) {
+    const { clientToken = '', nickname = '', preferredSeat, messageType = 'PROMOTED_TO_HOST' } = opts || {};
+    const hostPeerId = randomId(`host-${room.roomCode}`);
+    room.hostWs = ws;
+    room.hostPeerId = hostPeerId;
+    room.hostToken = randomId('htok');
+    room.hostClientToken = clientToken;
+    room.hostName = nickname;
+    targetMeta.role = 'host';
+    targetMeta.roomCode = room.roomCode;
+    targetMeta.peerId = hostPeerId;
+
+    touchRoom(room);
+    persistLiveRoom(room);
+
+    const yourSeat = matchSeatFromSnapshot(room.snapshot, clientToken, nickname, preferredSeat);
+    const reattachedGuests = Array.from(room.guests.keys());
+
+    safeSend(ws, {
+      type: messageType,
+      roomCode: room.roomCode,
+      peerId: hostPeerId,
+      hostToken: room.hostToken,
+      yourSeat,
+      snapshot: room.snapshot,
+      reattachedGuests,
+      expiresAt: room.expiresAt,
+    });
+
+    for (const [gid, guestWs] of room.guests.entries()) {
+      safeSend(guestWs, { type: 'HOST_BACK' });
+      const ginfo = room.guestInfos.get(gid) || { name: '访客玩家' };
+      safeSend(ws, {
+        type: 'FROM_GUEST',
+        peerId: gid,
+        payload: {
+          type: 'JOIN_HELLO',
+          name: ginfo.name,
+          clientToken: ginfo.clientToken,
+        },
+      });
+    }
+  }
+
+  // Restore non-expired live rooms from disk on startup
+  try {
+    if (fs.existsSync(savesDir)) {
+      const now = Date.now();
+      for (const fname of fs.readdirSync(savesDir)) {
+        if (!fname.startsWith('_live_') || !fname.endsWith('.json')) continue;
+        const fp = path.join(savesDir, fname);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+          if (!parsed?.roomCode || !parsed?.snapshot || !parsed?.expiresAt || parsed.expiresAt <= now) {
+            try { fs.unlinkSync(fp); } catch { /* ignore */ }
+            continue;
+          }
+          const code = String(parsed.roomCode).trim().toUpperCase();
+          const room = {
+            roomCode: code,
+            gameMode: parsed.gameMode === '2p' ? '2p' : '4p',
+            hostWs: null,
+            hostPeerId: parsed.hostPeerId || randomId(`host-${code}`),
+            hostToken: parsed.hostToken || randomId('htok'),
+            hostClientToken: parsed.hostClientToken || '',
+            hostName: parsed.hostName || '',
+            expiresAt: Number(parsed.expiresAt),
+            expiryTimer: null,
+            guests: new Map(),
+            guestInfos: new Map(),
+            snapshot: parsed.snapshot,
+          };
+          gameRooms.set(code, room);
+          const remaining = Math.max(1000, room.expiresAt - now);
+          touchRoom(room, remaining);
+        } catch {
+          try { fs.unlinkSync(fp); } catch { /* ignore */ }
+        }
+      }
+    }
+  } catch {
+    // ignore startup restore error
+  }
 
   function getMeta(ws) {
     let m = metaMap.get(ws);
@@ -126,6 +324,7 @@ export function createGameServer(options = {}) {
     if (!room) return;
     if (room.guests.get(meta.peerId) === ws) {
       room.guests.delete(meta.peerId);
+      room.guestInfos.delete(meta.peerId);
       safeSend(room.hostWs, { type: 'GUEST_LEFT', peerId: meta.peerId });
     }
   }
@@ -134,40 +333,71 @@ export function createGameServer(options = {}) {
     if (!meta.roomCode) return;
     const room = gameRooms.get(meta.roomCode);
     if (!room || room.hostWs !== ws) return;
+    const code = meta.roomCode;
 
-    if (!force && hostGraceMs > 0 && room.guests.size > 0) {
+    if (force) {
+      if (room.expiryTimer) {
+        clearTimeout(room.expiryTimer);
+        room.expiryTimer = null;
+      }
+      for (const guestWs of room.guests.values()) {
+        safeSend(guestWs, { type: 'DISCONNECTED', reason: '房主已离开房间' });
+      }
+      room.guests.clear();
+      room.guestInfos.clear();
+      gameRooms.delete(code);
+      deleteLiveRoomFile(code);
+      if (removeLobbyRoomByCode(code, ws)) {
+        broadcastLobbyList();
+      }
+      return;
+    }
+
+    // Passive disconnect / refresh / tab close:
+    // If an active match snapshot exists and a guest is currently online, promote that guest immediately!
+    if (room.snapshot && room.snapshot.gameState && room.guests.size > 0) {
+      for (const [gid, gws] of room.guests.entries()) {
+        if (gws && gws.readyState === WebSocket.OPEN) {
+          const ginfo = room.guestInfos.get(gid) || { name: '访客玩家' };
+          room.guests.delete(gid);
+          room.guestInfos.delete(gid);
+          const gMeta = getMeta(gws);
+          promoteSocketToHost(room, gws, gMeta, {
+            clientToken: ginfo.clientToken || '',
+            nickname: ginfo.name || '访客玩家',
+            messageType: 'PROMOTED_TO_HOST',
+          });
+          return;
+        }
+      }
+    }
+
+    // Otherwise keep the room alive for hostGraceMs (default 1 hour) if snapshot exists OR waiting guests exist
+    if (hostGraceMs > 0 && (room.snapshot || room.guests.size > 0)) {
       room.hostWs = null;
+      touchRoom(room);
+      if (room.snapshot) {
+        persistLiveRoom(room);
+      }
       const graceSeconds = Math.max(1, Math.round(hostGraceMs / 1000));
       for (const guestWs of room.guests.values()) {
         safeSend(guestWs, { type: 'HOST_OFFLINE', graceSeconds });
       }
-      if (room.graceTimer) clearTimeout(room.graceTimer);
-      const code = meta.roomCode;
-      room.graceTimer = setTimeout(() => {
-        const cur = gameRooms.get(code);
-        if (!cur || cur.hostWs) return;
-        for (const guestWs of cur.guests.values()) {
-          safeSend(guestWs, { type: 'DISCONNECTED', reason: '房主长时间离线，房间已关闭' });
-        }
-        cur.guests.clear();
-        gameRooms.delete(code);
-        if (removeLobbyRoomByCode(code, ws)) {
-          broadcastLobbyList();
-        }
-      }, hostGraceMs);
       return;
     }
 
-    if (room.graceTimer) {
-      clearTimeout(room.graceTimer);
-      room.graceTimer = null;
+    if (room.expiryTimer) {
+      clearTimeout(room.expiryTimer);
+      room.expiryTimer = null;
     }
     for (const guestWs of room.guests.values()) {
       safeSend(guestWs, { type: 'DISCONNECTED', reason: '房主已离开房间' });
     }
     room.guests.clear();
-    gameRooms.delete(meta.roomCode);
-    if (removeLobbyRoomByCode(meta.roomCode, ws)) {
+    room.guestInfos.clear();
+    gameRooms.delete(code);
+    deleteLiveRoomFile(code);
+    if (removeLobbyRoomByCode(code, ws)) {
       broadcastLobbyList();
     }
   }
@@ -229,12 +459,39 @@ export function createGameServer(options = {}) {
       return;
     }
 
+    if (pathname.startsWith('/api/rooms/') && pathname.endsWith('/status') && req.method === 'GET') {
+      const code = pathname.slice('/api/rooms/'.length, pathname.length - '/status'.length).trim().toUpperCase();
+      const room = gameRooms.get(code);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      if (!room || (room.expiresAt && room.expiresAt <= Date.now() && !room.hostWs)) {
+        res.end(JSON.stringify({ ok: true, alive: false }));
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          ok: true,
+          alive: true,
+          roomCode: room.roomCode,
+          gameMode: room.gameMode,
+          hostOnline: Boolean(room.hostWs && room.hostWs.readyState === WebSocket.OPEN),
+          started: Boolean(room.snapshot?.lobby?.started || room.snapshot?.gameState),
+          guestCount: room.guests.size,
+          expiresAt: room.expiresAt,
+          remainingSeconds: Math.max(0, Math.round((room.expiresAt - Date.now()) / 1000)),
+        })
+      );
+      return;
+    }
+
     if (pathname === '/api/saves' && req.method === 'GET') {
       const list = [];
       try {
         if (fs.existsSync(savesDir)) {
           for (const fname of fs.readdirSync(savesDir)) {
-            if (!fname.endsWith('.json')) continue;
+            if (!fname.endsWith('.json') || fname.startsWith('_live_')) continue;
             try {
               const raw = fs.readFileSync(path.join(savesDir, fname), 'utf-8');
               const parsed = JSON.parse(raw);
@@ -383,8 +640,10 @@ export function createGameServer(options = {}) {
             break;
           }
           const incomingToken = msg.hostToken ? String(msg.hostToken) : '';
+          const incomingClientToken = msg.clientToken ? String(msg.clientToken) : '';
+          const incomingHostName = msg.hostName ? String(msg.hostName) : '';
           const existing = gameRooms.get(roomCode);
-          // Reattach host inside grace period when hostToken matches!
+          // Reattach host inside retention window when hostToken matches!
           if (
             existing &&
             !existing.hostWs &&
@@ -392,19 +651,20 @@ export function createGameServer(options = {}) {
             existing.hostToken &&
             existing.hostToken === incomingToken
           ) {
-            if (existing.graceTimer) {
-              clearTimeout(existing.graceTimer);
-              existing.graceTimer = null;
-            }
             existing.hostWs = ws;
+            if (incomingClientToken) existing.hostClientToken = incomingClientToken;
+            if (incomingHostName) existing.hostName = incomingHostName;
             meta.role = 'host';
             meta.roomCode = roomCode;
             meta.peerId = existing.hostPeerId;
+            touchRoom(existing);
             safeSend(ws, {
               type: 'HOST_READY',
               peerId: existing.hostPeerId,
               roomCode,
               reattachedGuests: Array.from(existing.guests.keys()),
+              snapshot: existing.snapshot,
+              expiresAt: existing.expiresAt,
             });
             for (const guestWs of existing.guests.values()) {
               safeSend(guestWs, { type: 'HOST_BACK' });
@@ -422,15 +682,83 @@ export function createGameServer(options = {}) {
           meta.role = 'host';
           meta.roomCode = roomCode;
           meta.peerId = hostPeerId;
-          gameRooms.set(roomCode, {
+          const room = {
             roomCode,
+            gameMode: roomCode.startsWith('2') ? '2p' : '4p',
             hostWs: ws,
             hostPeerId,
             hostToken: incomingToken || randomId('htok'),
-            graceTimer: null,
+            hostClientToken: incomingClientToken,
+            hostName: incomingHostName,
+            expiresAt: Date.now() + hostGraceMs,
+            expiryTimer: null,
             guests: new Map(),
+            guestInfos: new Map(),
+            snapshot: null,
+          };
+          gameRooms.set(roomCode, room);
+          touchRoom(room);
+          safeSend(ws, {
+            type: 'HOST_READY',
+            peerId: hostPeerId,
+            roomCode,
+            reattachedGuests: [],
+            expiresAt: room.expiresAt,
           });
-          safeSend(ws, { type: 'HOST_READY', peerId: hostPeerId, roomCode, reattachedGuests: [] });
+          break;
+        }
+        case 'SYNC_SNAPSHOT': {
+          if (meta.role !== 'host' || !meta.roomCode) break;
+          const room = gameRooms.get(meta.roomCode);
+          if (!room || room.hostWs !== ws) break;
+          room.snapshot = {
+            lobby: msg.lobby ?? null,
+            gameState: msg.gameState ?? null,
+            seatTokens: msg.seatTokens && typeof msg.seatTokens === 'object' ? msg.seatTokens : {},
+            updatedAt: Date.now(),
+          };
+          touchRoom(room);
+          persistLiveRoom(room);
+          break;
+        }
+        case 'REJOIN_ROOM': {
+          const roomCode = String(msg.roomCode || '').trim().toUpperCase();
+          const room = gameRooms.get(roomCode);
+          if (!room || (room.expiresAt && room.expiresAt <= Date.now() && !room.hostWs)) {
+            safeSend(ws, { type: 'ERROR', message: '该对局已超过1小时或已结束' });
+            break;
+          }
+          const clientToken = msg.clientToken ? String(msg.clientToken) : '';
+          const nickname = msg.nickname ? String(msg.nickname) : '玩家';
+          const preferredSeat = typeof msg.preferredSeat === 'number' ? msg.preferredSeat : undefined;
+
+          if (!room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) {
+            promoteSocketToHost(room, ws, meta, {
+              clientToken,
+              nickname,
+              preferredSeat,
+              messageType: 'REJOIN_AS_HOST',
+            });
+            break;
+          }
+
+          const guestPeerId = randomId('guest');
+          meta.role = 'guest';
+          meta.roomCode = roomCode;
+          meta.peerId = guestPeerId;
+          room.guests.set(guestPeerId, ws);
+          room.guestInfos.set(guestPeerId, { name: nickname, clientToken });
+          touchRoom(room);
+          safeSend(ws, { type: 'GUEST_CONNECTED', peerId: guestPeerId, roomCode });
+          safeSend(room.hostWs, {
+            type: 'FROM_GUEST',
+            peerId: guestPeerId,
+            payload: {
+              type: 'JOIN_HELLO',
+              name: nickname,
+              clientToken: clientToken || undefined,
+            },
+          });
           break;
         }
         case 'HOST_CLOSE': {
@@ -444,11 +772,19 @@ export function createGameServer(options = {}) {
         case 'GUEST_JOIN': {
           const roomCode = String(msg.roomCode || '').trim().toUpperCase();
           const room = gameRooms.get(roomCode);
-          if (!room || (!room.hostWs && !room.graceTimer)) {
+          if (!room || (!room.hostWs && !room.expiryTimer)) {
             safeSend(ws, { type: 'ERROR', message: '房间不存在或房主已离开，请核对房间号' });
             break;
           }
-          if (!room.hostWs && room.graceTimer) {
+          if (!room.hostWs && room.expiryTimer) {
+            if (room.snapshot && room.snapshot.gameState) {
+              promoteSocketToHost(room, ws, meta, {
+                clientToken: msg.clientToken ? String(msg.clientToken) : '',
+                nickname: msg.guestName || '访客玩家',
+                messageType: 'PROMOTED_TO_HOST',
+              });
+              break;
+            }
             safeSend(ws, { type: 'HOST_OFFLINE', graceSeconds: Math.max(1, Math.round(hostGraceMs / 1000)) });
             break;
           }
@@ -457,18 +793,22 @@ export function createGameServer(options = {}) {
             break;
           }
           const guestPeerId = randomId('guest');
+          const guestName = msg.guestName || '访客玩家';
+          const guestToken = msg.clientToken ? String(msg.clientToken) : undefined;
           meta.role = 'guest';
           meta.roomCode = roomCode;
           meta.peerId = guestPeerId;
           room.guests.set(guestPeerId, ws);
+          room.guestInfos.set(guestPeerId, { name: guestName, clientToken: guestToken });
+          touchRoom(room);
           safeSend(ws, { type: 'GUEST_CONNECTED', peerId: guestPeerId, roomCode });
           safeSend(room.hostWs, {
             type: 'FROM_GUEST',
             peerId: guestPeerId,
             payload: {
               type: 'JOIN_HELLO',
-              name: msg.guestName || '访客玩家',
-              clientToken: msg.clientToken ? String(msg.clientToken) : undefined,
+              name: guestName,
+              clientToken: guestToken,
             },
           });
           break;
@@ -476,7 +816,7 @@ export function createGameServer(options = {}) {
         case 'TO_HOST': {
           if (meta.role !== 'guest' || !meta.roomCode || !meta.peerId) break;
           const room = gameRooms.get(meta.roomCode);
-          if (!room || (!room.hostWs && !room.graceTimer)) {
+          if (!room || (!room.hostWs && !room.expiryTimer)) {
             safeSend(ws, { type: 'DISCONNECTED', reason: '房主已离开房间' });
             break;
           }
@@ -484,6 +824,7 @@ export function createGameServer(options = {}) {
             safeSend(ws, { type: 'HOST_OFFLINE', graceSeconds: Math.max(1, Math.round(hostGraceMs / 1000)) });
             break;
           }
+          touchRoom(room);
           safeSend(room.hostWs, { type: 'FROM_GUEST', peerId: meta.peerId, payload: msg.payload });
           break;
         }
@@ -491,6 +832,7 @@ export function createGameServer(options = {}) {
           if (meta.role !== 'host' || !meta.roomCode) break;
           const room = gameRooms.get(meta.roomCode);
           if (!room || room.hostWs !== ws) break;
+          touchRoom(room);
           const targetWs = room.guests.get(msg.targetPeerId);
           safeSend(targetWs, { type: 'FROM_HOST', payload: msg.payload });
           break;
@@ -499,6 +841,7 @@ export function createGameServer(options = {}) {
           if (meta.role !== 'host' || !meta.roomCode) break;
           const room = gameRooms.get(meta.roomCode);
           if (!room || room.hostWs !== ws) break;
+          touchRoom(room);
           for (const guestWs of room.guests.values()) {
             safeSend(guestWs, { type: 'FROM_HOST', payload: msg.payload });
           }
@@ -511,6 +854,7 @@ export function createGameServer(options = {}) {
           const targetWs = room.guests.get(msg.targetPeerId);
           if (targetWs) {
             room.guests.delete(msg.targetPeerId);
+            room.guestInfos.delete(msg.targetPeerId);
             safeSend(targetWs, { type: 'DISCONNECTED', reason: '你已被房主请出房间' });
           }
           break;
@@ -579,7 +923,7 @@ export function createGameServer(options = {}) {
       return new Promise((resolve) => {
         if (pingTimer) clearInterval(pingTimer);
         for (const room of gameRooms.values()) {
-          if (room.graceTimer) clearTimeout(room.graceTimer);
+          if (room.expiryTimer) clearTimeout(room.expiryTimer);
         }
         for (const ws of wss.clients) {
           try {

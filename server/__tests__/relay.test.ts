@@ -221,4 +221,189 @@ describe('Self-hosted WebSocket game relay server', () => {
       fs.rmSync(tmpSaves, { recursive: true, force: true });
     }
   });
+
+  it('persists live snapshot for 1h, slides TTL, promotes returning guest first, then reattaches original host', async () => {
+    const tmpSaves = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-live-'));
+    try {
+      srv = createGameServer({ port: 0, keepaliveMs: 0, savesDir: tmpSaves, hostGraceMs: 60 * 60 * 1000 });
+      const { port } = await srv.start();
+      const base = `http://127.0.0.1:${port}`;
+      const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+      const host1 = await openWs(wsUrl);
+      const r1P = nextJson(host1);
+      host1.send(JSON.stringify({ type: 'HOST_OPEN', roomCode: '2ASYNC', hostToken: 'ht-1', clientToken: 'tok-host', hostName: '房主A' }));
+      await r1P;
+
+      const guest1 = await openWs(wsUrl);
+      const g1ConnP = nextJson(guest1);
+      const helloP = nextJson(host1);
+      guest1.send(JSON.stringify({ type: 'GUEST_JOIN', roomCode: '2ASYNC', guestName: '访客B', clientToken: 'tok-guest' }));
+      await g1ConnP;
+      await helloP;
+
+      host1.send(
+        JSON.stringify({
+          type: 'SYNC_SNAPSHOT',
+          roomCode: '2ASYNC',
+          lobby: {
+            roomCode: '2ASYNC',
+            started: true,
+            slots: [
+              { seat: 0, kind: 'human', name: '房主A', connected: true },
+              { seat: 1, kind: 'human', name: '访客B', connected: true },
+            ],
+          },
+          gameState: { turn: 3, currentSeat: 1 },
+          seatTokens: { '0': 'tok-host', '1': 'tok-guest' },
+        })
+      );
+      await new Promise((r) => setTimeout(r, 40));
+
+      // Verify _live_ file exists and does NOT pollute GET /api/saves
+      expect(fs.existsSync(path.join(tmpSaves, '_live_2ASYNC.json'))).toBe(true);
+      const savesList = (await (await fetch(`${base}/api/saves`)).json()) as { saves: Array<{ code: string }> };
+      expect(savesList.saves).toEqual([]);
+
+      // Both players close tabs without HOST_CLOSE
+      guest1.close();
+      await new Promise((r) => setTimeout(r, 30));
+      host1.close();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const statusRes = (await (await fetch(`${base}/api/rooms/2ASYNC/status`)).json()) as {
+        alive: boolean;
+        hostOnline: boolean;
+        started: boolean;
+        remainingSeconds: number;
+      };
+      expect(statusRes.alive).toBe(true);
+      expect(statusRes.hostOnline).toBe(false);
+      expect(statusRes.started).toBe(true);
+      expect(statusRes.remainingSeconds).toBeGreaterThan(3500);
+
+      // Guest returns FIRST -> promoted to host with exact seat=1 & snapshot
+      const guest2 = await openWs(wsUrl);
+      const promoP = nextJson(guest2);
+      guest2.send(
+        JSON.stringify({
+          type: 'REJOIN_ROOM',
+          roomCode: '2ASYNC',
+          nickname: '访客B',
+          clientToken: 'tok-guest',
+          preferredSeat: 1,
+        })
+      );
+      const promo = await promoP;
+      expect(promo.type).toBe('REJOIN_AS_HOST');
+      expect(promo.yourSeat).toBe(1);
+      expect(promo.snapshot.gameState.turn).toBe(3);
+
+      // Returning guest plays a move and refreshes snapshot (turn 3 -> 4)
+      guest2.send(
+        JSON.stringify({
+          type: 'SYNC_SNAPSHOT',
+          roomCode: '2ASYNC',
+          lobby: promo.snapshot.lobby,
+          gameState: { turn: 4, currentSeat: 0 },
+          seatTokens: promo.snapshot.seatTokens,
+        })
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Original host returns SECOND -> joins as guest under promoted host
+      const host2 = await openWs(wsUrl);
+      const h2ConnP = nextJson(host2);
+      const h2HelloP = nextJson(guest2);
+      host2.send(
+        JSON.stringify({
+          type: 'REJOIN_ROOM',
+          roomCode: '2ASYNC',
+          nickname: '房主A',
+          clientToken: 'tok-host',
+          preferredSeat: 0,
+        })
+      );
+      const h2Conn = await h2ConnP;
+      const h2Hello = await h2HelloP;
+      expect(h2Conn.type).toBe('GUEST_CONNECTED');
+      expect(h2Hello.type).toBe('FROM_GUEST');
+      expect(h2Hello.payload.type).toBe('JOIN_HELLO');
+      expect(h2Hello.payload.clientToken).toBe('tok-host');
+
+      // Explicit HOST_CLOSE deletes live file & status becomes alive: false
+      guest2.send(JSON.stringify({ type: 'HOST_CLOSE', roomCode: '2ASYNC' }));
+      await new Promise((r) => setTimeout(r, 40));
+      expect(fs.existsSync(path.join(tmpSaves, '_live_2ASYNC.json'))).toBe(false);
+      const goneStatus = (await (await fetch(`${base}/api/rooms/2ASYNC/status`)).json()) as { alive: boolean };
+      expect(goneStatus.alive).toBe(false);
+
+      host2.close();
+      guest2.close();
+    } finally {
+      fs.rmSync(tmpSaves, { recursive: true, force: true });
+    }
+  });
+
+  it('promotes online guest immediately when host drops mid-game and restores live room after server restart', async () => {
+    const tmpSaves = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-restart-'));
+    try {
+      srv = createGameServer({ port: 0, keepaliveMs: 0, savesDir: tmpSaves, hostGraceMs: 60 * 60 * 1000 });
+      const { port } = await srv.start();
+      const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+      const host = await openWs(wsUrl);
+      const readyP = nextJson(host);
+      host.send(JSON.stringify({ type: 'HOST_OPEN', roomCode: '4LIVE1', hostToken: 'ht-r' }));
+      await readyP;
+
+      const guest = await openWs(wsUrl);
+      const gConnP = nextJson(guest);
+      const gHelloP = nextJson(host);
+      guest.send(JSON.stringify({ type: 'GUEST_JOIN', roomCode: '4LIVE1', guestName: '队友C', clientToken: 'tok-c' }));
+      await gConnP;
+      await gHelloP;
+
+      host.send(
+        JSON.stringify({
+          type: 'SYNC_SNAPSHOT',
+          roomCode: '4LIVE1',
+          lobby: { roomCode: '4LIVE1', started: true, slots: [{ seat: 0, kind: 'human', name: 'H', connected: true }, { seat: 2, kind: 'human', name: '队友C', connected: true }] },
+          gameState: { turn: 7, currentSeat: 2 },
+          seatTokens: { '0': 'tok-h', '2': 'tok-c' },
+        })
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Host closes unexpectedly while guest is online -> guest gets PROMOTED_TO_HOST immediately!
+      const promotedP = nextJson(guest);
+      host.close();
+      const promoted = await promotedP;
+      expect(promoted.type).toBe('PROMOTED_TO_HOST');
+      expect(promoted.yourSeat).toBe(2);
+      expect(promoted.snapshot.gameState.turn).toBe(7);
+
+      // Simulate full Linux server restart
+      guest.close();
+      await srv.close();
+      srv = createGameServer({ port: 0, keepaliveMs: 0, savesDir: tmpSaves, hostGraceMs: 60 * 60 * 1000 });
+      const restarted = await srv.start();
+      const status = (await (await fetch(`http://127.0.0.1:${restarted.port}/api/rooms/4LIVE1/status`)).json()) as {
+        alive: boolean;
+        started: boolean;
+      };
+      expect(status.alive).toBe(true);
+      expect(status.started).toBe(true);
+
+      const clientAfter = await openWs(`ws://127.0.0.1:${restarted.port}/ws`);
+      const rejoinP = nextJson(clientAfter);
+      clientAfter.send(JSON.stringify({ type: 'REJOIN_ROOM', roomCode: '4LIVE1', nickname: '队友C', clientToken: 'tok-c' }));
+      const rejoined = await rejoinP;
+      expect(rejoined.type).toBe('REJOIN_AS_HOST');
+      expect(rejoined.snapshot.gameState.turn).toBe(7);
+      clientAfter.close();
+    } finally {
+      fs.rmSync(tmpSaves, { recursive: true, force: true });
+    }
+  });
 });
