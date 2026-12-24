@@ -603,4 +603,27 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: [uDdz.id] });
     expect(s.players[0].unoStack).toBe(2);
   });
+
+  it('allows both players to pause and resume, blocking gameplay actions while paused', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 995),
+      firstSeat: 0,
+      seed: 995,
+    });
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: true });
+    expect(s.pausedBy?.seat).toBe(0);
+    expect(dispatchAction(s, { type: 'END_TURN', seat: 0 })).toBe(s);
+
+    // Opponent (seat 1) can resume!
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 1, paused: false });
+    expect(s.pausedBy).toBeNull();
+
+    // Opponent (seat 1) can pause and seat 0 can resume!
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 1, paused: true });
+    expect(s.pausedBy?.seat).toBe(1);
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: false });
+    expect(s.pausedBy).toBeNull();
+  });
 });

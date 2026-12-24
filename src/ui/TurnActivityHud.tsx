@@ -482,3 +482,48 @@ export const AwayRecapModal: React.FC<{
     </div>
   );
 };
+
+export const PauseOverlay: React.FC<{
+  seatLabel: string;
+  pausedAt: number;
+  onResume: () => void;
+  onBossKey: () => void;
+}> = ({ seatLabel, pausedAt, onResume, onBossKey }) => {
+  const [elapsedSec, setElapsedSec] = useState(() =>
+    Math.max(0, Math.floor((Date.now() - pausedAt) / 1000))
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - pausedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [pausedAt]);
+
+  const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+  const secs = String(elapsedSec % 60).padStart(2, '0');
+
+  return (
+    <div className="pause-overlay-backdrop" role="dialog" aria-modal="true" aria-label="对局已暂停">
+      <div className="pause-overlay-card">
+        <div className="pause-icon">⏸</div>
+        <h2>对局已暂停</h2>
+        <div className="pause-by-text">
+          发起方：<strong>{seatLabel}</strong>
+        </div>
+        <div className="pause-timer">已暂停 {mins}:{secs}</div>
+        <p className="pause-hint">
+          暂停期间 AI 与倒计时已冻结，双方均无法推进战局；对局自动保留 1 小时，<strong>任意一方</strong>均可点击下方按钮解除暂停。
+        </p>
+        <div className="pause-actions">
+          <button type="button" className="btn btn-primary btn-lg pause-resume-btn" onClick={onResume}>
+            ▶ 解除暂停，继续对局
+          </button>
+          <button type="button" className="btn btn-sm" onClick={onBossKey}>
+            ⚖️ 老板键 (F2)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

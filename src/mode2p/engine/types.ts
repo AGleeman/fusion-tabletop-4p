@@ -668,6 +668,7 @@ export interface GameState {
   lastEffect: CombatEffectEvent | null;
   lastJudge: JudgeAnimationEvent | null;
   lastCombatNodeId: string | null;
+  pausedBy?: { seat: Seat; name: string; pausedAt: number } | null;
   rngState: number;
 }
 
@@ -711,5 +712,6 @@ export type GameAction =
   | { type: 'RESPOND_GUICAI'; seat: Seat; cardId?: string }
   | { type: 'RESPOND_TUXI'; seat: Seat; targetSeats: Seat[]; handIndices?: Partial<Record<Seat, number>> }
   | { type: 'TOGGLE_SEAT_BOT'; seat: Seat; isBot: boolean }
+  | { type: 'TOGGLE_PAUSE'; seat: Seat; paused: boolean }
   | { type: 'END_TURN'; seat: Seat }
   | { type: 'DISCARD_MAIN_CARDS'; seat: Seat; cardIds: string[] };

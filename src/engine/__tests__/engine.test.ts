@@ -2212,4 +2212,32 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: uPlus2b.id });
     expect(s.players[0].unoStack).toBe(2);
   });
+
+  it('allows any player to pause and resume the game, blocking gameplay actions while paused', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 905),
+      southDingque: 'tong',
+      firstSeat: 0,
+      seed: 905,
+    });
+    // Seat 1 pauses
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 1, paused: true });
+    expect(s.pausedBy?.seat).toBe(1);
+
+    // Regular action is blocked while paused
+    const blocked = dispatchAction(s, { type: 'END_TURN', seat: 0 });
+    expect(blocked).toBe(s);
+
+    // Seat 0 (different player!) can resume
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: false });
+    expect(s.pausedBy).toBeNull();
+
+    // Seat 2 can pause and Seat 3 can resume
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 2, paused: true });
+    expect(s.pausedBy?.seat).toBe(2);
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 3, paused: false });
+    expect(s.pausedBy).toBeNull();
+  });
 });

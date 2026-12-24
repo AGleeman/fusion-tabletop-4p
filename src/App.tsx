@@ -69,6 +69,7 @@ import {
   AwayRecapData,
   AwayRecapModal,
   FloatingEventToasts,
+  PauseOverlay,
   TurnRecapPanel,
   buildAwayRecap,
   captureBoardPieceCounts,
@@ -1342,8 +1343,9 @@ export const App: React.FC = () => {
       gameState.openingGeneralSession &&
       openingStep === 'none'
   );
+  const isPaused = Boolean(gameState?.pausedBy);
   useEffect(() => {
-    if (!draftActive || bossKeyActive) return;
+    if (!draftActive || bossKeyActive || isPaused) return;
     setDraftTimeLeft(GENERAL_PICK_SECONDS);
     const id = window.setInterval(() => {
       setDraftTimeLeft((prev) => {
@@ -1355,17 +1357,17 @@ export const App: React.FC = () => {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [draftActive, bossKeyActive]);
+  }, [draftActive, bossKeyActive, isPaused]);
 
   useEffect(() => {
-    if (!draftActive || bossKeyActive || draftTimeLeft > 0 || !gameState?.openingGeneralSession) return;
+    if (!draftActive || bossKeyActive || isPaused || draftTimeLeft > 0 || !gameState?.openingGeneralSession) return;
     const gs = gameState.openingGeneralSession;
     if (gs.pickedSeats.includes(mySeat)) return;
     const auto = gs.candidates[mySeat]?.[0];
     if (auto) {
       handleDispatch({ type: 'PICK_OPENING_GENERAL', seat: mySeat, generalId: auto });
     }
-  }, [draftActive, bossKeyActive, draftTimeLeft, gameState, mySeat, handleDispatch]);
+  }, [draftActive, bossKeyActive, isPaused, draftTimeLeft, gameState, mySeat, handleDispatch]);
 
   // AI loop (ONLY runs on solo or host!)
   useEffect(() => {
@@ -1373,6 +1375,7 @@ export const App: React.FC = () => {
       netRole === 'guest' ||
       !gameState ||
       bossKeyActive ||
+      isPaused ||
       openingStep !== 'none' ||
       !isWaitingForBot(gameState)
     ) {
@@ -1390,11 +1393,11 @@ export const App: React.FC = () => {
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [netRole, gameState, bossKeyActive, openingStep, aiSpeed, applyAndBroadcastHostAction]);
+  }, [netRole, gameState, bossKeyActive, isPaused, openingStep, aiSpeed, applyAndBroadcastHostAction]);
 
   // Timed countdown for opening General Pick (20s) and Mahjong 定缺 (15s)
   useEffect(() => {
-    if (!gameState || bossKeyActive || (openingStep !== 'general' && openingStep !== 'dingque')) {
+    if (!gameState || bossKeyActive || isPaused || (openingStep !== 'general' && openingStep !== 'dingque')) {
       return;
     }
     const id = window.setInterval(() => {
@@ -1407,10 +1410,10 @@ export const App: React.FC = () => {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [gameState, bossKeyActive, openingStep]);
+  }, [gameState, bossKeyActive, isPaused, openingStep]);
 
   useEffect(() => {
-    if (!gameState || bossKeyActive || pickTimeLeft > 0) return;
+    if (!gameState || bossKeyActive || isPaused || pickTimeLeft > 0) return;
     if (openingStep === 'general') {
       const autoGen = generalCandidates[0] ?? gameState.players[mySeat].generalId;
       handleDispatch({ type: 'SET_GENERAL', seat: mySeat, generalId: autoGen });
@@ -1804,6 +1807,21 @@ export const App: React.FC = () => {
               >
                 ⚖️ 老板键
               </button>
+              {gameState.phase === 'playing' && (
+                <button
+                  className={`btn btn-sm ${gameState.pausedBy ? 'btn-gold' : ''}`}
+                  onClick={() =>
+                    handleDispatch({
+                      type: 'TOGGLE_PAUSE',
+                      seat: mySeat,
+                      paused: !gameState.pausedBy,
+                    })
+                  }
+                  title="暂停后画面变暗并冻结 AI 与倒计时，双方均可暂停与解除暂停"
+                >
+                  {gameState.pausedBy ? '▶ 解除暂停' : '⏸ 暂停'}
+                </button>
+              )}
               {gameState.turn > 0 && gameState.phase === 'playing' && (
                 <button
                   className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : ''}`}
@@ -2272,6 +2290,19 @@ export const App: React.FC = () => {
 
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
       {awayRecap && <AwayRecapModal recap={awayRecap} onClose={() => setAwayRecap(null)} />}
+      {gameState && gameState.phase === 'playing' && gameState.pausedBy && !bossKeyActive && (
+        <PauseOverlay
+          seatLabel={formatSeatLabel(
+            gameState.pausedBy.seat,
+            mySeat,
+            false,
+            gameState.pausedBy.name
+          )}
+          pausedAt={gameState.pausedBy.pausedAt}
+          onResume={() => handleDispatch({ type: 'TOGGLE_PAUSE', seat: mySeat, paused: false })}
+          onBossKey={() => setBossKeyActive(true)}
+        />
+      )}
       {bossKeyActive && <BossKeyOverlay onDismiss={() => setBossKeyActive(false)} />}
     </div>
   );

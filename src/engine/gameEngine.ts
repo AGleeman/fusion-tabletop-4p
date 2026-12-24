@@ -2363,6 +2363,9 @@ function executeChessCombat(
 // ===== Main Reducer: dispatchAction =====
 export function dispatchAction(prevState: GameState, action: GameAction): GameState {
   if (prevState.phase === 'ended') return prevState;
+  if (prevState.pausedBy && action.type !== 'TOGGLE_PAUSE' && action.type !== 'TOGGLE_SEAT_BOT') {
+    return prevState;
+  }
   const state = cloneState(prevState);
 
   switch (action.type) {
@@ -4811,6 +4814,22 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           ? `🤖 ${SEAT_SHORT[action.seat]}军开启了 AI 托管（正在托管中）`
           : `✋ ${SEAT_SHORT[action.seat]}军已取消托管，恢复手动操作`
       );
+      return state;
+    }
+
+    // ----- 13f. Mutual Pause / Resume Game (any player may pause or resume) -----
+    case 'TOGGLE_PAUSE': {
+      const pl = state.players[action.seat];
+      if (!pl) return prevState;
+      if (action.paused) {
+        if (state.pausedBy) return prevState;
+        state.pausedBy = { seat: action.seat, name: pl.name, pausedAt: Date.now() };
+        addLog(state, 'system', `⏸ ${SEAT_SHORT[action.seat]}军（${pl.name}）暂停了对局`);
+      } else {
+        if (!state.pausedBy) return prevState;
+        state.pausedBy = null;
+        addLog(state, 'system', `▶ ${SEAT_SHORT[action.seat]}军（${pl.name}）解除了暂停，对局继续！`);
+      }
       return state;
     }
 
