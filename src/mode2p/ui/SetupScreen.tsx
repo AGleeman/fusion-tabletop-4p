@@ -58,6 +58,8 @@ interface Props {
   onKickSeat: (seat: Seat) => void;
   onUpdateMyLobbySetup: (formation: Record<string, PieceKind>, generalId: GeneralId) => void;
   onStartLobbyGame: () => void;
+  autoBotOnAway?: boolean;
+  onToggleAutoBotOnAway?: () => void;
 }
 
 const isCampLocal = (lr: number, lc: number) =>
@@ -91,6 +93,8 @@ export const SetupScreen: React.FC<Props> = ({
   onKickSeat,
   onUpdateMyLobbySetup,
   onStartLobbyGame,
+  autoBotOnAway = false,
+  onToggleAutoBotOnAway,
 }) => {
   const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(
     initialModeTab ?? (initialRoomCode ? 'lobby' : 'solo')
@@ -264,51 +268,72 @@ export const SetupScreen: React.FC<Props> = ({
     </div>
   );
 
-  const renderGeneralPicker = (enabled: boolean, onToggle?: (val: boolean) => void) => (
-    <div className="setup-panel">
-      <div className="panel-title-row">
-        <h3>可选规则：三国杀标准包武将</h3>
-        {onToggle && (
-          <label className="switch-label">
-            <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
-            <span>{enabled ? '已启用' : '关闭（全员白板统帅）'}</span>
-          </label>
+  const renderGeneralPicker = (enabled: boolean, onToggle?: (val: boolean) => void) => {
+    const takenBySeat = new Map<GeneralId, Seat>();
+    if (modeTab === 'lobby' && lobbyState) {
+      for (const sl of lobbyState.slots) {
+        if (sl.seat !== activeEditSeat && sl.kind !== 'empty') {
+          takenBySeat.set(sl.generalId, sl.seat);
+        }
+      }
+    }
+    return (
+      <div className="setup-panel">
+        <div className="panel-title-row">
+          <h3>可选规则：三国杀标准包武将</h3>
+          {onToggle && (
+            <label className="switch-label">
+              <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
+              <span>{enabled ? '已启用' : '关闭（全员白板统帅）'}</span>
+            </label>
+          )}
+        </div>
+        {enabled ? (
+          <>
+            {modeTab === 'lobby' && lobbyState && (
+              <p className="hint-text">
+                👑 双方武将不可重复；开局掷骰后还会自动分配完全互斥的武将池，确保绝对不会选重。
+              </p>
+            )}
+            <div className="general-grid">
+              {PLAYABLE_GENERAL_IDS.map((gid) => {
+                const g = GENERALS[gid];
+                const active = currentGeneral === gid;
+                const takenSeat = takenBySeat.get(gid);
+                const disabled = takenSeat !== undefined && !active;
+                return (
+                  <button
+                    key={gid}
+                    disabled={disabled}
+                    onClick={() => handleGeneralPick(gid)}
+                    className={`gen-card ${active ? 'active' : ''} ${disabled ? 'taken-disabled' : ''}`}
+                    title={disabled ? `已被${SEAT_SHORT[takenSeat!]}军选中，不可重复` : undefined}
+                  >
+                    <div className="gen-card-inner">
+                      <GeneralPortrait generalId={gid} size="sm" officeMode={officeMode} />
+                      <div className="gen-card-text">
+                        <div className="gen-top">
+                          <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
+                          <strong className="gen-name">{g.name}</strong>
+                          <span className="gen-hp">{disabled ? `已被${SEAT_SHORT[takenSeat!]}军选` : `上限${g.handLimit}`}</span>
+                        </div>
+                        <div className="gen-skills">{g.skillNames.join(' · ')}</div>
+                        <div className="gen-desc">{g.summary}</div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <div className="empty-gen-box">
+            <p>当前未启用武将扩展，双方均为【白板统帅】，专注于纯粹的五合一牌桌对决。</p>
+          </div>
         )}
       </div>
-      {enabled ? (
-        <div className="general-grid">
-          {PLAYABLE_GENERAL_IDS.map((gid) => {
-            const g = GENERALS[gid];
-            const active = currentGeneral === gid;
-            return (
-              <button
-                key={gid}
-                onClick={() => handleGeneralPick(gid)}
-                className={`gen-card ${active ? 'active' : ''}`}
-              >
-                <div className="gen-card-inner">
-                  <GeneralPortrait generalId={gid} size="sm" officeMode={officeMode} />
-                  <div className="gen-card-text">
-                    <div className="gen-top">
-                      <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
-                      <strong className="gen-name">{g.name}</strong>
-                      <span className="gen-hp">上限{g.handLimit}</span>
-                    </div>
-                    <div className="gen-skills">{g.skillNames.join(' · ')}</div>
-                    <div className="gen-desc">{g.summary}</div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="empty-gen-box">
-          <p>当前未启用武将扩展，双方均为【白板统帅】，专注于纯粹的五合一牌桌对决。</p>
-        </div>
-      )}
-    </div>
-  );
+    );
+  };
 
   const renderSeatSlotCard = (slot: RoomSeatSlot) => {
     const isMe = myLobbySeat === slot.seat;
@@ -535,6 +560,15 @@ export const SetupScreen: React.FC<Props> = ({
                 <span className="ls-badge">{lobbyState.isPublic ? '🌐 公开房' : '🔒 私密房'}</span>
               </div>
               <div className="room-header-btns">
+                {onToggleAutoBotOnAway && (
+                  <button
+                    className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
+                    onClick={onToggleAutoBotOnAway}
+                    title="开启后若你关页面或断线，系统会自动启用 AI 代打；联回后立即交还并弹出战局总结"
+                  >
+                    {autoBotOnAway ? '🤖 离席托管：开' : '🤖 离席托管：关'}
+                  </button>
+                )}
                 <button className="btn btn-sm btn-gold" onClick={copyInviteLink}>
                   {copiedTip ? '✓ 已复制链接' : '📋 复制邀请链接'}
                 </button>

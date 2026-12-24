@@ -507,10 +507,13 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
 
     s = dispatchAction(s, { type: 'PICK_OPENING_GENERAL', seat: 0, generalId: p0[0] });
     expect(s.turn).toBe(0);
+    // Attempt to pick the same general as seat 0 -> strictly rejected!
+    expect(dispatchAction(s, { type: 'PICK_OPENING_GENERAL', seat: 1, generalId: p0[0] })).toBe(s);
     s = dispatchAction(s, { type: 'PICK_OPENING_GENERAL', seat: 1, generalId: p1[0] });
     expect(s.openingGeneralSession).toBeNull();
     expect(s.turn).toBe(1);
     expect(s.players[0].generalId).toBe(p0[0]);
     expect(s.players[1].generalId).toBe(p1[0]);
+    expect(s.players[0].generalId).not.toBe(s.players[1].generalId);
   });
 });

@@ -3435,3 +3435,120 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
     padding: 6px 8px;
   }
 }
+
+/* ===== Away / Auto-Bot Return Recap Modal ===== */
+.away-recap-modal {
+  max-width: 620px;
+  width: 94vw;
+  max-height: 86dvh;
+  overflow-y: auto;
+  border: 1.5px solid #d4af37;
+}
+.recap-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.recap-stat-card {
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.recap-stat-card.lost {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(127, 29, 29, 0.25);
+}
+.recap-stat-card.kill {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(6, 78, 59, 0.28);
+}
+.recap-stat-card.fx {
+  border-color: rgba(250, 204, 21, 0.6);
+  background: rgba(120, 53, 15, 0.25);
+}
+.rsc-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fde68a;
+}
+.rsc-body {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.35;
+}
+.rsc-sub {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.rsc-revive {
+  color: #a7f3d0;
+  font-weight: 700;
+}
+.recap-events-wrap {
+  margin-bottom: 12px;
+}
+.recap-events-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 6px;
+}
+.recap-events-list {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+}
+.recap-event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.recap-event-row.is-mine {
+  background: rgba(250, 204, 21, 0.12);
+  border-left: 3px solid #facc15;
+}
+.recap-bot-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.3);
+  color: #bfdbfe;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.recap-event-text {
+  color: #f1f5f9;
+  word-break: break-word;
+}
+.gen-card.taken-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+@media (max-width: 640px) {
+  .recap-summary-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .recap-events-list {
+    max-height: 36dvh;
+  }
+}

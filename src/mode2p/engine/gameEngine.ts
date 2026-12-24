@@ -2404,6 +2404,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (gs.pickedSeats.includes(action.seat)) return prevState;
       const pool = gs.candidates[action.seat];
       if (!pool || !pool.includes(action.generalId)) return prevState;
+      const takenByOther = gs.pickedSeats.some(
+        (s) => s !== action.seat && state.players[s].generalId === action.generalId
+      );
+      if (takenByOther) return prevState;
       const pl = state.players[action.seat];
       pl.generalId = action.generalId;
       pl.handLimit = GENERALS[action.generalId].handLimit;

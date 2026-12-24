@@ -105,6 +105,53 @@ export function touchActiveNetSession(): void {
   }
 }
 
+export interface AwayBaseline {
+  roomCode: string;
+  mySeat: number;
+  turn: number;
+  lastLogId: number;
+  wasAutoBot: boolean;
+  pieceCountsBySeat: Record<number, Record<string, number>>;
+  savedAt: number;
+}
+
+function awayBaselineKey(roomCode: string): string {
+  return `ft_away_baseline_${roomCode.trim().toUpperCase()}`;
+}
+
+export function saveAwayBaseline(baseline: AwayBaseline): void {
+  try {
+    localStorage.setItem(awayBaselineKey(baseline.roomCode), JSON.stringify(baseline));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadAwayBaseline(roomCode: string): AwayBaseline | null {
+  try {
+    const key = awayBaselineKey(roomCode);
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AwayBaseline;
+    if (!parsed?.roomCode || Date.now() - (parsed.savedAt || 0) > SESSION_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAwayBaseline(roomCode: string): void {
+  try {
+    if (!roomCode) return;
+    localStorage.removeItem(awayBaselineKey(roomCode));
+  } catch {
+    /* ignore */
+  }
+}
+
 export async function checkRoomAlive(roomCode: string): Promise<RoomAliveStatus> {
   const code = roomCode.trim().toUpperCase();
   if (!code) return { alive: false };

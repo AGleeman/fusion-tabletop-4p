@@ -5,6 +5,7 @@ import {
   GameState,
   GeneralId,
   LogCategory,
+  PIECE_META,
   PieceKind,
   SEAT_SHORT,
   Seat,
@@ -37,8 +38,11 @@ import {
   ActiveNetSession,
   PromotedHostPayload,
   clearActiveNetSession,
+  clearAwayBaseline,
   getOrCreateClientToken,
+  loadAwayBaseline,
   saveActiveNetSession,
+  saveAwayBaseline,
   touchActiveNetSession,
 } from '../net/relayTransport';
 import {
@@ -54,11 +58,21 @@ import { RulesModal } from './ui/RulesModal';
 import { BossKeyOverlay } from './ui/BossKeyOverlay';
 import { OpeningDiceModal } from './ui/OpeningDiceModal';
 import { GeneralPortrait } from './ui/GeneralPortrait';
-import { FloatingEventToasts, TurnRecapPanel } from '../ui/TurnActivityHud';
+import {
+  AwayRecapData,
+  AwayRecapModal,
+  FloatingEventToasts,
+  TurnRecapPanel,
+  buildAwayRecap,
+  captureBoardPieceCounts,
+} from '../ui/TurnActivityHud';
 import { setAudioMuted, sfx } from './ui/sound';
 
 const GAME_TITLE = '五合一终极牌桌（2人极速版）';
 const BOSS_TITLE = 'Q4 研发项目进度表 - OA系统';
+const PIECE_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(PIECE_META).map(([k, v]) => [k, v.label])
+);
 
 const PROMPT_HINTS: Record<string, string> = {
   SGS_RESPONSE: '请出杀/闪响应',
@@ -228,6 +242,10 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const [netError, setNetError] = useState<string | null>(null);
   const [reconnectBanner, setReconnectBanner] = useState<string | null>(null);
   const [disconnectedSeats, setDisconnectedSeats] = useState<Seat[]>([]);
+  const [autoBotOnAway, setAutoBotOnAway] = useState<boolean>(() => {
+    try { return localStorage.getItem('ft_auto_bot_away') === '1'; } catch { return false; }
+  });
+  const [awayRecap, setAwayRecap] = useState<AwayRecapData | null>(null);
   const [savedMatchCode, setSavedMatchCode] = useState<string | null>(null);
   const [saveModalInfo, setSaveModalInfo] = useState<{
     code: string;
@@ -251,11 +269,67 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const seatTokenMapRef = useRef<Map<Seat, string>>(new Map());
   const hostPeerIdRef = useRef<string>('host');
   const bannerTimerRef = useRef<number | null>(null);
+  const autoBotOnAwayRef = useRef(autoBotOnAway);
+  const syncedAutoBotKeyRef = useRef<string | null>(null);
+  const pendingRecapRoomRef = useRef<string | null>(null);
 
   lobbyRef.current = lobbyState;
   gameStateRef.current = gameState;
   netRoleRef.current = netRole;
   mySeatRef.current = mySeat;
+  autoBotOnAwayRef.current = autoBotOnAway;
+
+  const tryBuildAndShowRecap = useCallback(
+    (roomCode: string, state: GameState, seat: Seat, wasAutoBotOverride?: boolean) => {
+      const code = roomCode.trim().toUpperCase();
+      const base = loadAwayBaseline(code);
+      if (base && state.turn > 0) {
+        const recap = buildAwayRecap(base, state, {
+          mySeat: seat,
+          isEnemySeat: (s) => isEnemy(seat, s as Seat),
+          pieceLabels: PIECE_LABELS,
+          seatShort: SEAT_SHORT,
+          myPlayerName: state.players[seat]?.name,
+          wasAutoBotOverride: wasAutoBotOverride ?? base.wasAutoBot,
+        });
+        if (recap) setAwayRecap(recap);
+      }
+      pendingRecapRoomRef.current = null;
+      if (state.turn > 0 && state.phase === 'playing') {
+        const lastLogId = state.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+        saveAwayBaseline({
+          roomCode: code,
+          mySeat: seat,
+          turn: state.turn,
+          lastLogId,
+          wasAutoBot: autoBotOnAwayRef.current,
+          pieceCountsBySeat: captureBoardPieceCounts(state.board),
+          savedAt: Date.now(),
+        });
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const code = lobbyState?.roomCode;
+    if (!code || netRole === 'solo' || !gameState || gameState.turn <= 0) return;
+    if (gameState.phase === 'ended') {
+      clearAwayBaseline(code);
+      return;
+    }
+    if (pendingRecapRoomRef.current === code) return;
+    const lastLogId = gameState.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+    saveAwayBaseline({
+      roomCode: code,
+      mySeat,
+      turn: gameState.turn,
+      lastLogId,
+      wasAutoBot: autoBotOnAway,
+      pieceCountsBySeat: captureBoardPieceCounts(gameState.board),
+      savedAt: Date.now(),
+    });
+  }, [gameState, lobbyState?.roomCode, netRole, mySeat, autoBotOnAway]);
 
   const flashReconnectBanner = useCallback((msg: string, durationMs = 4500) => {
     if (bannerTimerRef.current !== null) {
@@ -409,7 +483,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   }, []);
 
   const handleLeaveRoom = useCallback((clearSaved = false, closeServerRoom = false) => {
-    if (clearSaved) clearActiveNetSession();
+    const prevCode = lobbyRef.current?.roomCode;
+    if (clearSaved) {
+      clearActiveNetSession();
+      if (prevCode) clearAwayBaseline(prevCode);
+    }
     if (lobbyRef.current && lobbyDirRef.current) {
       lobbyDirRef.current.removeRoom(lobbyRef.current.roomCode);
     }
@@ -419,6 +497,9 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     guestSessionRef.current = null;
     peerSeatMapRef.current.clear();
     seatTokenMapRef.current.clear();
+    syncedAutoBotKeyRef.current = null;
+    pendingRecapRoomRef.current = null;
+    setAwayRecap(null);
     setLobbyState(null);
     lobbyRef.current = null;
     setMyLobbySeat(null);
@@ -437,7 +518,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         seatTokenMapRef.current.set(mySeatRef.current, getOrCreateClientToken());
         if (initialLobby) {
           const updatedSlots = initialLobby.slots.map((s) =>
-            s.seat === 0 ? { ...s, peerId, name: nickname } : s
+            s.seat === 0 ? { ...s, peerId, name: nickname, autoBotOnAway: autoBotOnAwayRef.current } : s
           ) as RoomLobbyState['slots'];
           const readyLobby = { ...initialLobby, slots: updatedSlots };
           setLobbyState(readyLobby);
@@ -543,8 +624,22 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         if (msg.type === 'UPDATE_MY_SETUP') {
           const owned = peerSeatMapRef.current.get(peerId);
           if (owned === undefined || owned !== msg.seat) return;
+          const takenByOther = curLobby.slots.some(
+            (s) => s.seat !== msg.seat && s.kind !== 'empty' && s.generalId === msg.generalId
+          );
           const nextSlots = curLobby.slots.map((s) =>
-            s.seat === msg.seat ? { ...s, formation: msg.formation, generalId: msg.generalId } : s
+            s.seat === msg.seat
+              ? { ...s, formation: msg.formation, generalId: takenByOther ? s.generalId : msg.generalId }
+              : s
+          ) as RoomLobbyState['slots'];
+          syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          return;
+        }
+        if (msg.type === 'SET_AUTO_BOT') {
+          const owned = peerSeatMapRef.current.get(peerId);
+          if (owned === undefined || owned !== msg.seat) return;
+          const nextSlots = curLobby.slots.map((s) =>
+            s.seat === msg.seat ? { ...s, autoBotOnAway: Boolean(msg.enabled) } : s
           ) as RoomLobbyState['slots'];
           syncLobbyToGuests({ ...curLobby, slots: nextSlots });
           return;
@@ -565,11 +660,15 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         const curLobby = lobbyRef.current;
         if (curGame && curGame.phase !== 'ended') {
           setDisconnectedSeats((prev) => (prev.includes(seat) ? prev : [...prev, seat]));
+          const shouldAutoBot = Boolean(curLobby?.slots[seat]?.autoBotOnAway);
           if (curLobby) {
             const nextSlots = curLobby.slots.map((s) =>
               s.seat === seat ? { ...s, connected: false, peerId: undefined } : s
             ) as RoomLobbyState['slots'];
             syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          }
+          if (shouldAutoBot && !curGame.players[seat].isBot) {
+            applyAndBroadcastHostAction({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
           }
           return;
         }
@@ -628,7 +727,14 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       if (snapLobby) {
         const nextSlots = snapLobby.slots.map((sl) => {
           if (sl.seat === resolvedSeat) {
-            return { ...sl, kind: 'human' as const, name: myNickname || sl.name, peerId: info.peerId, connected: true };
+            return {
+              ...sl,
+              kind: 'human' as const,
+              name: myNickname || sl.name,
+              peerId: info.peerId,
+              connected: true,
+              autoBotOnAway: autoBotOnAwayRef.current,
+            };
           }
           if (sl.kind === 'human') {
             offlineSeats.push(sl.seat);
@@ -641,11 +747,24 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         lobbyRef.current = nextLobby;
       }
 
-      if (snapGame) {
+      let restoredGame = snapGame ? (JSON.parse(JSON.stringify(snapGame)) as GameState) : null;
+      const wasMySeatBot = Boolean(restoredGame?.players[resolvedSeat]?.isBot);
+      if (restoredGame) {
+        if (restoredGame.players[resolvedSeat].isBot) {
+          restoredGame = dispatchAction(restoredGame, { type: 'TOGGLE_SEAT_BOT', seat: resolvedSeat, isBot: false });
+        }
+        if (restoredGame.phase === 'playing' && nextLobby) {
+          for (const os of offlineSeats) {
+            if (nextLobby.slots[os]?.autoBotOnAway && !restoredGame.players[os].isBot) {
+              restoredGame = dispatchAction(restoredGame, { type: 'TOGGLE_SEAT_BOT', seat: os, isBot: true });
+            }
+          }
+        }
         setOpeningStep('none');
-        setGameState(snapGame);
-        gameStateRef.current = snapGame;
-        setDisconnectedSeats(snapGame.phase === 'playing' ? offlineSeats : []);
+        setGameState(restoredGame);
+        gameStateRef.current = restoredGame;
+        setDisconnectedSeats(restoredGame.phase === 'playing' ? offlineSeats : []);
+        tryBuildAndShowRecap(info.roomCode, restoredGame, resolvedSeat, wasMySeatBot || undefined);
       }
 
       const hostSession = new P2PHostSession(
@@ -671,15 +790,15 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         hostToken: info.hostToken,
       });
 
-      if (nextLobby || snapGame) {
-        pushHostSnapshot(nextLobby, snapGame ?? null);
+      if (nextLobby || restoredGame) {
+        pushHostSnapshot(nextLobby, restoredGame ?? null);
       }
       flashReconnectBanner(
         `🔄 已自动联回对局 #${info.roomCode}（可直接出子，对方回来后自动回应，对局保留 1 小时）`,
         5500
       );
     },
-    [createHostCallbacks, pushHostSnapshot, flashReconnectBanner]
+    [createHostCallbacks, pushHostSnapshot, flashReconnectBanner, tryBuildAndShowRecap]
   );
 
   const handleCreateRoom = useCallback(
@@ -731,6 +850,9 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       ensureLobbyDirectory();
       handleLeaveRoom(false, false);
       setNetError(null);
+      const normCode = roomCode.trim().toUpperCase();
+      pendingRecapRoomRef.current = normCode;
+      syncedAutoBotKeyRef.current = null;
       const guest = new P2PGuestSession(
         roomCode,
         nickname,
@@ -740,7 +862,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             netRoleRef.current = 'guest';
             setReconnectBanner(null);
             saveActiveNetSession({
-              roomCode: roomCode.trim().toUpperCase(),
+              roomCode: normCode,
               gameMode: '2p',
               role: 'guest',
               mySeat: rejoinOpts?.preferredSeat ?? mySeatRef.current,
@@ -756,6 +878,15 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 setMyLobbySeat(msg.yourSeat);
                 setMySeat(msg.yourSeat);
                 mySeatRef.current = msg.yourSeat;
+                const syncKey = `${msg.lobby.roomCode}:${msg.yourSeat}`;
+                if (syncedAutoBotKeyRef.current !== syncKey) {
+                  syncedAutoBotKeyRef.current = syncKey;
+                  guestSessionRef.current?.send({
+                    type: 'SET_AUTO_BOT',
+                    seat: msg.yourSeat,
+                    enabled: autoBotOnAwayRef.current,
+                  });
+                }
                 saveActiveNetSession({
                   roomCode: msg.lobby.roomCode,
                   gameMode: '2p',
@@ -770,16 +901,21 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               setOpeningStep('none');
               setReconnectBanner(null);
               touchActiveNetSession();
+              if (pendingRecapRoomRef.current === normCode && msg.state.turn > 0) {
+                tryBuildAndShowRecap(normCode, msg.state, mySeatRef.current);
+              }
               setGameState(msg.state);
             }
           },
           onPromotedToHost: (info) => adoptAsHost(info, nickname),
-          onReconnecting: (attempt) =>
+          onReconnecting: (attempt) => {
+            pendingRecapRoomRef.current = normCode;
             setReconnectBanner(
               attempt === 0
                 ? '⏳ 房主暂离（对局保留 1 小时），等待房主回来继续…'
                 : `🔄 网络断开，正在自动重连（第 ${attempt} 次）…`
-            ),
+            );
+          },
           onReconnected: () => setReconnectBanner(null),
           onDisconnected: () => {
             setReconnectBanner(null);
@@ -798,8 +934,26 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       );
       guestSessionRef.current = guest;
     },
-    [ensureLobbyDirectory, handleLeaveRoom, adoptAsHost, onExitToUnifiedLobby]
+    [ensureLobbyDirectory, handleLeaveRoom, adoptAsHost, onExitToUnifiedLobby, tryBuildAndShowRecap]
   );
+
+  const handleToggleAutoBotOnAway = useCallback(() => {
+    setAutoBotOnAway((prev) => {
+      const next = !prev;
+      autoBotOnAwayRef.current = next;
+      try { localStorage.setItem('ft_auto_bot_away', next ? '1' : '0'); } catch { /* ignore */ }
+      const seat = mySeatRef.current;
+      if (netRoleRef.current === 'host' && lobbyRef.current) {
+        const nextSlots = lobbyRef.current.slots.map((s) =>
+          s.seat === seat ? { ...s, autoBotOnAway: next } : s
+        ) as RoomLobbyState['slots'];
+        syncLobbyToGuests({ ...lobbyRef.current, slots: nextSlots });
+      } else if (netRoleRef.current === 'guest') {
+        guestSessionRef.current?.send({ type: 'SET_AUTO_BOT', seat, enabled: next });
+      }
+      return next;
+    });
+  }, [syncLobbyToGuests]);
 
   const handleStartLobbyGame = useCallback(() => {
     const cur = lobbyRef.current;
@@ -1240,8 +1394,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             const seat = myLobbySeat;
             if (seat === null) return;
             if (netRoleRef.current === 'host' && lobbyRef.current) {
+              const takenByOther = lobbyRef.current.slots.some(
+                (s) => s.seat !== seat && s.kind !== 'empty' && s.generalId === generalId
+              );
               const nextSlots = lobbyRef.current.slots.map((s) =>
-                s.seat === seat ? { ...s, formation, generalId } : s
+                s.seat === seat ? { ...s, formation, generalId: takenByOther ? s.generalId : generalId } : s
               ) as RoomLobbyState['slots'];
               syncLobbyToGuests({ ...lobbyRef.current, slots: nextSlots });
             } else if (netRoleRef.current === 'guest') {
@@ -1249,6 +1406,8 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             }
           }}
           onStartLobbyGame={handleStartLobbyGame}
+          autoBotOnAway={autoBotOnAway}
+          onToggleAutoBotOnAway={handleToggleAutoBotOnAway}
         />
       ) : (
         <div className="game-layout">
@@ -1293,6 +1452,15 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 {desktopNotify ? '🔔 提醒开' : '🔕 提醒关'}
               </button>
               <button className="btn btn-sm" onClick={() => setBossKeyActive(true)}>📊 老板键</button>
+              {netRole !== 'solo' && (
+                <button
+                  className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
+                  onClick={handleToggleAutoBotOnAway}
+                  title="开启后若你关页面或断线，系统会自动启用 AI 代打；联回后立即交还并弹出战局总结"
+                >
+                  {autoBotOnAway ? '🤖 离席托管开' : '🤖 离席托管关'}
+                </button>
+              )}
               <button className={`btn btn-sm ${godView ? 'btn-gold' : ''}`} onClick={() => setGodView((v) => !v)}>
                 {godView ? '👁 透视' : '透视暗棋'}
               </button>
@@ -1319,20 +1487,16 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
           {netRole === 'host' && disconnectedSeats.length > 0 && (
             <div className="disconnect-banner">
-              {disconnectedSeats.map((ds) => (
-                <span key={ds} className="disc-item">
-                  ⏳ {SEAT_SHORT[ds]}军暂离（对局保留 1 小时，你可继续出子，对方联回自动回应）
-                  <button
-                    className="btn btn-xs btn-gold"
-                    onClick={() => {
-                      handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat: ds, isBot: true });
-                      setDisconnectedSeats((prev) => prev.filter((x) => x !== ds));
-                    }}
-                  >
-                    🤖 临时 AI 接管
-                  </button>
-                </span>
-              ))}
+              {disconnectedSeats.map((ds) => {
+                const isBotOn = Boolean(lobbyState?.slots[ds]?.autoBotOnAway || gameState.players[ds].isBot);
+                return (
+                  <span key={ds} className="disc-item">
+                    {isBotOn
+                      ? `🤖 ${SEAT_SHORT[ds]}军已离席，按其设置由 AI 自动托管中（联回自动交还并展示战报）`
+                      : `⏳ ${SEAT_SHORT[ds]}军暂离（未开启离席托管，对局保留 1 小时，你可先操作己方回合，等待对方联回）`}
+                  </span>
+                );
+              })}
             </div>
           )}
 
@@ -1621,6 +1785,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       )}
 
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      {awayRecap && <AwayRecapModal recap={awayRecap} onClose={() => setAwayRecap(null)} />}
       {bossKeyActive && <BossKeyOverlay onDismiss={() => setBossKeyActive(false)} />}
     </div>
   );

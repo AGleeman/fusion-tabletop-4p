@@ -2088,10 +2088,16 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
         expect(seen.has(g)).toBe(false);
         seen.add(g);
       }
+      if (seat > 0) {
+        // Attempt to pick a general already locked by seat 0 -> strictly rejected!
+        const dupAttempt = dispatchAction(s, { type: 'PICK_OPENING_GENERAL', seat, generalId: s.players[0].generalId });
+        expect(dupAttempt).toBe(s);
+      }
       s = dispatchAction(s, { type: 'PICK_OPENING_GENERAL', seat, generalId: pool[0] });
     }
     expect(s.openingGeneralSession).toBeNull();
     expect(s.turn).toBe(1);
     expect(s.currentSeat).toBe(winner);
+    expect(new Set(s.players.map((p) => p.generalId)).size).toBe(4);
   });
 });

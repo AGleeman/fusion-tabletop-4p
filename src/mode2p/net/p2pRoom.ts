@@ -32,6 +32,7 @@ export interface RoomSeatSlot {
   formation?: Record<string, PieceKind>;
   generalId: GeneralId;
   connected: boolean;
+  autoBotOnAway?: boolean;
 }
 
 export interface SavedRoomSummary {
@@ -61,6 +62,7 @@ export type P2PMessage =
   | { type: 'JOIN_HELLO'; name: string; clientToken?: string }
   | { type: 'CLAIM_SEAT'; seat: Seat; name: string }
   | { type: 'UPDATE_MY_SETUP'; seat: Seat; formation: Record<string, PieceKind>; generalId: GeneralId }
+  | { type: 'SET_AUTO_BOT'; seat: Seat; enabled: boolean }
   | { type: 'LOBBY_SYNC'; lobby: RoomLobbyState; yourSeat?: Seat | null }
   | { type: 'GAME_STATE_SYNC'; state: GameState }
   | { type: 'CLIENT_ACTION'; action: GameAction }
