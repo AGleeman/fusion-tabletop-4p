@@ -40,9 +40,9 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
             </ul>
           </section>
           <section>
-            <h3>4. 上班静音模式 &amp; 快捷键</h3>
+            <h3>4. 静音模式 &amp; 快捷键</h3>
             <ul>
-              <li><strong>🔇 上班静音（Alt+M）</strong>：完全静音 + 浅色皮肤 + 关闭美术动效。</li>
+              <li><strong>🔇 静音模式（Alt+M）</strong>：仅静音全部游戏音效，保留完整彩色画面与 UNO 花色，不改变台面配色。</li>
               <li><strong>📊 老板键（F2 或 Alt+B）</strong>：一键伪装看板并暂停 AI。</li>
             </ul>
           </section>

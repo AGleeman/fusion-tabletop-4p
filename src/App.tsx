@@ -13,7 +13,7 @@ import {
   formatSeatLabel,
   isEnemy,
 } from './engine/types';
-import { canBonusAttackWithChess, createInitialState, dispatchAction, getRemainingChessMoves } from './engine/gameEngine';
+import { canBonusAttackWithChess, createInitialState, dispatchAction, getPendingActorSeat, getRemainingChessMoves } from './engine/gameEngine';
 import {
   generatePresetFormation,
   getLegalMoves,
@@ -54,13 +54,39 @@ import { RulesModal } from './ui/RulesModal';
 import { BossKeyOverlay } from './ui/BossKeyOverlay';
 import { OpeningDiceModal } from './ui/OpeningDiceModal';
 import { GeneralPortrait } from './ui/GeneralPortrait';
+import { FloatingEventToasts, TurnRecapPanel } from './ui/TurnActivityHud';
 import { setAudioMuted, sfx } from './ui/sound';
 
 const TwoPlayerApp = lazy(() => import('./mode2p/TwoPlayerApp'));
 
 const GAME_TITLE = '五合一终极牌桌 — 1v1极速 / 2v2四人统一版';
-const OFFICE_TITLE = '2026 Q4 项目节点矩阵 - 内部协作视图';
 const BOSS_TITLE = 'Q4 研发项目进度表 - OA系统';
+
+const PROMPT_HINTS: Record<string, string> = {
+  SGS_RESPONSE: '请出杀/闪响应',
+  SGS_TRICK_REVERSE: '可出无懈/UNO反转',
+  HUOGONG_SHOW: '火攻展示手牌',
+  HUOGONG_DISCARD: '火攻弃牌点燃',
+  PICK_OUTSIDE_PIECE: '点选消灭前线棋子',
+  SCOUT_PIECE_PICK: '点选侦察暗棋',
+  WUGU_PICK: '五谷丰登选牌',
+  TRICK_ZONE_PICK: '自选目标牌',
+  MISSILE_TARGET: '发射导弹',
+  MAHJONG_CLAIM: '麻将碰/杠/胡',
+  MAHJONG_PENG_DISCARD: '碰后出牌',
+  MAHJONG_GANG_DISCARD: '杠后出牌',
+  MAHJONG_MOQIE_DISCARD: '换牌先打1张',
+  DDZ_CHAIN: '斗地主接龙',
+  DISCARD_HAND: '弃牌阶段',
+  FLAG_DYING_RESCUE: '军旗濒死求桃',
+  REVIVE_PIECE_PICK: '选择复活棋子',
+  REVIVE_NODE_PICK: '选择复活位置',
+  SIMAYI_GUICAI: '司马懿鬼才改判',
+  TUXI_CHOICE: '张辽突袭抽牌',
+  GUANSHI_AXE: '贯石斧强命',
+  CIXIONG_CHOICE: '雌雄双股剑',
+  QILIN_HORSE_PICK: '麒麟弓弃马',
+};
 
 const LOG_TAG: Record<LogCategory, string> = {
   system: '系统',
@@ -177,6 +203,9 @@ export const App: React.FC = () => {
     return null;
   });
   const [bossKeyActive, setBossKeyActive] = useState(false);
+  const [desktopNotify, setDesktopNotify] = useState<boolean>(() => {
+    try { return localStorage.getItem('ft_desktop_notify') === '1'; } catch { return false; }
+  });
   const [openingStep, setOpeningStep] = useState<'none' | 'dice' | 'general' | 'dingque'>('none');
   const [generalCandidates, setGeneralCandidates] = useState<GeneralId[]>([]);
   const [pickTimeLeft, setPickTimeLeft] = useState<number>(DINGQUE_PICK_SECONDS);
@@ -242,9 +271,8 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (bossKeyActive) document.title = BOSS_TITLE;
-    else if (officeMode) document.title = OFFICE_TITLE;
     else document.title = GAME_TITLE;
-  }, [officeMode, bossKeyActive]);
+  }, [bossKeyActive]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1231,7 +1259,7 @@ export const App: React.FC = () => {
     return (
       <Suspense
         fallback={
-          <div className={`app-shell ${officeMode ? 'office-mode' : ''}`}>
+          <div className="app-shell">
             <div className="setup-screen">
               <div className="setup-card" style={{ textAlign: 'center', padding: 36 }}>
                 <h2>正在载入 1v1 双人极速模式…</h2>
@@ -1251,7 +1279,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className={`app-shell ${officeMode ? 'office-mode' : ''}`}>
+    <div className="app-shell">
       {!gameState ? (
         <SetupScreen
           officeMode={officeMode}
@@ -1294,7 +1322,7 @@ export const App: React.FC = () => {
         <div className="game-layout">
           <header className="top-bar">
             <div className="top-title">
-              <strong>{officeMode ? '协作调度矩阵 · 视图 A' : '五合一终极牌桌'}</strong>
+              <strong>五合一终极牌桌</strong>
               {gameState.turn === 0 ? (
                 <span className="turn-chip">🎲 开局掷骰定先手中</span>
               ) : (
@@ -1306,7 +1334,20 @@ export const App: React.FC = () => {
                 </span>
               )}
               <span className="my-seat-chip">我是 {SEAT_SHORT[mySeat]}军</span>
-              {gameState.phase === 'ended' && (
+              {gameState.phase === 'playing' && (
+            <FloatingEventToasts
+              turn={gameState.turn}
+              logs={gameState.logs}
+              isMyTurn={gameState.turn > 0 && !gameState.pendingPrompt && gameState.currentSeat === mySeat}
+              isMyPrompt={getPendingActorSeat(gameState) === mySeat}
+              promptHint={gameState.pendingPrompt ? (PROMPT_HINTS[gameState.pendingPrompt.kind] ?? null) : null}
+              bossKeyActive={bossKeyActive}
+              desktopNotify={desktopNotify}
+              baseTitle={GAME_TITLE}
+            />
+          )}
+
+          {gameState.phase === 'ended' && (
                 <span className="winner-chip">{gameState.winReason}</span>
               )}
             </div>
@@ -1320,9 +1361,23 @@ export const App: React.FC = () => {
               <button
                 className={`btn btn-sm ${officeMode ? 'btn-primary' : ''}`}
                 onClick={() => setOfficeMode((v) => !v)}
-                title="Alt+M 切换上班静音模式"
+                title="Alt+M 仅切换音效静音，不改变画面颜色"
               >
-                {officeMode ? '🔇 静音' : '🔊 静音'}
+                {officeMode ? '🔇 已静音' : '🔊 音效开'}
+              </button>
+              <button
+                className={`btn btn-sm ${desktopNotify ? 'btn-primary' : ''}`}
+                onClick={() => {
+                  const next = !desktopNotify;
+                  setDesktopNotify(next);
+                  try { localStorage.setItem('ft_desktop_notify', next ? '1' : '0'); } catch { /* ignore */ }
+                  if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                    Notification.requestPermission().catch(() => {});
+                  }
+                }}
+                title="切换后台页签时通过标题栏与桌面通知提醒轮到你"
+              >
+                {desktopNotify ? '🔔 提醒开' : '🔕 提醒关'}
               </button>
               <button
                 className="btn btn-sm"
@@ -1399,7 +1454,7 @@ export const App: React.FC = () => {
               <PlayerPanels
                 state={gameState}
                 mySeat={mySeat}
-                officeMode={officeMode}
+                officeMode={false}
                 playerTargetSession={playerTargetSession}
                 onSelectTargetSeat={handleSelectTargetSeat}
                 onInspect={setInspectInfo}
@@ -1414,12 +1469,16 @@ export const App: React.FC = () => {
                   mySeat={mySeat}
                   selectedPieceNodeId={selectedPieceNodeId}
                   godView={godView}
-                  officeMode={officeMode}
+                  officeMode={false}
                   targetHighlightIds={targetHighlightIds}
                   targetSourceNodeId={boardTargetSession?.sourceNodeId ?? null}
                   onNodeClick={handleNodeClick}
                 />
               </div>
+
+              {gameState.turn > 0 && (
+                <TurnRecapPanel turn={gameState.turn} logs={gameState.logs} />
+              )}
 
               <ActionCockpit
                 state={gameState}
@@ -1444,13 +1503,13 @@ export const App: React.FC = () => {
                 onConfirmPlayerTarget={handleConfirmPlayerTarget}
                 onCancelPlayerTargeting={() => setPlayerTargetSession(null)}
                 onInspect={setInspectInfo}
-                officeMode={officeMode}
+                officeMode={false}
               />
             </div>
 
             <aside className={`log-sidebar ${mobileLogOpen ? 'mobile-open' : ''}`}>
               <div className="log-head">
-                <strong>{officeMode ? '节点事件流' : '战局实况'}</strong>
+                <strong>战局实况</strong>
                 <span className="deck-counts">
                   主牌 {gameState.mainDeck.length} · 麻将墙 {gameState.mahjongWall.length}
                 </span>
@@ -1471,6 +1530,19 @@ export const App: React.FC = () => {
               </div>
             </aside>
           </div>
+
+          {gameState.phase === 'playing' && (
+            <FloatingEventToasts
+              turn={gameState.turn}
+              logs={gameState.logs}
+              isMyTurn={gameState.turn > 0 && !gameState.pendingPrompt && gameState.currentSeat === mySeat}
+              isMyPrompt={getPendingActorSeat(gameState) === mySeat}
+              promptHint={gameState.pendingPrompt ? (PROMPT_HINTS[gameState.pendingPrompt.kind] ?? null) : null}
+              bossKeyActive={bossKeyActive}
+              desktopNotify={desktopNotify}
+              baseTitle={GAME_TITLE}
+            />
+          )}
 
           {gameState.phase === 'ended' && (
             <div className="modal-backdrop">
@@ -1500,7 +1572,7 @@ export const App: React.FC = () => {
 
       {gameState && gameState.turn === 0 && gameState.openingDiceSession && openingStep === 'none' && (
         <OpeningDiceModal
-          officeMode={officeMode}
+          officeMode={false}
           session={gameState.openingDiceSession}
           mySeat={mySeat}
           players={gameState.players}
@@ -1562,7 +1634,7 @@ export const App: React.FC = () => {
                           className={`gen-card gen-pick-card ${idx === 0 ? 'default-pick' : ''}`}
                           onClick={() => handleDispatch({ type: 'PICK_OPENING_GENERAL', seat: mySeat, generalId: gid })}
                         >
-                          <GeneralPortrait generalId={gid} size="md" officeMode={officeMode} />
+                          <GeneralPortrait generalId={gid} size="md" officeMode={false} />
                           <div className="gen-top">
                             <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
                             <strong className="gen-name">{g.name}</strong>
@@ -1621,7 +1693,7 @@ export const App: React.FC = () => {
 
       {gameState && openingStep === 'dice' && (
         <OpeningDiceModal
-          officeMode={officeMode}
+          officeMode={false}
           onComplete={(res) => {
             handleDispatch({ type: 'SET_OPENING_DICE', ...res });
             if (gameState.enableGenerals && generalCandidates.length > 0) {
@@ -1667,7 +1739,7 @@ export const App: React.FC = () => {
                         setOpeningStep('dingque');
                       }}
                     >
-                      <GeneralPortrait generalId={gid} size="md" officeMode={officeMode} />
+                      <GeneralPortrait generalId={gid} size="md" officeMode={false} />
                       <div className="gen-top">
                         <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
                         <strong className="gen-name">{g.name}</strong>

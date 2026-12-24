@@ -365,16 +365,14 @@ export const SetupScreen: React.FC<Props> = ({
       <div className="setup-card">
         <header className="setup-header">
           <div>
-            <h1>{officeMode ? '双节点协作排布工作台' : '五合一终极牌桌 · 2人极速版'}</h1>
+            <h1>五合一终极牌桌 · 2人极速版</h1>
             <p className="setup-sub">
-              {officeMode
-                ? '1v1 节点对决 · 376 项主资源 · 72 项极速流转单元'
-                : '双人军棋 × 三国杀军争(160) × 斗地主扑克(108) × 极速麻将(72无定缺) × UNO(108)'}
+              双人军棋 × 三国杀军争(160) × 斗地主扑克(108) × 极速麻将(72无定缺) × UNO(108)
             </p>
           </div>
-          <label className="office-toggle-pill">
+          <label className="office-toggle-pill" title="仅静音游戏音效，不改变画面配色">
             <input type="checkbox" checked={officeMode} onChange={onToggleOfficeMode} />
-            <span>🔇 上班静音模式</span>
+            <span>{officeMode ? '🔇 已静音' : '🔊 音效开'}</span>
           </label>
         </header>
 

@@ -417,16 +417,14 @@ export const SetupScreen: React.FC<Props> = ({
       <div className="setup-card">
         <header className="setup-header">
           <div>
-            <h1>{officeMode ? '节点协作与资源排布工作台' : '五合一终极牌桌'}</h1>
+            <h1>五合一终极牌桌</h1>
             <p className="setup-sub">
-              {officeMode
-                ? '1v1 / 2v2 双模式统一工作台 · 376 项混洗主资源'
-                : '统一入口：1v1 极速单双人 & 2v2 四人标准模式 · 军棋 × 三国杀 × 斗地主 × 血流麻将 × UNO'}
+              统一入口：1v1 极速单双人 &amp; 2v2 四人标准模式 · 军棋 × 三国杀 × 斗地主 × 血流麻将 × UNO
             </p>
           </div>
-          <label className="office-toggle-pill">
+          <label className="office-toggle-pill" title="仅静音游戏音效，不改变画面配色">
             <input type="checkbox" checked={officeMode} onChange={onToggleOfficeMode} />
-            <span>🔇 上班静音模式</span>
+            <span>{officeMode ? '🔇 已静音' : '🔊 音效开'}</span>
           </label>
         </header>
 
