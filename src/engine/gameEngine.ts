@@ -1363,7 +1363,7 @@ export function createInitialState(config: GameConfig): GameState {
         eliminated: false,
         flagRevealed: false,
         generalId: 'none' as GeneralId,
-        handLimit: 4,
+        handLimit: 8,
         fallenPieces: [],
         chained: false,
         wineActive: false,
@@ -4242,7 +4242,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
-    // ----- 13. End Action Phase -> Discard Phase (handLimit = 武将原版体力上限) -> End-Phase Mandatory Mahjong! -----
+    // ----- 13. End Action Phase -> Discard Phase (handLimit = 武将原版体力上限×2 + UNO叠层) -> End-Phase Mandatory Mahjong! -----
     case 'END_TURN': {
       if (state.pendingPrompt || state.turnPhase !== 'action') return prevState;
       if (action.seat !== state.currentSeat) return prevState;

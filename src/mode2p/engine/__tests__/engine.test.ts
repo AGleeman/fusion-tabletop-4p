@@ -147,18 +147,24 @@ describe('2P Fusion Engine Core Mechanics', () => {
     const s2 = makeCard('s2', '杀', 'diamond', 8);
     const k1 = makeCard('k1', '桃', 'heart', 4);
     const k2 = makeCard('k2', '闪', 'diamond', 2);
+    const k3 = makeCard('k3', '闪', 'club', 2);
+    const k4 = makeCard('k4', '桃', 'diamond', 5);
+    const k5 = makeCard('k5', '酒', 'spade', 3);
+    const k6 = makeCard('k6', '杀', 'club', 7);
     const d1 = makeCard('d1', '扑克', 'club', 3, { category: 'poker' });
     const d2 = makeCard('d2', '扑克', 'club', 4, { category: 'poker' });
-    s.players[0].mainHand = [s1, s2, k1, k2, d1, d2];
+    s.players[0].mainHand = [s1, s2, k1, k2, k3, k4, k5, k6, d1, d2];
     expect(getRemainingChessMoves(s, 0)).toBe(1);
 
-    // 2. Manual DISCARD_HAND
+    // 2. Manual DISCARD_HAND (handLimit = 2×4 = 8, so 10 cards -> discard 2)
     s.turnFlags.movedPiece = true;
     s = dispatchAction(s, { type: 'END_TURN', seat: 0 });
     expect(s.pendingPrompt?.kind).toBe('DISCARD_HAND');
     expect(dispatchAction(s, { type: 'DISCARD_MAIN_CARDS', seat: 0, cardIds: [d1.id] })).toBe(s);
     s = dispatchAction(s, { type: 'DISCARD_MAIN_CARDS', seat: 0, cardIds: [d1.id, d2.id] });
-    expect(s.players[0].mainHand.map((c) => c.id)).toEqual([s1.id, s2.id, k1.id, k2.id]);
+    expect(s.players[0].mainHand.map((c) => c.id)).toEqual([
+      s1.id, s2.id, k1.id, k2.id, k3.id, k4.id, k5.id, k6.id,
+    ]);
     expect(s.turnPhase).toBe('end_mahjong');
 
     // 3. UNO stack + REVIVE_PIECE_PICK
@@ -338,7 +344,7 @@ describe('2P Phase 1 Mechanics: 司马懿【鬼才】, UNO Hand Limit & Draw-Pha
     expect(s.players[0].mainHand.length).toBe(beforeSelf + 4); // stole 1 + drew 3
 
     s.players[0].unoStack = 2;
-    expect(getEffectiveHandLimit(s.players[0])).toBe(6);
+    expect(getEffectiveHandLimit(s.players[0])).toBe(10);
   });
 
   it('executes DDZ moqie as discard-first then draw-1 so 11-tile Hu succeeds', () => {

@@ -518,7 +518,7 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
       s = dispatchAction(s, { type: 'DISCARD_MAIN_CARDS', seat: 0, cardIds: ids });
     }
     expect(s.turnPhase).toBe('end_mahjong');
-    expect(s.players[0].mainHand.length).toBeLessThanOrEqual(4);
+    expect(s.players[0].mainHand.length).toBeLessThanOrEqual(8);
 
     // Discard 5筒 -> Seat 2 Pengs -> Seat 2 discards 1 tile back (3k+1) -> Turn STILL goes to Seat 1!
     s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: tile.id });
@@ -574,7 +574,7 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     expect(s.turnPhase).toBe('end_mahjong');
     expect(getValidEndTurnStatus(s, 0).inEndMahjong).toBe(true);
 
-    // 郭嘉 handLimit strictly 3
+    // 郭嘉 handLimit = 2×3 = 6
     let g = createInitialState({
       enableGenerals: true,
       playerGeneral: 'guojia',
@@ -583,7 +583,7 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
       firstSeat: 0,
       seed: 88,
     });
-    expect(g.players[0].handLimit).toBe(3);
+    expect(g.players[0].handLimit).toBe(6);
     g.turnFlags.movedPiece = true;
     g = dispatchAction(g, { type: 'END_TURN', seat: 0 });
     expect(g.pendingPrompt?.kind).toBe('DISCARD_HAND');
@@ -591,7 +591,7 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
       const ids = g.players[0].mainHand.slice(-g.pendingPrompt.requiredCount).map((c) => c.id);
       g = dispatchAction(g, { type: 'DISCARD_MAIN_CARDS', seat: 0, cardIds: ids });
     }
-    expect(g.players[0].mainHand.length).toBe(3);
+    expect(g.players[0].mainHand.length).toBe(6);
 
     // Opening dice unique winner & UNO reverse single-target trick only
     const d = createInitialState({
@@ -664,7 +664,7 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
 
     s = dispatchAction(s, { type: 'SET_GENERAL', seat: 0, generalId: 'guojia' });
     expect(s.players[0].generalId).toBe('guojia');
-    expect(s.players[0].handLimit).toBe(3);
+    expect(s.players[0].handLimit).toBe(6);
     const allGens = s.players.map((p) => p.generalId);
     expect(new Set(allGens).size).toBe(4);
   });
@@ -1721,9 +1721,13 @@ describe('Flag Dying Rescue (濒死求桃/酒) & Mahjong 碰/杠/杠上开花 Fi
     const keep2 = makeCard('dh_k2', '闪', 'diamond', 2);
     const keep3 = makeCard('dh_k3', '无懈可击', 'spade', 11, { category: 'trick' });
     const keep4 = makeCard('dh_k4', '杀', 'heart', 7);
+    const keep5 = makeCard('dh_k5', '闪', 'club', 2);
+    const keep6 = makeCard('dh_k6', '桃', 'diamond', 6);
+    const keep7 = makeCard('dh_k7', '酒', 'spade', 3);
+    const keep8 = makeCard('dh_k8', '杀', 'diamond', 9);
     const drop1 = makeCard('dh_d1', '扑克', 'club', 3, { category: 'poker' });
     const drop2 = makeCard('dh_d2', '扑克', 'diamond', 4, { category: 'poker' });
-    s.players[0].mainHand = [keep1, drop1, keep2, drop2, keep3, keep4];
+    s.players[0].mainHand = [keep1, drop1, keep2, drop2, keep3, keep4, keep5, keep6, keep7, keep8];
     s.turnFlags.movedPiece = true;
 
     s = dispatchAction(s, { type: 'END_TURN', seat: 0 });
@@ -1737,7 +1741,9 @@ describe('Flag Dying Rescue (濒死求桃/酒) & Mahjong 碰/杠/杠上开花 Fi
     s = dispatchAction(s, { type: 'DISCARD_MAIN_CARDS', seat: 0, cardIds: [drop1.id, drop2.id] });
     expect(s.pendingPrompt).toBeNull();
     expect(s.turnPhase).toBe('end_mahjong');
-    expect(s.players[0].mainHand.map((c) => c.id)).toEqual([keep1.id, keep2.id, keep3.id, keep4.id]);
+    expect(s.players[0].mainHand.map((c) => c.id)).toEqual([
+      keep1.id, keep2.id, keep3.id, keep4.id, keep5.id, keep6.id, keep7.id, keep8.id,
+    ]);
     expect(s.mainDiscard.some((c) => c.id === drop1.id)).toBe(true);
     expect(s.mainDiscard.some((c) => c.id === drop2.id)).toBe(true);
 
@@ -1839,7 +1845,7 @@ describe('Phase 1 Mechanics: Free 【杀】, 司马懿【鬼才】, UNO Hand Lim
   it('adds +1 effective hand limit per UNO stack during END_TURN discard check', () => {
     let s = createInitialState({
       enableGenerals: true,
-      playerGeneral: 'guanyu', // base handLimit = 4
+      playerGeneral: 'guanyu', // base handLimit = 2×4 = 8
       southFormation: generatePresetFormation(0, 'balanced', 603),
       southDingque: 'wan',
       firstSeat: 0,
@@ -1847,9 +1853,9 @@ describe('Phase 1 Mechanics: Free 【杀】, 司马懿【鬼才】, UNO Hand Lim
     });
     s.players[0].isBot = false;
     s.players[0].unoStack = 2;
-    expect(getEffectiveHandLimit(s.players[0])).toBe(6);
+    expect(getEffectiveHandLimit(s.players[0])).toBe(10);
 
-    s.players[0].mainHand = Array.from({ length: 6 }, (_, i) => makeCard(`u_${i}`, '闪', 'heart', i + 2));
+    s.players[0].mainHand = Array.from({ length: 10 }, (_, i) => makeCard(`u_${i}`, '闪', 'heart', (i % 10) + 2));
     s.turnFlags.movedPiece = true;
     s.turnFlags.baseMovesUsed = 1;
     s = dispatchAction(s, { type: 'END_TURN', seat: 0 });
