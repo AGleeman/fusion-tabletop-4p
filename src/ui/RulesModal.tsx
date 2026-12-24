@@ -1,0 +1,66 @@
+import React from 'react';
+
+interface Props {
+  onClose: () => void;
+}
+
+export const RulesModal: React.FC<Props> = ({ onClose }) => {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>五合一终极牌桌 — 规则速查</h2>
+          <button className="btn btn-sm" onClick={onClose}>关闭</button>
+        </div>
+        <div className="modal-body rules-grid">
+          <section>
+            <h3>1. 无血量纯棋战（四角军棋 129 节点）</h3>
+            <ul>
+              <li><strong>军旗濒死求桃</strong>：己方军旗即将被扛走或被导弹击中时，先向<strong>本人与队友</strong>弹窗求桃——<strong>本人</strong>可用【桃】/【酒】/叠层自救，<strong>队友仅可用【桃】/叠层救援（不可用【酒】）</strong>；救活军旗后立即<strong>反杀扛旗敌子</strong>（或拦截导弹）！</li>
+              <li><strong>每回合 1 次基础移动 + 1 次免费【杀】</strong>：类似标准军棋吃子，<strong>免费【杀】攻击后立即消耗本回合移动力，不再赠送多余走子</strong>；若被【闪】/防具/空城挡掉则退回前一格。</li>
+              <li><strong>张飞【咆哮】/诸葛连弩</strong>：基础走空位仍严格限 <strong>1 次</strong>；额外打出【杀】牌可获得 <strong>仅限进攻吃子</strong> 的追击移动（不会膨胀空位移动力！）。</li>
+              <li><strong>延时锦囊 &amp; 八卦阵判定 + 司马懿【鬼才】</strong>：【闪电】/【乐不思蜀】/【兵粮寸断】/【八卦阵】均有明确翻牌判定动画，并在判定生效前询问<strong>司马懿</strong>是否以 <strong>三国杀牌或扑克牌</strong> 改判！</li>
+              <li><strong>张辽【突袭】（摸牌阶段）</strong>：摸牌阶段触发，可放弃摸 1~2 张牌，从对应 1~2 名敌方处各抽取 1 张主牌（也可放弃突袭正常摸 4 张）。</li>
+              <li><strong>手牌上限 = 武将基础体力上限 + UNO叠层数</strong>（每喊 1 次 UNO，上限 +1，且可当【桃】/【酒】使用）。</li>
+              <li><strong>完整回合节奏</strong>：判定 → 摸牌(4主牌+1麻将，张辽可突袭) → 出牌(军棋+三国杀/斗地主/UNO) → 弃牌(按武将+UNO叠层上限，吕蒙【克己】可跳过) → <strong>回合结束阶段(必打 1 张麻将，任何技能不可跳过！)</strong> → 下回合。</li>
+            </ul>
+          </section>
+
+          <section>
+            <h3>2. 主牌堆（376 张混洗融合牌）</h3>
+            <ul>
+              <li><strong>160 张三国杀军争篇</strong>（含火杀、雷杀、酒、铁索连环、火攻、兵粮寸断、藤甲、白银狮子、古锭刀、朱雀羽扇等）。</li>
+              <li><strong>108 张四人斗地主扑克</strong>（2 副完整扑克：104 张花色牌 + 2 小王 + 2 大王，可与三国杀牌混搭出牌型，也可供司马懿改判）。</li>
+              <li><strong>108 张标准 UNO 牌</strong>（76 张数字牌 0–9 + 32 张功能牌）；其中 <strong>UNO 2–9 可作扑克牌混搭打斗地主牌型</strong>（0、1 仅限按 UNO 出牌）。</li>
+            </ul>
+          </section>
+
+          <section>
+            <h3>3. 四人斗地主 &amp; 四川血流麻将</h3>
+            <ul>
+              <li><strong>飞机</strong>：全体步兵获得空降工兵 BUFF（2回合）；<strong>炸弹/王炸</strong>：倍率 ×2 + 空袭敌子；<strong>无人能接</strong>：同时获 +1 额外移动与 +1 斗地主叠层（可当 杀/闪/酒/桃/麻将摸切）。</li>
+              <li><strong>四川血流麻将（108 张）</strong>：开局定缺，回合结束必打 1 张；每次胡牌发射 <strong>1~2 枚导弹</strong>；碰完先打 1 张手牌；明/暗/补杠补摸 1 张（支持杠上开花 ×2番）+ 2 张主牌。</li>
+            </ul>
+          </section>
+
+          <section>
+            <h3>4. 房间大厅 &amp; 自由人机组合</h3>
+            <ul>
+              <li>支持零服务器 <strong>PeerJS 实时房间大厅</strong>：点击 <strong>「➕ 建房」</strong> 创建公开/私密房间，可复制 <code>?room=房间号</code> 邀请链接分享给好友。</li>
+              <li>一键支持全部人机组合：<strong>1人+3AI</strong>、<strong>2人同队 vs 2AI</strong>、<strong>2人各带1AI</strong>、<strong>3人+1AI</strong>、<strong>4人全真人</strong>；也可点击空位自由换座或将任意非房主席位切换为 AI。</li>
+              <li>对局中若有好友掉线，房主可一键点击 <strong>「🤖 AI 接管」</strong> 顺畅续玩。</li>
+            </ul>
+          </section>
+
+          <section>
+            <h3>5. 上班静音模式 &amp; 快捷键</h3>
+            <ul>
+              <li><strong>🔇 上班静音（Alt+M）</strong>：完全静音 + 浅色报表皮肤 + 关闭美术动效/震屏 + 伪装浏览器标题。</li>
+              <li><strong>📊 老板键（F2 或 Alt+B）</strong>：一键切换为 Q4 研发进度看板并暂停 AI，再按 F2/Esc 恢复。</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};
