@@ -7,6 +7,7 @@ import {
   Seat,
   SgsCard,
   UnoActiveColor,
+  formatSeatLabel,
   isEnemy,
 } from '../engine/types';
 import { analyzeCombo, canBeatCombo, findAllProactiveCombos } from '../engine/doudizhu';
@@ -24,6 +25,7 @@ import {
   getBeatingCombosForPrompt,
   getEffectiveHandLimit,
   getFlagRescueOptions,
+  getPendingActorSeat,
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getValidEndTurnStatus,
@@ -417,8 +419,32 @@ export const ActionCockpit: React.FC<Props> = ({
     ((isMyMainTurn && !me.leBuSiShuActive && canUseShaThisTurn(state, mySeat)) ||
       (isMySgsResp && prompt.reason === 'sha'));
 
+  const pendingActor = getPendingActorSeat(state);
+
   return (
     <div className="cockpit">
+      {state.turn > 0 && state.phase === 'playing' && (
+        <div
+          className={`turn-banner-strip ${
+            pendingActor === mySeat
+              ? 'is-my-resp'
+              : pendingActor !== null
+                ? 'is-waiting'
+                : state.currentSeat === mySeat
+                  ? 'is-my-turn'
+                  : 'is-waiting'
+          }`}
+        >
+          {pendingActor === mySeat
+            ? `⚡ 请你立即响应当前结算（${SEAT_SHORT[mySeat]}军）`
+            : pendingActor !== null
+              ? `⏳ 等待 ${formatSeatLabel(pendingActor, mySeat, state.players[pendingActor].isBot, state.players[pendingActor].name)} 响应中…`
+              : state.currentSeat === mySeat
+                ? `🟢 轮到你行动（第 ${state.turn} 回合 · ${SEAT_SHORT[mySeat]}军 · ${state.turnPhase === 'end_mahjong' ? '结束阶段：必打 1 张麻将' : '出牌与移棋阶段'}）`
+                : `⏳ 当前为 ${formatSeatLabel(state.currentSeat, mySeat, state.players[state.currentSeat].isBot, state.players[state.currentSeat].name)} 的回合（第 ${state.turn} 回合），请等待对方行动…`}
+        </div>
+      )}
+
       {/* Status & Turn Checklist Strip */}
       <div className="status-strip">
         <div className="status-left">

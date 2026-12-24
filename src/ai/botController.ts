@@ -183,7 +183,24 @@ function pickBestOutsideTarget(
 }
 
 export function computeBotAction(state: GameState): GameAction | null {
-  if (state.phase === 'ended' || state.turn === 0) return null;
+  if (state.phase === 'ended') return null;
+  if (state.turn === 0) {
+    const sess = state.openingDiceSession;
+    if (sess && sess.winnerSeat === null) {
+      const active = sess.contenders[sess.queueIdx];
+      if (active !== undefined && state.players[active].isBot) {
+        const ang = (Math.random() - 0.5) * 1.2 + active * (Math.PI * 0.5);
+        return {
+          type: 'ROLL_OPENING_DICE',
+          seat: active,
+          power: 0.45 + Math.random() * 0.48,
+          dirX: Math.cos(ang),
+          dirY: Math.sin(ang),
+        };
+      }
+    }
+    return null;
+  }
 
   const prompt = state.pendingPrompt;
   if (prompt) {

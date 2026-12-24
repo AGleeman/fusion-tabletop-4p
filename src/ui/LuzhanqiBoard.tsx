@@ -35,11 +35,25 @@ const GUOFENG_SEAT_COLORS: Record<Seat, string> = {
   3: '#b07d24', // 赭石黄
 };
 
+const GUOFENG_DARK_COLORS: Record<Seat, string> = {
+  0: '#64201a',
+  1: '#193552',
+  2: '#1b4332',
+  3: '#684815',
+};
+
 const OFFICE_SEAT_COLORS: Record<Seat, string> = {
-  0: '#64748b',
-  1: '#475569',
-  2: '#6b7280',
-  3: '#78716c',
+  0: '#a83228',
+  1: '#264d73',
+  2: '#2d6a4f',
+  3: '#b07d24',
+};
+
+const OFFICE_DARK_COLORS: Record<Seat, string> = {
+  0: '#f1d4d0',
+  1: '#cfe0ee',
+  2: '#cde8da',
+  3: '#f2e1be',
 };
 
 const SEAT_ANCHOR: Record<Seat, [number, number]> = {
@@ -183,6 +197,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
   }, []);
 
   const palette = officeMode ? OFFICE_SEAT_COLORS : GUOFENG_SEAT_COLORS;
+  const darkPalette = officeMode ? OFFICE_DARK_COLORS : GUOFENG_DARK_COLORS;
   const engineerBuff = state.players[mySeat].engineerBuffRounds > 0;
   const lastMissile = state.lastMissile;
   const showMissileAnim =
@@ -400,11 +415,9 @@ export const LuzhanqiBoard: React.FC<Props> = ({
                     fill={
                       showFace
                         ? officeMode
-                          ? '#f1f5f9'
+                          ? '#f8fafc'
                           : palette[piece.owner]
-                        : officeMode
-                          ? '#cbd5e1'
-                          : '#2b3a40'
+                        : darkPalette[piece.owner]
                     }
                     stroke={
                       isMissileTgt || isTrickTgt
@@ -416,10 +429,12 @@ export const LuzhanqiBoard: React.FC<Props> = ({
                               ? '#fb7185'
                               : '#f59e0b'
                             : officeMode
-                              ? '#475569'
-                              : '#e2e8f0'
+                              ? palette[piece.owner]
+                              : showFace
+                                ? '#f1f5f9'
+                                : palette[piece.owner]
                     }
-                    strokeWidth={isSelected || isMissileTgt || isTrickTgt || isTrickSrc || (isLegal && isEnemyTarget) ? 2.8 : 1.2}
+                    strokeWidth={isSelected || isMissileTgt || isTrickTgt || isTrickSrc || (isLegal && isEnemyTarget) ? 2.8 : 1.5}
                     strokeDasharray={isLegal && isEnemyTarget && !allowAttack ? '4 2' : undefined}
                     className={
                       !officeMode && (isMissileTgt || isTrickTgt)
@@ -440,15 +455,11 @@ export const LuzhanqiBoard: React.FC<Props> = ({
                         ? '#1e293b'
                         : showFace
                           ? '#ffffff'
-                          : '#cbd5e1'
+                          : '#e2e8f0'
                     }
                     style={{ userSelect: 'none', pointerEvents: 'none' }}
                   >
-                    {showFace
-                      ? officeMode
-                        ? `${SEAT_SHORT[piece.owner]}${PIECE_META[piece.kind].short}`
-                        : PIECE_META[piece.kind].label
-                      : `${SEAT_SHORT[piece.owner]}暗`}
+                    {showFace ? PIECE_META[piece.kind].label : '暗'}
                   </text>
                   {piece.revealed && isEnemy(mySeat, piece.owner) && !officeMode && (
                     <circle cx={12} cy={-9} r={3} fill="#fde047" />

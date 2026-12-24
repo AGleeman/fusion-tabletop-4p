@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatSeatLabel } from '../types';
 import {
   TOPOLOGY,
   campLocalToGlobal,
@@ -437,5 +438,45 @@ describe('2P Player-Chosen Card Selections & Non-Random Effects', () => {
     if (s.pendingPrompt?.kind === 'HUOGONG_DISCARD') {
       expect(s.pendingPrompt.shownCard.id).toBe('b');
     }
+  });
+});
+
+describe('2P Synchronized Opening Dice & Perspective Labels', () => {
+  it('enforces turn-by-turn ROLL_OPENING_DICE and advances on CONFIRM_OPENING_DICE', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 950),
+      deferFirstTurn: true,
+      seed: 950,
+    });
+    expect(s.turn).toBe(0);
+    expect(s.openingDiceSession?.contenders).toEqual([0, 1]);
+
+    // Out-of-turn roll (seat 1 before seat 0) is rejected!
+    const before = s;
+    s = dispatchAction(s, { type: 'ROLL_OPENING_DICE', seat: 1 });
+    expect(s).toBe(before);
+
+    // Roll turn-by-turn until unique winner (handles ties cleanly)
+    let guard = 0;
+    while (s.openingDiceSession && s.openingDiceSession.winnerSeat === null && guard++ < 20) {
+      const active = s.openingDiceSession.contenders[s.openingDiceSession.queueIdx];
+      s = dispatchAction(s, { type: 'ROLL_OPENING_DICE', seat: active, power: 0.7, dirX: 1, dirY: 0 });
+    }
+    expect(s.openingDiceSession?.winnerSeat).not.toBeNull();
+    const winner = s.openingDiceSession!.winnerSeat!;
+    s = dispatchAction(s, { type: 'CONFIRM_OPENING_DICE', seat: winner });
+    expect(s.openingDiceSession).toBeNull();
+    expect(s.turn).toBe(1);
+    expect(s.currentSeat).toBe(winner);
+  });
+
+  it('formats seat labels accurately from both 南军 and 北军 perspectives', () => {
+    expect(formatSeatLabel(0, 0, false, '张三')).toBe('南军·张三（我方）');
+    expect(formatSeatLabel(1, 0, false, '李四')).toBe('北军·李四（对手）');
+    expect(formatSeatLabel(1, 1, false, '李四')).toBe('北军·李四（我方）');
+    expect(formatSeatLabel(0, 1, false, '张三')).toBe('南军·张三（对手）');
+    expect(formatSeatLabel(1, 0, true, 'AI 北军')).toBe('北军（AI）');
   });
 });

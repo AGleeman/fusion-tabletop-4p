@@ -42,14 +42,19 @@ const GUOFENG_SEAT_COLORS: Record<Seat, string> = {
   1: '#264d73',
 };
 
-const OFFICE_SEAT_COLORS: Record<Seat, string> = {
-  0: '#475569',
-  1: '#64748b',
+const GUOFENG_DARK_COLORS: Record<Seat, string> = {
+  0: '#64201a',
+  1: '#193552',
 };
 
-const SEAT_ANCHOR: Record<Seat, [number, number]> = {
-  0: [coordX(2), coordY(11)],
-  1: [coordX(2), coordY(0)],
+const OFFICE_SEAT_COLORS: Record<Seat, string> = {
+  0: '#a83228',
+  1: '#264d73',
+};
+
+const OFFICE_DARK_COLORS: Record<Seat, string> = {
+  0: '#f1d4d0',
+  1: '#cfe0ee',
 };
 
 export const LuzhanqiBoard: React.FC<Props> = ({
@@ -63,6 +68,13 @@ export const LuzhanqiBoard: React.FC<Props> = ({
   onNodeClick,
 }) => {
   const enemySeat: Seat = mySeat === 0 ? 1 : 0;
+  const flip = mySeat === 1;
+  const nodeX = (c: number) => coordX(flip ? 4 - c : c);
+  const nodeY = (r: number) => coordY(flip ? 11 - r : r);
+  const seatAnchor: Record<Seat, [number, number]> = {
+    0: [nodeX(2), nodeY(11)],
+    1: [nodeX(2), nodeY(0)],
+  };
 
   const isMissileMode =
     state.pendingPrompt?.kind === 'MISSILE_TARGET' && state.pendingPrompt.queue[0] === mySeat;
@@ -122,20 +134,21 @@ export const LuzhanqiBoard: React.FC<Props> = ({
         if (seenRoad.has(key)) continue;
         seenRoad.add(key);
         const t = TOPOLOGY.nodes[nb];
-        roadLines.push({ key, x1: coordX(node.c), y1: coordY(node.r), x2: coordX(t.c), y2: coordY(t.r) });
+        roadLines.push({ key, x1: nodeX(node.c), y1: nodeY(node.r), x2: nodeX(t.c), y2: nodeY(t.r) });
       }
       for (const nb of TOPOLOGY.railAdj[node.id] || []) {
         const key = [node.id, nb].sort().join('|');
         if (seenRail.has(key)) continue;
         seenRail.add(key);
         const t = TOPOLOGY.nodes[nb];
-        railLines.push({ key, x1: coordX(node.c), y1: coordY(node.r), x2: coordX(t.c), y2: coordY(t.r) });
+        railLines.push({ key, x1: nodeX(node.c), y1: nodeY(node.r), x2: nodeX(t.c), y2: nodeY(t.r) });
       }
     }
     return { roadLines, railLines };
-  }, []);
+  }, [flip]);
 
   const palette = officeMode ? OFFICE_SEAT_COLORS : GUOFENG_SEAT_COLORS;
+  const darkPalette = officeMode ? OFFICE_DARK_COLORS : GUOFENG_DARK_COLORS;
   const engineerBuff = state.players[mySeat].engineerBuffRounds > 0;
   const lastMissile = state.lastMissile;
   const showMissileAnim = lastMissile && !officeMode && Date.now() - lastMissile.timestamp < 1400;
@@ -173,7 +186,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
           width={4 * CELL_X + 60}
           height={5 * CELL_Y + 44}
           rx={8}
-          fill={officeMode ? '#eef2f6' : 'rgba(38,77,115,0.09)'}
+          fill={officeMode ? '#eef2f6' : enemySeat === 1 ? 'rgba(38,77,115,0.09)' : 'rgba(168,50,40,0.09)'}
         />
         <rect
           x={coordX(0) - 30}
@@ -181,7 +194,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
           width={4 * CELL_X + 60}
           height={5 * CELL_Y + 44}
           rx={8}
-          fill={officeMode ? '#eef2f6' : 'rgba(168,50,40,0.09)'}
+          fill={officeMode ? '#eef2f6' : mySeat === 0 ? 'rgba(168,50,40,0.09)' : 'rgba(38,77,115,0.09)'}
         />
 
         {edges.roadLines.map((l) => (
@@ -204,22 +217,22 @@ export const LuzhanqiBoard: React.FC<Props> = ({
         ))}
 
         {TOPOLOGY.mountainGaps.map((m, idx) => (
-          <g key={idx} transform={`translate(${coordX(m.c)}, ${riverY})`}>
+          <g key={idx} transform={`translate(${nodeX(m.c)}, ${riverY})`}>
             <rect x={-24} y={-12} width={48} height={24} rx={5} fill={officeMode ? '#e2e8f0' : '#6c584c'} stroke={officeMode ? '#94a3b8' : '#3a2d24'} strokeWidth={1.5} />
             <text y={4} textAnchor="middle" fontSize={11} fontWeight={800} fill={officeMode ? '#334155' : '#fef3c7'}>山界</text>
           </g>
         ))}
 
         <text x={coordX(2)} y={coordY(0) - 18} textAnchor="middle" className="board-seat-tag">
-          北军（{mySeat === 1 ? '我方' : state.players[1].isBot ? 'AI' : '对手'}）
+          {SEAT_SHORT[enemySeat]}军（{state.players[enemySeat].isBot ? 'AI' : '对手'}）
         </text>
         <text x={coordX(2)} y={coordY(11) + 27} textAnchor="middle" className="board-seat-tag">
-          南军（{mySeat === 0 ? '我方' : state.players[0].isBot ? 'AI' : '对手'}）
+          {SEAT_SHORT[mySeat]}军（我方）
         </text>
 
         {TOPOLOGY.nodeList.map((node) => {
-          const x = coordX(node.c);
-          const y = coordY(node.r);
+          const x = nodeX(node.c);
+          const y = nodeY(node.r);
           const piece = state.board[node.id];
           const isSelected = selectedPieceNodeId === node.id;
           const isLegal = legalMoves.has(node.id);
@@ -277,7 +290,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
                     width={48}
                     height={28}
                     rx={5}
-                    fill={showFace ? (officeMode ? '#f1f5f9' : palette[piece.owner]) : officeMode ? '#cbd5e1' : '#2b3a40'}
+                    fill={showFace ? (officeMode ? '#f8fafc' : palette[piece.owner]) : darkPalette[piece.owner]}
                     stroke={
                       isMissileTgt || isTrickTgt
                         ? '#ef4444'
@@ -285,21 +298,17 @@ export const LuzhanqiBoard: React.FC<Props> = ({
                           ? '#fde047'
                           : isLegal && isEnemyTarget
                             ? allowAttack ? '#fb7185' : '#f59e0b'
-                            : officeMode ? '#475569' : '#e2e8f0'
+                            : officeMode ? palette[piece.owner] : showFace ? '#f1f5f9' : palette[piece.owner]
                     }
-                    strokeWidth={isSelected || isMissileTgt || isTrickTgt || isTrickSrc || (isLegal && isEnemyTarget) ? 3 : 1.3}
+                    strokeWidth={isSelected || isMissileTgt || isTrickTgt || isTrickSrc || (isLegal && isEnemyTarget) ? 3 : 1.6}
                     strokeDasharray={isLegal && isEnemyTarget && !allowAttack ? '4 2' : undefined}
                     className={!officeMode && (isMissileTgt || isTrickTgt) ? 'pulse-target' : undefined}
                   />
                   {officeMode && (
                     <rect x={-23} y={-13} width={46} height={4} rx={1} fill={palette[piece.owner]} />
                   )}
-                  <text y={4} textAnchor="middle" fontSize={showFace ? 12.5 : 11} fontWeight={700} fill={officeMode ? '#1e293b' : showFace ? '#ffffff' : '#cbd5e1'} style={{ userSelect: 'none', pointerEvents: 'none' }}>
-                    {showFace
-                      ? officeMode
-                        ? `${SEAT_SHORT[piece.owner]}${PIECE_META[piece.kind].short}`
-                        : PIECE_META[piece.kind].label
-                      : `${SEAT_SHORT[piece.owner]}暗`}
+                  <text y={4} textAnchor="middle" fontSize={showFace ? 12.5 : 11} fontWeight={700} fill={officeMode ? '#1e293b' : showFace ? '#ffffff' : '#e2e8f0'} style={{ userSelect: 'none', pointerEvents: 'none' }}>
+                    {showFace ? PIECE_META[piece.kind].label : '暗棋'}
                   </text>
                   {piece.revealed && isEnemy(mySeat, piece.owner) && !officeMode && (
                     <circle cx={19} cy={-10} r={3.2} fill="#fde047" />
@@ -346,10 +355,10 @@ export const LuzhanqiBoard: React.FC<Props> = ({
         })}
 
         {showMissileAnim && lastMissile && TOPOLOGY.nodes[lastMissile.targetNodeId] && (() => {
-          const [sx, sy] = SEAT_ANCHOR[lastMissile.fromSeat];
+          const [sx, sy] = seatAnchor[lastMissile.fromSeat];
           const tn = TOPOLOGY.nodes[lastMissile.targetNodeId];
-          const tx = coordX(tn.c);
-          const ty = coordY(tn.r);
+          const tx = nodeX(tn.c);
+          const ty = nodeY(tn.r);
           return (
             <g pointerEvents="none" className="missile-fx">
               <line x1={sx} y1={sy} x2={tx} y2={ty} stroke="#fb923c" strokeWidth={3} strokeDasharray="8 6" />

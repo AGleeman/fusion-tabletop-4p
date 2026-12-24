@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatSeatLabel } from '../types';
 import {
   TOPOLOGY,
   campLocalToGlobal,
@@ -2019,5 +2020,44 @@ describe('Player-Chosen Card Selections & Non-Random Effects (4P)', () => {
         expect(s.pendingPrompt.takenLog?.[0].seat).toBe(0);
       }
     }
+  });
+});
+
+describe('4P Synchronized Opening Dice & Perspective Labels', () => {
+  it('enforces turn-by-turn ROLL_OPENING_DICE for 4 seats and advances on CONFIRM_OPENING_DICE', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 850),
+      southDingque: 'wan',
+      deferFirstTurn: true,
+      seed: 850,
+    });
+    expect(s.turn).toBe(0);
+    expect(s.openingDiceSession?.contenders).toEqual([0, 1, 2, 3]);
+
+    // Out-of-turn roll rejected
+    const before = s;
+    s = dispatchAction(s, { type: 'ROLL_OPENING_DICE', seat: 2 });
+    expect(s).toBe(before);
+
+    let guard = 0;
+    while (s.openingDiceSession && s.openingDiceSession.winnerSeat === null && guard++ < 40) {
+      const active = s.openingDiceSession.contenders[s.openingDiceSession.queueIdx];
+      s = dispatchAction(s, { type: 'ROLL_OPENING_DICE', seat: active, power: 0.65 });
+    }
+    expect(s.openingDiceSession?.winnerSeat).not.toBeNull();
+    const winner = s.openingDiceSession!.winnerSeat!;
+    s = dispatchAction(s, { type: 'CONFIRM_OPENING_DICE', seat: winner });
+    expect(s.openingDiceSession).toBeNull();
+    expect(s.turn).toBe(1);
+    expect(s.currentSeat).toBe(winner);
+  });
+
+  it('formats 4P seat labels accurately from any perspective', () => {
+    expect(formatSeatLabel(2, 0, false, '小北')).toBe('北军·小北（队友）');
+    expect(formatSeatLabel(0, 2, false, '小南')).toBe('南军·小南（队友）');
+    expect(formatSeatLabel(1, 0, true, 'AI 东军')).toBe('东军（AI）');
+    expect(formatSeatLabel(3, 3, false, '阿西')).toBe('西军·阿西（我方）');
   });
 });

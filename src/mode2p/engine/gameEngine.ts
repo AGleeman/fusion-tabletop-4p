@@ -589,13 +589,13 @@ function checkVictory(state: GameState): void {
   if (!northAlive) {
     state.phase = 'ended';
     state.winnerTeam = 0;
-    state.winReason = '敌方北军军旗已失守，我方南军大获全胜！';
+    state.winReason = '北军军旗已失守，南军获胜！';
     state.pendingPrompt = null;
     addLog(state, 'system', `🏆 ${state.winReason}`);
   } else if (!southAlive) {
     state.phase = 'ended';
     state.winnerTeam = 1;
-    state.winReason = '我方南军军旗已失守，北军 AI 获胜！';
+    state.winReason = '南军军旗已失守，北军获胜！';
     state.pendingPrompt = null;
     addLog(state, 'system', `🏁 ${state.winReason}`);
   }
@@ -913,7 +913,7 @@ function inflictPieceLoss(
       id: state.nextLogId,
       fromSeat: sourceSeat,
       targetNodeId: nid,
-      destroyedLabel: `${SEAT_SHORT[targetSeat]}${PIECE_META[piece!.kind].label}`,
+      destroyedLabel: `${PIECE_META[piece!.kind].label}`,
       timestamp: Date.now(),
     };
     addLog(
@@ -958,7 +958,7 @@ function destroySpecificPiece(
     id: state.nextLogId,
     fromSeat: sourceSeat,
     targetNodeId: nodeId,
-    destroyedLabel: `${SEAT_SHORT[owner]}${PIECE_META[kind].label}`,
+    destroyedLabel: `${PIECE_META[kind].label}`,
     timestamp: Date.now(),
   };
   addLog(state, 'sgs', `💥 ${reason}：${SEAT_SHORT[owner]}军损失【${PIECE_META[kind].label}】`);
@@ -1009,7 +1009,7 @@ function executeInPlaceChessClash(
     'sha',
     atkSeat,
     defender.owner,
-    `🗡 借刀对碰：${SEAT_SHORT[atkSeat]}${PIECE_META[attacker.kind].label} ⚔ ${SEAT_SHORT[defender.owner]}${PIECE_META[defender.kind].label}`,
+    `🗡 借刀对碰：${PIECE_META[attacker.kind].label} ⚔ ${PIECE_META[defender.kind].label}`,
     atkNodeId,
     defNodeId
   );
@@ -1489,14 +1489,25 @@ export function createInitialState(config: GameConfig): GameState {
   }
   state.openingDice = { dicePairs, rolls, winnerSeat };
 
-  addLog(state, 'system', '五合一终极牌桌（双人对战 AI 版）开局！军争(160)+斗地主扑克(108)+标准UNO(108)=376张混洗主牌（初始8张、每回合摸4张），无血量纯棋战！');
+  addLog(state, 'system', '五合一终极牌桌（双人对战版）开局！军争(160)+斗地主扑克(108)+标准UNO(108)=376张混洗主牌（初始8张、每回合摸4张），无血量纯棋战！');
   if (!config.deferFirstTurn) {
+    state.openingDiceSession = null;
     addLog(
       state,
       'system',
       `🎲 开局投骰子决定先手：南(${rolls[0]})、北(${rolls[1]}) → ${SEAT_SHORT[winnerSeat]}军点数最大，率先行动！`
     );
     advanceToSeat(state, config.firstSeat ?? winnerSeat);
+  } else {
+    state.openingDiceSession = {
+      contenders: [0, 1],
+      queueIdx: 0,
+      roundNum: 1,
+      dicePairs: [[0, 0], [0, 0]],
+      rolls: [0, 0],
+      winnerSeat: null,
+      tieNotice: null,
+    };
   }
   return state;
 }
@@ -2284,12 +2295,80 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         rolls: action.rolls,
         winnerSeat: action.winnerSeat,
       };
+      state.openingDiceSession = null;
       addLog(
         state,
         'system',
         `🎲 开局投骰子决定先手：南(${action.rolls[0]})、北(${action.rolls[1]}) → ${SEAT_SHORT[action.winnerSeat]}军点数最大，率先行动！`
       );
       advanceToSeat(state, action.winnerSeat);
+      return state;
+    }
+
+    // ----- 0a. Synchronized Multiplayer Turn-by-Turn Opening Dice Roll -----
+    case 'ROLL_OPENING_DICE': {
+      const session = state.openingDiceSession;
+      if (state.turn !== 0 || !session || session.winnerSeat !== null) return prevState;
+      const activeSeat = session.contenders[session.queueIdx];
+      if (activeSeat !== action.seat) return prevState;
+      const d1 = 1 + Math.floor(randNext(state) * 6);
+      const d2 = 1 + Math.floor(randNext(state) * 6);
+      const power = Math.min(1, Math.max(0.22, action.power ?? 0.62));
+      const dirX = Number.isFinite(action.dirX) ? Number(action.dirX) : 1;
+      const dirY = Number.isFinite(action.dirY) ? Number(action.dirY) : 0;
+
+      session.dicePairs[action.seat] = [d1, d2];
+      session.rolls[action.seat] = d1 + d2;
+      session.tieNotice = null;
+      session.lastRoll = {
+        id: state.nextLogId++,
+        seat: action.seat,
+        d1,
+        d2,
+        power,
+        dirX,
+        dirY,
+      };
+
+      if (session.queueIdx + 1 < session.contenders.length) {
+        session.queueIdx += 1;
+      } else {
+        const maxRoll = Math.max(...session.contenders.map((s) => session.rolls[s]));
+        const top = session.contenders.filter((s) => session.rolls[s] === maxRoll);
+        if (top.length === 1) {
+          session.winnerSeat = top[0];
+          session.tieNotice = null;
+        } else {
+          session.tieNotice = `最高 ${maxRoll} 点平局！${top.map((s) => `${SEAT_SHORT[s]}军`).join('、')}进入加赛重掷！`;
+          session.contenders = top;
+          session.queueIdx = 0;
+          session.roundNum += 1;
+          for (const s of top) {
+            session.dicePairs[s] = [0, 0];
+            session.rolls[s] = 0;
+          }
+        }
+      }
+      return state;
+    }
+
+    // ----- 0b. Confirm Synchronized Opening Dice Winner -----
+    case 'CONFIRM_OPENING_DICE': {
+      const session = state.openingDiceSession;
+      if (state.turn !== 0 || !session || session.winnerSeat === null) return prevState;
+      const { dicePairs, rolls, winnerSeat } = session;
+      state.openingDice = {
+        dicePairs: [[...dicePairs[0]] as [number, number], [...dicePairs[1]] as [number, number]],
+        rolls: [rolls[0], rolls[1]],
+        winnerSeat,
+      };
+      state.openingDiceSession = null;
+      addLog(
+        state,
+        'system',
+        `🎲 开局投骰子决定先手：南(${rolls[0]})、北(${rolls[1]}) → ${SEAT_SHORT[winnerSeat]}军点数最大，率先行动！`
+      );
+      advanceToSeat(state, winnerSeat);
       return state;
     }
 
@@ -4577,6 +4656,37 @@ export function getValidEndTurnStatus(state: GameState, seat: Seat): {
     missingMahjong,
     inEndMahjong,
   };
+}
+
+export function getPendingActorSeat(state: GameState): Seat | null {
+  const p = state.pendingPrompt;
+  if (!p) return null;
+  if (p.kind === 'MISSILE_TARGET') return p.queue[0] ?? null;
+  if (p.kind === 'PICK_OUTSIDE_PIECE') return p.pickerSeat;
+  if (p.kind === 'SCOUT_PIECE_PICK') return p.pickerSeat;
+  if (p.kind === 'HUOGONG_SHOW') return p.targetSeat;
+  if (p.kind === 'HUOGONG_DISCARD') return p.casterSeat;
+  if (p.kind === 'WUGU_PICK') return p.queue[0] ?? null;
+  if (p.kind === 'TRICK_ZONE_PICK') return p.casterSeat;
+  if (p.kind === 'GUANSHI_AXE') return p.attackerSeat;
+  if (p.kind === 'CIXIONG_CHOICE') return p.targetSeat;
+  if (p.kind === 'QILIN_HORSE_PICK') return p.attackerSeat;
+  if (p.kind === 'REVIVE_PIECE_PICK') return p.pickerSeat;
+  if (p.kind === 'REVIVE_NODE_PICK') return p.pickerSeat;
+  if (p.kind === 'FLAG_DYING_RESCUE') return p.queue[0] ?? null;
+  if (p.kind === 'SIMAYI_GUICAI') return p.simayiSeat;
+  if (p.kind === 'TUXI_CHOICE') return p.seat;
+  if (p.kind === 'MAHJONG_GANG_DISCARD') return p.seat;
+  if (p.kind === 'DISCARD_HAND') return p.seat;
+  if (p.kind === 'MAHJONG_PENG_DISCARD') return p.seat;
+  if (p.kind === 'MAHJONG_MOQIE_DISCARD') return p.seat;
+  if (p.kind === 'MAHJONG_CLAIM') {
+    return p.options.find((o) => !p.decidedSeats.includes(o.seat))?.seat ?? null;
+  }
+  if (p.kind === 'DDZ_CHAIN') return p.chain.pendingSeat;
+  if (p.kind === 'SGS_TRICK_REVERSE') return p.targetSeat;
+  if (p.kind === 'SGS_RESPONSE') return p.targetSeat;
+  return null;
 }
 
 export function getBeatingCombosForPrompt(state: GameState, seat: Seat): SgsCard[][] {

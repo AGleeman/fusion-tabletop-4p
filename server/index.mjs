@@ -42,12 +42,13 @@ export function createGameServer(options = {}) {
   const host = options.host || process.env.HOST || '0.0.0.0';
   const port = options.port !== undefined ? Number(options.port) : Number(process.env.PORT || 3000);
   const keepaliveMs = options.keepaliveMs ?? 25000;
+  const hostGraceMs = options.hostGraceMs ?? 30000;
 
   /** @type {Set<WebSocket>} */
   const lobbySubs = new Set();
   /** @type {Map<string, { room: any, ownerWs: WebSocket }>} */
   const lobbyRooms = new Map();
-  /** @type {Map<string, { roomCode: string, hostWs: WebSocket, hostPeerId: string, guests: Map<string, WebSocket> }>} */
+  /** @type {Map<string, { roomCode: string, hostWs: WebSocket | null, hostPeerId: string, hostToken: string, graceTimer: ReturnType<typeof setTimeout> | null, guests: Map<string, WebSocket> }>} */
   const gameRooms = new Map();
   /** @type {WeakMap<WebSocket, { role?: 'host' | 'guest', roomCode?: string, peerId?: string, announcedCodes: Set<string>, isAlive: boolean }>} */
   const metaMap = new WeakMap();
@@ -92,10 +93,38 @@ export function createGameServer(options = {}) {
     }
   }
 
-  function cleanupHostRoom(ws, meta) {
+  function cleanupHostRoom(ws, meta, force = false) {
     if (!meta.roomCode) return;
     const room = gameRooms.get(meta.roomCode);
     if (!room || room.hostWs !== ws) return;
+
+    if (!force && hostGraceMs > 0 && room.guests.size > 0) {
+      room.hostWs = null;
+      const graceSeconds = Math.max(1, Math.round(hostGraceMs / 1000));
+      for (const guestWs of room.guests.values()) {
+        safeSend(guestWs, { type: 'HOST_OFFLINE', graceSeconds });
+      }
+      if (room.graceTimer) clearTimeout(room.graceTimer);
+      const code = meta.roomCode;
+      room.graceTimer = setTimeout(() => {
+        const cur = gameRooms.get(code);
+        if (!cur || cur.hostWs) return;
+        for (const guestWs of cur.guests.values()) {
+          safeSend(guestWs, { type: 'DISCONNECTED', reason: '房主长时间离线，房间已关闭' });
+        }
+        cur.guests.clear();
+        gameRooms.delete(code);
+        if (removeLobbyRoomByCode(code, ws)) {
+          broadcastLobbyList();
+        }
+      }, hostGraceMs);
+      return;
+    }
+
+    if (room.graceTimer) {
+      clearTimeout(room.graceTimer);
+      room.graceTimer = null;
+    }
     for (const guestWs of room.guests.values()) {
       safeSend(guestWs, { type: 'DISCONNECTED', reason: '房主已离开房间' });
     }
@@ -218,13 +247,41 @@ export function createGameServer(options = {}) {
             safeSend(ws, { type: 'ERROR', message: '房间号不能为空' });
             break;
           }
+          const incomingToken = msg.hostToken ? String(msg.hostToken) : '';
           const existing = gameRooms.get(roomCode);
-          if (existing && existing.hostWs !== ws && existing.hostWs.readyState === WebSocket.OPEN) {
+          // Reattach host inside grace period when hostToken matches!
+          if (
+            existing &&
+            !existing.hostWs &&
+            incomingToken &&
+            existing.hostToken &&
+            existing.hostToken === incomingToken
+          ) {
+            if (existing.graceTimer) {
+              clearTimeout(existing.graceTimer);
+              existing.graceTimer = null;
+            }
+            existing.hostWs = ws;
+            meta.role = 'host';
+            meta.roomCode = roomCode;
+            meta.peerId = existing.hostPeerId;
+            safeSend(ws, {
+              type: 'HOST_READY',
+              peerId: existing.hostPeerId,
+              roomCode,
+              reattachedGuests: Array.from(existing.guests.keys()),
+            });
+            for (const guestWs of existing.guests.values()) {
+              safeSend(guestWs, { type: 'HOST_BACK' });
+            }
+            break;
+          }
+          if (existing && existing.hostWs && existing.hostWs !== ws && existing.hostWs.readyState === WebSocket.OPEN) {
             safeSend(ws, { type: 'ERROR', message: '该房间号已被占用，请重试' });
             break;
           }
           if (meta.role === 'host' && meta.roomCode && meta.roomCode !== roomCode) {
-            cleanupHostRoom(ws, meta);
+            cleanupHostRoom(ws, meta, true);
           }
           const hostPeerId = randomId(`host-${roomCode}`);
           meta.role = 'host';
@@ -234,15 +291,33 @@ export function createGameServer(options = {}) {
             roomCode,
             hostWs: ws,
             hostPeerId,
+            hostToken: incomingToken || randomId('htok'),
+            graceTimer: null,
             guests: new Map(),
           });
-          safeSend(ws, { type: 'HOST_READY', peerId: hostPeerId, roomCode });
+          safeSend(ws, { type: 'HOST_READY', peerId: hostPeerId, roomCode, reattachedGuests: [] });
+          break;
+        }
+        case 'HOST_CLOSE': {
+          if (meta.role === 'host') {
+            cleanupHostRoom(ws, meta, true);
+            meta.role = undefined;
+            meta.roomCode = undefined;
+          }
           break;
         }
         case 'GUEST_JOIN': {
           const roomCode = String(msg.roomCode || '').trim().toUpperCase();
           const room = gameRooms.get(roomCode);
-          if (!room || room.hostWs.readyState !== WebSocket.OPEN) {
+          if (!room || (!room.hostWs && !room.graceTimer)) {
+            safeSend(ws, { type: 'ERROR', message: '房间不存在或房主已离开，请核对房间号' });
+            break;
+          }
+          if (!room.hostWs && room.graceTimer) {
+            safeSend(ws, { type: 'HOST_OFFLINE', graceSeconds: Math.max(1, Math.round(hostGraceMs / 1000)) });
+            break;
+          }
+          if (room.hostWs.readyState !== WebSocket.OPEN) {
             safeSend(ws, { type: 'ERROR', message: '房间不存在或房主已离开，请核对房间号' });
             break;
           }
@@ -255,15 +330,23 @@ export function createGameServer(options = {}) {
           safeSend(room.hostWs, {
             type: 'FROM_GUEST',
             peerId: guestPeerId,
-            payload: { type: 'JOIN_HELLO', name: msg.guestName || '访客玩家' },
+            payload: {
+              type: 'JOIN_HELLO',
+              name: msg.guestName || '访客玩家',
+              clientToken: msg.clientToken ? String(msg.clientToken) : undefined,
+            },
           });
           break;
         }
         case 'TO_HOST': {
           if (meta.role !== 'guest' || !meta.roomCode || !meta.peerId) break;
           const room = gameRooms.get(meta.roomCode);
-          if (!room || room.hostWs.readyState !== WebSocket.OPEN) {
+          if (!room || (!room.hostWs && !room.graceTimer)) {
             safeSend(ws, { type: 'DISCONNECTED', reason: '房主已离开房间' });
+            break;
+          }
+          if (!room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) {
+            safeSend(ws, { type: 'HOST_OFFLINE', graceSeconds: Math.max(1, Math.round(hostGraceMs / 1000)) });
             break;
           }
           safeSend(room.hostWs, { type: 'FROM_GUEST', peerId: meta.peerId, payload: msg.payload });
@@ -360,6 +443,9 @@ export function createGameServer(options = {}) {
     close() {
       return new Promise((resolve) => {
         if (pingTimer) clearInterval(pingTimer);
+        for (const room of gameRooms.values()) {
+          if (room.graceTimer) clearTimeout(room.graceTimer);
+        }
         for (const ws of wss.clients) {
           try {
             ws.terminate();

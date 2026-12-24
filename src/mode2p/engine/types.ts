@@ -2,8 +2,8 @@ export type Seat = 0 | 1; // 0=南(我方), 1=北(AI敌方)
 export type Team = 0 | 1;
 
 export const SEAT_NAMES: Record<Seat, string> = {
-  0: '南军 (我方)',
-  1: '北军 (AI)',
+  0: '南军',
+  1: '北军',
 };
 
 export const SEAT_SHORT: Record<Seat, string> = {
@@ -14,6 +14,19 @@ export const SEAT_SHORT: Record<Seat, string> = {
 export const getTeam = (seat: Seat): Team => seat;
 export const getTeammate = (seat: Seat): Seat => seat;
 export const isEnemy = (a: Seat, b: Seat): boolean => a !== b;
+
+export function formatSeatLabel(seat: Seat, mySeat: Seat, isBot = false, customName?: string): string {
+  const role = seat === mySeat ? '我方' : !isEnemy(mySeat, seat) ? '队友' : isBot ? 'AI' : '对手';
+  const base = `${SEAT_SHORT[seat]}军`;
+  const raw = (customName ?? '').trim();
+  const isGeneric =
+    !raw ||
+    /^(南|北|东|西)军(\s*[\(（].*[\)）])?$/.test(raw) ||
+    /^AI\s*(南|北|东|西)军$/.test(raw) ||
+    /^空位[\(（].*[\)）]$/.test(raw) ||
+    /^房主[\(（].*[\)）]$/.test(raw);
+  return isGeneric ? `${base}（${role}）` : `${base}·${raw}（${role}）`;
+}
 
 export function nextSeat(seat: Seat, _dir: 1 | -1 = 1): Seat {
   return seat === 0 ? 1 : 0;
@@ -583,6 +596,25 @@ export interface OpeningDiceInfo {
   winnerSeat: Seat;
 }
 
+export interface OpeningDiceSession {
+  contenders: Seat[];
+  queueIdx: number;
+  roundNum: number;
+  dicePairs: [[number, number], [number, number]];
+  rolls: [number, number];
+  winnerSeat: Seat | null;
+  tieNotice: string | null;
+  lastRoll?: {
+    id: number;
+    seat: Seat;
+    d1: number;
+    d2: number;
+    power: number;
+    dirX: number;
+    dirY: number;
+  };
+}
+
 export interface GameConfig {
   enableGenerals: boolean;
   playerGeneral: GeneralId;
@@ -616,6 +648,7 @@ export interface GameState {
   unoActiveColor: UnoActiveColor;
   unoLastPlayedBy: Seat | null;
   openingDice: OpeningDiceInfo;
+  openingDiceSession?: OpeningDiceSession | null;
   mahjongWall: MahjongTile[];
   mahjongDiscardCount: number;
   turnFlags: TurnFlags;
@@ -634,6 +667,8 @@ export interface GameState {
 export type GameAction =
   | { type: 'MOVE_PIECE'; seat: Seat; fromId: string; toId: string; shaCardId?: string; shaCardIds?: [string, string]; useDdzStack?: boolean }
   | { type: 'SET_OPENING_DICE'; dicePairs: [[number, number], [number, number]]; rolls: [number, number]; winnerSeat: Seat }
+  | { type: 'ROLL_OPENING_DICE'; seat: Seat; power?: number; dirX?: number; dirY?: number }
+  | { type: 'CONFIRM_OPENING_DICE'; seat: Seat }
   | { type: 'PLAY_SGS_CARD'; seat: Seat; cardId: string; targetSeat?: Seat; secondTargetSeat?: Seat; sourceNodeId?: string; targetNodeId?: string; targetZone?: 'hand' | 'weapon' | 'armor' | 'horsePlus' | 'horseMinus' | 'delay'; delayCardId?: string; recast?: boolean; asSha?: boolean; asShan?: boolean }
   | { type: 'PLAY_DDZ_COMBO'; seat: Seat; cardIds: string[]; targetSeat?: Seat; targetNodeId?: string }
   | { type: 'PASS_DDZ'; seat: Seat }

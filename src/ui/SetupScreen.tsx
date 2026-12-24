@@ -22,7 +22,12 @@ import {
   RoomSeatSlot,
 } from '../net/p2pRoom';
 import { PublicRoomSummary } from '../net/lobbyDirectory';
-import { getRelayModeLabel } from '../net/relayTransport';
+import {
+  ActiveNetSession,
+  clearActiveNetSession,
+  getRelayModeLabel,
+  loadActiveNetSession,
+} from '../net/relayTransport';
 import { GeneralPortrait } from './GeneralPortrait';
 
 export type UnifiedCreatePresetKey =
@@ -133,6 +138,10 @@ export const SetupScreen: React.FC<Props> = ({
   const [createPreset, setCreatePreset] = useState<UnifiedCreatePresetKey>('2p:2h');
   const [joinCode, setJoinCode] = useState(initialRoomCode);
   const [copiedTip, setCopiedTip] = useState(false);
+  const [savedSession, setSavedSession] = useState<ActiveNetSession | null>(() => {
+    const s = loadActiveNetSession();
+    return s && s.role === 'guest' ? s : null;
+  });
 
   // Lobby formation state bound to active seat (host/guest)
   const activeEditSeat: Seat = modeTab === 'lobby' && lobbyState && myLobbySeat !== null ? myLobbySeat : 0;
@@ -473,6 +482,39 @@ export const SetupScreen: React.FC<Props> = ({
         {/* ===== TAB 2: ROOM LOBBY & CREATE ROOM ===== */}
         {modeTab === 'lobby' && !lobbyState && (
           <div className="lobby-dir-wrap">
+            {savedSession && (
+              <div className="resume-session-banner">
+                <span>
+                  🔄 检测到你之前掉线或刷新的房间：<strong>#{savedSession.roomCode}</strong>（
+                  {savedSession.gameMode === '2p' ? '1v1' : '2v2'} · 昵称 {savedSession.nickname}）
+                </span>
+                <div className="prompt-actions">
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      const s = savedSession;
+                      setSavedSession(null);
+                      if (s.gameMode === '2p' || s.roomCode.startsWith('2')) {
+                        onLaunch2P({ mode: 'join', roomCode: s.roomCode, nickname: s.nickname });
+                      } else {
+                        onJoinRoom(s.roomCode, s.nickname);
+                      }
+                    }}
+                  >
+                    立即重连原座位
+                  </button>
+                  <button
+                    className="btn btn-xs"
+                    onClick={() => {
+                      clearActiveNetSession();
+                      setSavedSession(null);
+                    }}
+                  >
+                    忽略
+                  </button>
+                </div>
+              </div>
+            )}
             {netError && <div className="lobby-error-banner">⚠ {netError}</div>}
 
             <div className="lobby-top-actions">

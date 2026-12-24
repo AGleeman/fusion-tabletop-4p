@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { OpeningDiceInfo, SEAT_NAMES, SEAT_SHORT, Seat } from '../engine/types';
+import { GameState, OpeningDiceInfo, OpeningDiceSession, SEAT_SHORT, Seat, formatSeatLabel } from '../engine/types';
 import { sfx } from './sound';
 
 interface Props {
   officeMode: boolean;
-  onComplete: (result: OpeningDiceInfo) => void;
+  onComplete?: (result: OpeningDiceInfo) => void;
+  session?: OpeningDiceSession | null;
+  mySeat?: Seat;
+  players?: GameState['players'];
+  onRollSeat?: (seat: Seat, power: number, dirX: number, dirY: number) => void;
+  onConfirmWinner?: () => void;
 }
 
 interface DieBody {
@@ -52,13 +57,24 @@ function randomFace(): number {
   return 1 + Math.floor(Math.random() * 6);
 }
 
-export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) => {
+export const OpeningDiceModal: React.FC<Props> = ({
+  officeMode,
+  onComplete,
+  session,
+  mySeat = 0,
+  players,
+  onRollSeat,
+  onConfirmWinner,
+}) => {
+  const isSynced = Boolean(session);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const diceRef = useRef<[DieBody, DieBody]>(makeInitialDice());
   const ringsRef = useRef<ImpactRing[]>([]);
   const shakeRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const rollingRef = useRef(false);
+  const targetFacesRef = useRef<[number, number] | null>(null);
+  const lastPlayedRollIdRef = useRef<number | null>(null);
   const chargingRef = useRef(false);
   const chargeDirRef = useRef(1);
   const powerRef = useRef(0.6);
@@ -70,57 +86,72 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
     cy: 0,
   });
 
-  const [contenders, setContenders] = useState<Seat[]>([0, 1, 2, 3]);
-  const [queueIdx, setQueueIdx] = useState(0);
-  const [roundNum, setRoundNum] = useState(1);
-  const [dicePairs, setDicePairs] = useState<[[number, number], [number, number], [number, number], [number, number]]>([
+  const [localContenders, setLocalContenders] = useState<Seat[]>([0, 1, 2, 3]);
+  const [localQueueIdx, setLocalQueueIdx] = useState(0);
+  const [localRoundNum, setLocalRoundNum] = useState(1);
+  const [localDicePairs, setLocalDicePairs] = useState<[[number, number], [number, number], [number, number], [number, number]]>([
     [0, 0], [0, 0], [0, 0], [0, 0],
   ]);
-  const [rolls, setRolls] = useState<[number, number, number, number]>([0, 0, 0, 0]);
-  const [winnerSeat, setWinnerSeat] = useState<Seat | null>(null);
+  const [localRolls, setLocalRolls] = useState<[number, number, number, number]>([0, 0, 0, 0]);
+  const [localWinnerSeat, setLocalWinnerSeat] = useState<Seat | null>(null);
   const [isRolling, setIsRolling] = useState(false);
+  const [rollingSeat, setRollingSeat] = useState<Seat | null>(null);
   const [chargePower, setChargePower] = useState(0.6);
   const [isCharging, setIsCharging] = useState(false);
-  const [tieNotice, setTieNotice] = useState<string | null>(null);
+  const [localTieNotice, setLocalTieNotice] = useState<string | null>(null);
+
+  const contenders = session ? session.contenders : localContenders;
+  const queueIdx = session ? session.queueIdx : localQueueIdx;
+  const roundNum = session ? session.roundNum : localRoundNum;
+  const dicePairs = session ? session.dicePairs : localDicePairs;
+  const rolls = session ? session.rolls : localRolls;
+  const winnerSeat = session ? session.winnerSeat : localWinnerSeat;
+  const tieNotice = session ? session.tieNotice : localTieNotice;
 
   const activeSeat: Seat | null = winnerSeat !== null ? null : (contenders[queueIdx] ?? null);
+  const isMyTurnToRoll = activeSeat === mySeat && winnerSeat === null && !isRolling;
+
+  const seatDisplayLabel = (s: Seat) =>
+    formatSeatLabel(s, mySeat, players ? players[s].isBot : s !== mySeat, players?.[s].name);
 
   // Refs for latest callback inside physics loop
   const finishRollRef = useRef<(d1: number, d2: number) => void>(() => {});
   finishRollRef.current = (d1: number, d2: number) => {
-    if (activeSeat === null) return;
-    const nextPairs = dicePairs.map((p) => [...p] as [number, number]) as [
+    setIsRolling(false);
+    setRollingSeat(null);
+    if (isSynced || activeSeat === null) return;
+    const nextPairs = localDicePairs.map((p) => [...p] as [number, number]) as [
       [number, number], [number, number], [number, number], [number, number]
     ];
-    const nextRolls = [...rolls] as [number, number, number, number];
+    const nextRolls = [...localRolls] as [number, number, number, number];
     nextPairs[activeSeat] = [d1, d2];
     nextRolls[activeSeat] = d1 + d2;
-    setDicePairs(nextPairs);
-    setRolls(nextRolls);
-    setIsRolling(false);
+    setLocalDicePairs(nextPairs);
+    setLocalRolls(nextRolls);
 
-    if (queueIdx + 1 < contenders.length) {
-      setQueueIdx(queueIdx + 1);
+    if (localQueueIdx + 1 < localContenders.length) {
+      setLocalQueueIdx(localQueueIdx + 1);
       return;
     }
 
-    // Round complete — check highest unique roller
-    const maxRoll = Math.max(...contenders.map((s) => nextRolls[s]));
-    const top = contenders.filter((s) => nextRolls[s] === maxRoll);
+    const maxRoll = Math.max(...localContenders.map((s) => nextRolls[s]));
+    const top = localContenders.filter((s) => nextRolls[s] === maxRoll);
     if (top.length === 1) {
-      setTieNotice(null);
-      setWinnerSeat(top[0]);
+      setLocalTieNotice(null);
+      setLocalWinnerSeat(top[0]);
     } else {
-      setTieNotice(`最高 ${maxRoll} 点平局！${top.map((s) => `${SEAT_SHORT[s]}军`).join('、')}进入加赛重掷！`);
-      setContenders(top);
-      setQueueIdx(0);
-      setRoundNum((r) => r + 1);
+      setLocalTieNotice(`最高 ${maxRoll} 点平局！${top.map((s) => `${SEAT_SHORT[s]}军`).join('、')}进入加赛重掷！`);
+      setLocalContenders(top);
+      setLocalQueueIdx(0);
+      setLocalRoundNum((r) => r + 1);
     }
   };
 
-  const launchDice = useCallback((power01: number, dirX?: number, dirY?: number) => {
-    if (rollingRef.current || activeSeat === null) return;
+  const launchDice = useCallback((power01: number, dirX?: number, dirY?: number, fixedFaces?: [number, number], forSeat?: Seat) => {
+    if (rollingRef.current) return;
+    if (!fixedFaces && activeSeat === null) return;
     const p = Math.min(1, Math.max(0.22, power01));
+    targetFacesRef.current = fixedFaces ?? null;
     const speed = 5.5 + p * 12.5;
     let ux = dirX ?? 1;
     let uy = dirY ?? (Math.random() - 0.5) * 0.65;
@@ -164,24 +195,49 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
     shakeRef.current = officeMode ? 0 : 2.5 + p * 4;
     rollingRef.current = true;
     setIsRolling(true);
+    setRollingSeat(forSeat ?? activeSeat);
     sfx.diceLaunch();
   }, [activeSeat, officeMode]);
 
-  // Auto-roll AI contenders smoothly
+  const triggerRoll = useCallback((power01: number, dirX?: number, dirY?: number) => {
+    if (!isMyTurnToRoll) return;
+    if (isSynced && onRollSeat) {
+      const p = Math.min(1, Math.max(0.22, power01));
+      const ux = dirX ?? 1;
+      const uy = dirY ?? (Math.random() - 0.5) * 0.65;
+      onRollSeat(mySeat, p, ux, uy);
+      return;
+    }
+    launchDice(power01, dirX, dirY);
+  }, [isMyTurnToRoll, isSynced, onRollSeat, mySeat, launchDice]);
+
+  // Synchronized multiplayer: animate every new authoritative lastRoll from ANY player!
   useEffect(() => {
-    if (winnerSeat !== null || activeSeat === null || activeSeat === 0 || isRolling) return;
+    if (!session?.lastRoll) return;
+    if (lastPlayedRollIdRef.current === session.lastRoll.id) return;
+    lastPlayedRollIdRef.current = session.lastRoll.id;
+    const r = session.lastRoll;
+    if (rollingRef.current) {
+      rollingRef.current = false;
+    }
+    launchDice(r.power, r.dirX, r.dirY, [r.d1, r.d2], r.seat);
+  }, [session?.lastRoll, launchDice]);
+
+  // Auto-roll AI contenders smoothly in solo mode ONLY
+  useEffect(() => {
+    if (isSynced || winnerSeat !== null || activeSeat === null || activeSeat === 0 || isRolling) return;
     const t = window.setTimeout(() => {
       const aiPower = 0.45 + Math.random() * 0.48;
       const angle = (Math.random() - 0.5) * 1.2 + (activeSeat === 1 ? Math.PI : activeSeat === 2 ? Math.PI * 0.5 : 0);
       launchDice(aiPower, Math.cos(angle), Math.sin(angle));
     }, 360);
     return () => window.clearTimeout(t);
-  }, [winnerSeat, activeSeat, isRolling, launchDice]);
+  }, [isSynced, winnerSeat, activeSeat, isRolling, launchDice]);
 
-  // Charging bar oscillator + keyboard Spacebar support for Seat 0
+  // Charging bar oscillator + keyboard Spacebar support
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || winnerSeat !== null || activeSeat !== 0 || rollingRef.current) return;
+      if (e.code !== 'Space' || !isMyTurnToRoll) return;
       e.preventDefault();
       if (!chargingRef.current) {
         chargingRef.current = true;
@@ -195,7 +251,7 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
       e.preventDefault();
       chargingRef.current = false;
       setIsCharging(false);
-      launchDice(powerRef.current);
+      triggerRoll(powerRef.current);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -203,7 +259,7 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [winnerSeat, activeSeat, launchDice]);
+  }, [isMyTurnToRoll, triggerRoll]);
 
   // 60fps physics & Canvas render loop
   useEffect(() => {
@@ -423,6 +479,11 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
         if (stopped) {
           a.vx = 0; a.vy = 0; a.omega = 0;
           b.vx = 0; b.vy = 0; b.omega = 0;
+          if (targetFacesRef.current) {
+            a.face = targetFacesRef.current[0];
+            b.face = targetFacesRef.current[1];
+            targetFacesRef.current = null;
+          }
           rollingRef.current = false;
           finishRollRef.current(a.face, b.face);
         }
@@ -548,14 +609,14 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
     const dy = sy - cy;
     const dist = Math.hypot(dx, dy);
     if (dist > 14) {
-      launchDice(Math.min(1, dist / 150), dx, dy);
+      triggerRoll(Math.min(1, dist / 150), dx, dy);
     } else {
-      launchDice(0.55 + Math.random() * 0.25);
+      triggerRoll(0.55 + Math.random() * 0.25);
     }
   };
 
   const handleChargeDown = () => {
-    if (winnerSeat !== null || activeSeat !== 0 || rollingRef.current) return;
+    if (!isMyTurnToRoll) return;
     chargingRef.current = true;
     setIsCharging(true);
     powerRef.current = 0.22;
@@ -566,54 +627,58 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
     if (!chargingRef.current) return;
     chargingRef.current = false;
     setIsCharging(false);
-    launchDice(powerRef.current);
+    triggerRoll(powerRef.current);
   };
 
   const handleSkipAi = () => {
-    if (winnerSeat !== null) return;
+    if (isSynced || winnerSeat !== null) return;
     rollingRef.current = false;
     setIsRolling(false);
-    const nextPairs = dicePairs.map((p) => [...p] as [number, number]) as [
+    setRollingSeat(null);
+    const nextPairs = localDicePairs.map((p) => [...p] as [number, number]) as [
       [number, number], [number, number], [number, number], [number, number]
     ];
-    const nextRolls = [...rolls] as [number, number, number, number];
-    for (let i = queueIdx; i < contenders.length; i++) {
-      const s = contenders[i];
+    const nextRolls = [...localRolls] as [number, number, number, number];
+    for (let i = localQueueIdx; i < localContenders.length; i++) {
+      const s = localContenders[i];
       const d1 = randomFace();
       const d2 = randomFace();
       nextPairs[s] = [d1, d2];
       nextRolls[s] = d1 + d2;
     }
-    setDicePairs(nextPairs);
-    setRolls(nextRolls);
-    const maxRoll = Math.max(...contenders.map((s) => nextRolls[s]));
-    const top = contenders.filter((s) => nextRolls[s] === maxRoll);
+    setLocalDicePairs(nextPairs);
+    setLocalRolls(nextRolls);
+    const maxRoll = Math.max(...localContenders.map((s) => nextRolls[s]));
+    const top = localContenders.filter((s) => nextRolls[s] === maxRoll);
     if (top.length === 1) {
-      setTieNotice(null);
-      setWinnerSeat(top[0]);
+      setLocalTieNotice(null);
+      setLocalWinnerSeat(top[0]);
     } else {
-      setTieNotice(`最高 ${maxRoll} 点平局！${top.map((s) => `${SEAT_SHORT[s]}军`).join('、')}进入加赛重掷！`);
-      setContenders(top);
-      setQueueIdx(0);
-      setRoundNum((r) => r + 1);
+      setLocalTieNotice(`最高 ${maxRoll} 点平局！${top.map((s) => `${SEAT_SHORT[s]}军`).join('、')}进入加赛重掷！`);
+      setLocalContenders(top);
+      setLocalQueueIdx(0);
+      setLocalRoundNum((r) => r + 1);
     }
   };
 
   const powerPct = Math.round(chargePower * 100);
   const powerLabel = powerPct < 45 ? '轻抛' : powerPct < 78 ? '稳力' : '猛掷';
+  const showWinner = winnerSeat !== null && !isRolling;
 
   return (
     <div className="modal-backdrop">
       <div className="modal-card dice-physics-modal">
-        <h2>🎲 开局掷骰定先手 {roundNum > 1 ? `（加赛第 ${roundNum} 轮）` : ''}</h2>
+        <h2>🎲 开局轮流掷骰定先手 {roundNum > 1 ? `（加赛第 ${roundNum} 轮）` : ''}</h2>
         <p className="dice-note">
-          {winnerSeat !== null
-            ? `${SEAT_SHORT[winnerSeat]}军点数最大（${rolls[winnerSeat]}点），率先开始第 1 回合！`
-            : activeSeat === 0
-              ? '按住下方按钮（或空格键）蓄力松手掷骰，或直接在骰盘中拖拽弹射！'
-              : `正在等待 ${SEAT_NAMES[activeSeat!]} 掷骰…`}
+          {showWinner
+            ? `🎉 ${seatDisplayLabel(winnerSeat!)} 点数最大（${rolls[winnerSeat!]} 点），率先开始第 1 回合！`
+            : isRolling && rollingSeat !== null
+              ? `${seatDisplayLabel(rollingSeat)} 正在掷骰，等待落地…`
+              : activeSeat === mySeat
+                ? '轮到你掷骰！按住下方按钮（或空格键）蓄力松手，或直接在骰盘中拖拽弹射！'
+                : `正在等待 ${seatDisplayLabel(activeSeat!)} 掷骰…`}
         </p>
-        {tieNotice && <div className="dice-tie-banner">{tieNotice}</div>}
+        {tieNotice && !isRolling && <div className="dice-tie-banner">{tieNotice}</div>}
 
         <div className="dice-canvas-wrap">
           <canvas
@@ -621,8 +686,8 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
             width={W}
             height={H}
             style={{ touchAction: 'none' }}
-            className={`dice-canvas ${activeSeat === 0 && !isRolling && winnerSeat === null ? 'interactive' : ''}`}
-            onPointerDown={handleCanvasPointerDown}
+            className={`dice-canvas ${isMyTurnToRoll ? 'interactive' : ''}`}
+            onPointerDown={(e) => { if (isMyTurnToRoll) handleCanvasPointerDown(e); }}
             onPointerMove={handleCanvasPointerMove}
             onPointerUp={handleCanvasPointerUp}
             onPointerLeave={handleCanvasPointerUp}
@@ -630,7 +695,7 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
         </div>
 
         {/* Power Gauge & Controls */}
-        {winnerSeat === null && (
+        {!showWinner && (
           <div className="dice-control-row">
             <div className="dice-power-box">
               <div className="dice-power-meta">
@@ -644,7 +709,7 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
                 />
               </div>
             </div>
-            {activeSeat === 0 ? (
+            {activeSeat === mySeat ? (
               <button
                 className={`btn btn-primary btn-lg ${isCharging ? 'charging' : ''}`}
                 disabled={isRolling}
@@ -654,10 +719,12 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
               >
                 {isRolling ? '骰子滚动中…' : isCharging ? '松手掷出！' : '按住蓄力掷骰'}
               </button>
-            ) : (
+            ) : !isSynced ? (
               <button className="btn btn-sm" onClick={handleSkipAi}>
                 跳过 AI 动画
               </button>
+            ) : (
+              <span className="dice-wait-pill">等待对方掷骰…</span>
             )}
           </div>
         )}
@@ -667,18 +734,19 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
           {([0, 1, 2, 3] as Seat[]).map((s) => {
             const [d1, d2] = dicePairs[s];
             const total = rolls[s];
-            const isWin = winnerSeat === s;
-            const isCur = activeSeat === s && winnerSeat === null;
+            const isSeatRolling = isRolling && rollingSeat === s;
+            const isWin = showWinner && winnerSeat === s;
+            const isCur = activeSeat === s && !showWinner;
             return (
-              <div key={s} className={`dice-card ${isWin ? 'winner' : ''} ${isCur ? 'rolling' : ''}`}>
-                <div className="dice-seat">{SEAT_NAMES[s]}</div>
+              <div key={s} className={`dice-card ${isWin ? 'winner' : ''} ${isCur || isSeatRolling ? 'rolling' : ''}`}>
+                <div className="dice-seat">{seatDisplayLabel(s)}</div>
                 <div className="dice-faces">
-                  <span className="die-box">{d1 || '–'}</span>
+                  <span className="die-box">{isSeatRolling ? '?' : (d1 || '–')}</span>
                   <span className="die-plus">+</span>
-                  <span className="die-box">{d2 || '–'}</span>
+                  <span className="die-box">{isSeatRolling ? '?' : (d2 || '–')}</span>
                 </div>
                 <div className="dice-total">
-                  {total > 0 ? <>总计 <strong>{total}</strong> 点</> : '待掷骰'}
+                  {isSeatRolling ? '滚动中…' : total > 0 ? <>总计 <strong>{total}</strong> 点</> : '待掷骰'}
                   {isWin && <span className="dice-crown"> · 先手！</span>}
                 </div>
               </div>
@@ -686,10 +754,13 @@ export const OpeningDiceModal: React.FC<Props> = ({ officeMode, onComplete }) =>
           })}
         </div>
 
-        {winnerSeat !== null && (
+        {showWinner && (
           <button
             className="btn btn-primary btn-lg"
-            onClick={() => onComplete({ dicePairs, rolls, winnerSeat })}
+            onClick={() => {
+              if (isSynced && onConfirmWinner) onConfirmWinner();
+              else onComplete?.({ dicePairs, rolls, winnerSeat: winnerSeat! });
+            }}
           >
             确认先手，进入限时选将 / 定缺
           </button>

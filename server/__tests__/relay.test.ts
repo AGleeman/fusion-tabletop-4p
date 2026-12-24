@@ -107,7 +107,8 @@ describe('Self-hosted WebSocket game relay server', () => {
     expect(gConn.type).toBe('GUEST_CONNECTED');
     expect(hello.type).toBe('FROM_GUEST');
     expect(hello.peerId).toBe(gConn.peerId);
-    expect(hello.payload).toEqual({ type: 'JOIN_HELLO', name: '老王' });
+    expect(hello.payload.type).toBe('JOIN_HELLO');
+    expect(hello.payload.name).toBe('老王');
 
     const toHostP = nextJson(host);
     guest.send(JSON.stringify({ type: 'TO_HOST', roomCode: '2ROOM9', payload: { type: 'CLAIM_SEAT', seat: 1, name: '老王' } }));
@@ -133,6 +134,44 @@ describe('Self-hosted WebSocket game relay server', () => {
     expect((await kickP).type).toBe('DISCONNECTED');
 
     host.close();
+    guest.close();
+  });
+
+  it('keeps room alive during host grace period and reattaches guests on hostToken reconnect', async () => {
+    srv = createGameServer({ port: 0, keepaliveMs: 0, hostGraceMs: 5000 });
+    const { port } = await srv.start();
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const host1 = await openWs(wsUrl);
+    const ready1P = nextJson(host1);
+    host1.send(JSON.stringify({ type: 'HOST_OPEN', roomCode: '2RECON', hostToken: 'secret-tok-1' }));
+    await ready1P;
+
+    const guest = await openWs(wsUrl);
+    const gConnP = nextJson(guest);
+    const helloP = nextJson(host1);
+    guest.send(JSON.stringify({ type: 'GUEST_JOIN', roomCode: '2RECON', guestName: '小明', clientToken: 'guest-tok-9' }));
+    const gConn = await gConnP;
+    const hello = await helloP;
+    expect(hello.payload.clientToken).toBe('guest-tok-9');
+
+    // Host drops unexpectedly -> guest gets HOST_OFFLINE (not permanently disconnected!)
+    const offlineP = nextJson(guest);
+    host1.close();
+    const offlineMsg = await offlineP;
+    expect(offlineMsg.type).toBe('HOST_OFFLINE');
+
+    // Host reconnects with matching hostToken -> reattaches guest & sends HOST_BACK
+    const host2 = await openWs(wsUrl);
+    const ready2P = nextJson(host2);
+    const backP = nextJson(guest);
+    host2.send(JSON.stringify({ type: 'HOST_OPEN', roomCode: '2RECON', hostToken: 'secret-tok-1' }));
+    const ready2 = await ready2P;
+    expect(ready2.type).toBe('HOST_READY');
+    expect(ready2.reattachedGuests).toContain(gConn.peerId);
+    expect((await backP).type).toBe('HOST_BACK');
+
+    host2.close();
     guest.close();
   });
 });

@@ -41,7 +41,7 @@ export interface RoomLobbyState {
 }
 
 export type P2PMessage =
-  | { type: 'JOIN_HELLO'; name: string }
+  | { type: 'JOIN_HELLO'; name: string; clientToken?: string }
   | { type: 'CLAIM_SEAT'; seat: Seat; name: string }
   | { type: 'UPDATE_MY_SETUP'; seat: Seat; formation: Record<string, PieceKind>; generalId: GeneralId }
   | { type: 'LOBBY_SYNC'; lobby: RoomLobbyState; yourSeat?: Seat | null }
@@ -181,6 +181,8 @@ export interface HostCallbacks {
   onClientMessage: (peerId: string, msg: P2PMessage) => void;
   onPeerDisconnected: (peerId: string) => void;
   onError: (err: string) => void;
+  onReconnecting?: (attempt: number) => void;
+  onReconnected?: () => void;
 }
 
 export interface GuestCallbacks {
@@ -188,11 +190,13 @@ export interface GuestCallbacks {
   onMessage: (msg: P2PMessage) => void;
   onDisconnected: () => void;
   onError: (err: string) => void;
+  onReconnecting?: (attempt: number) => void;
+  onReconnected?: () => void;
 }
 
 export class P2PHostSession extends RelayHostSession<P2PMessage> {
-  constructor(roomCode: string, cb: HostCallbacks) {
-    super(roomCode, cb);
+  constructor(roomCode: string, cb: HostCallbacks, hostToken?: string) {
+    super(roomCode, cb, hostToken);
   }
 }
 

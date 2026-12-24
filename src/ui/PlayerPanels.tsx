@@ -1,5 +1,5 @@
 import React from 'react';
-import { GameState, SEAT_NAMES, Seat, SgsCard, isEnemy } from '../engine/types';
+import { GameState, Seat, SgsCard, formatSeatLabel, isEnemy } from '../engine/types';
 import { getSeatPieceCount } from '../engine/boardTopology';
 import { getEffectiveHandLimit } from '../engine/gameEngine';
 import { GENERALS } from '../engine/generals';
@@ -97,7 +97,8 @@ export const PlayerPanels: React.FC<Props> = ({
         const gen = GENERALS[p.generalId];
         const pieces = getSeatPieceCount(state.board, s);
         const effLimit = getEffectiveHandLimit(p);
-        const isCurrent = state.currentSeat === s && !state.pendingPrompt;
+        const isCurrent = state.turn > 0 && state.currentSeat === s;
+        const seatLabel = formatSeatLabel(s, mySeat, p.isBot, p.name);
         const canCatch = p.mainHand.length === 1 && !p.unoCalled && !p.eliminated;
         const skipped = state.skipSeats.includes(s);
         const isTargetEligible = Boolean(playerTargetSession?.eligibleSeats.includes(s));
@@ -148,9 +149,10 @@ export const PlayerPanels: React.FC<Props> = ({
                 <div className="opp-head">
                   <div className="opp-title">
                     <span className="opp-dot" />
-                    <strong>{SEAT_NAMES[s]}</strong>
+                    <strong>{seatLabel}</strong>
                     {state.enableGenerals && <span className="opp-gen">{gen.name}</span>}
                     {p.isBot && <span className="bot-tag">AI</span>}
+                    {isCurrent && <span className="turn-now-badge">▶ 当前回合</span>}
                   </div>
                   <div className="opp-hp">
                     {p.eliminated ? '已出局' : `棋:${pieces} · 亡:${p.fallenPieces.length}`}
@@ -194,7 +196,7 @@ export const PlayerPanels: React.FC<Props> = ({
                             e.stopPropagation();
                             onInspect({
                               title: `⏳ ${d.name}`,
-                              subtitle: `延时锦囊（${SEAT_NAMES[s]}判定区）`,
+                              subtitle: `延时锦囊（${seatLabel}判定区）`,
                               description: d.description,
                             });
                           }

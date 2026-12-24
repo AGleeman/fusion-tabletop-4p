@@ -8,9 +8,9 @@ import {
   LogCategory,
   MahjongSuit,
   PieceKind,
-  SEAT_NAMES,
   SEAT_SHORT,
   Seat,
+  formatSeatLabel,
   isEnemy,
 } from './engine/types';
 import { canBonusAttackWithChess, createInitialState, dispatchAction, getRemainingChessMoves } from './engine/gameEngine';
@@ -37,6 +37,10 @@ import {
   generateRoomCode,
 } from './net/p2pRoom';
 import { LobbyDirectoryClient, PublicRoomSummary } from './net/lobbyDirectory';
+import {
+  clearActiveNetSession,
+  saveActiveNetSession,
+} from './net/relayTransport';
 import { SetupScreen } from './ui/SetupScreen';
 import { LuzhanqiBoard } from './ui/LuzhanqiBoard';
 import { InspectInfo, PlayerPanels, PlayerTargetSession } from './ui/PlayerPanels';
@@ -65,7 +69,15 @@ const LOG_TAG: Record<LogCategory, string> = {
 };
 
 function isWaitingForBot(state: GameState): boolean {
-  if (state.phase === 'ended' || state.turn === 0) return false;
+  if (state.phase === 'ended') return false;
+  if (state.turn === 0) {
+    const sess = state.openingDiceSession;
+    if (sess && sess.winnerSeat === null) {
+      const active = sess.contenders[sess.queueIdx];
+      return active !== undefined && state.players[active].isBot;
+    }
+    return false;
+  }
   const p = state.pendingPrompt;
   if (p) {
     if (p.kind === 'MISSILE_TARGET') return state.players[p.queue[0]].isBot;
@@ -103,31 +115,6 @@ function getActionActorSeat(action: GameAction): Seat | null {
   if ('catcherSeat' in action) return action.catcherSeat;
   if ('seat' in action) return action.seat;
   return null;
-}
-
-function rollAutoOpeningDice(): {
-  dicePairs: [[number, number], [number, number], [number, number], [number, number]];
-  rolls: [number, number, number, number];
-  winnerSeat: Seat;
-} {
-  const randDie = () => 1 + Math.floor(Math.random() * 6);
-  const dicePairs: [[number, number], [number, number], [number, number], [number, number]] = [
-    [randDie(), randDie()],
-    [randDie(), randDie()],
-    [randDie(), randDie()],
-    [randDie(), randDie()],
-  ];
-  const rolls: [number, number, number, number] = [
-    dicePairs[0][0] + dicePairs[0][1],
-    dicePairs[1][0] + dicePairs[1][1],
-    dicePairs[2][0] + dicePairs[2][1],
-    dicePairs[3][0] + dicePairs[3][1],
-  ];
-  let best = 0 as Seat;
-  for (const s of [1, 2, 3] as Seat[]) {
-    if (rolls[s] > rolls[best]) best = s;
-  }
-  return { dicePairs, rolls, winnerSeat: best };
 }
 
 function playActionSfx(prev: GameState | null, action: GameAction) {
@@ -200,6 +187,7 @@ export const App: React.FC = () => {
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [lobbyStatus, setLobbyStatus] = useState<'connecting' | 'hub' | 'connected' | 'offline'>('offline');
   const [netError, setNetError] = useState<string | null>(null);
+  const [reconnectBanner, setReconnectBanner] = useState<string | null>(null);
   const [disconnectedSeats, setDisconnectedSeats] = useState<Seat[]>([]);
 
   const timerRef = useRef<number | null>(null);
@@ -211,6 +199,7 @@ export const App: React.FC = () => {
   const netRoleRef = useRef<'solo' | 'host' | 'guest'>('solo');
   const mySeatRef = useRef<Seat>(0);
   const peerSeatMapRef = useRef<Map<string, Seat>>(new Map());
+  const seatTokenMapRef = useRef<Map<Seat, string>>(new Map());
   const hostPeerIdRef = useRef<string>('host');
 
   lobbyRef.current = lobbyState;
@@ -351,7 +340,8 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const handleLeaveRoom = useCallback(() => {
+  const handleLeaveRoom = useCallback((clearSaved = false) => {
+    if (clearSaved) clearActiveNetSession();
     if (lobbyRef.current && lobbyDirRef.current) {
       lobbyDirRef.current.removeRoom(lobbyRef.current.roomCode);
     }
@@ -360,6 +350,7 @@ export const App: React.FC = () => {
     guestSessionRef.current?.destroy();
     guestSessionRef.current = null;
     peerSeatMapRef.current.clear();
+    seatTokenMapRef.current.clear();
     setLobbyState(null);
     lobbyRef.current = null;
     setMyLobbySeat(null);
@@ -367,6 +358,7 @@ export const App: React.FC = () => {
     netRoleRef.current = 'solo';
     setMySeat(0);
     setNetError(null);
+    setReconnectBanner(null);
     setDisconnectedSeats([]);
   }, []);
 
@@ -416,6 +408,37 @@ export const App: React.FC = () => {
           if (!curLobby) return;
 
           if (msg.type === 'JOIN_HELLO') {
+            const token = msg.clientToken;
+            let rejoinSeat: Seat | null = null;
+            if (token) {
+              for (const [st, tk] of seatTokenMapRef.current.entries()) {
+                if (tk === token) { rejoinSeat = st; break; }
+              }
+            }
+            if (rejoinSeat === null && curLobby.started) {
+              const disc = curLobby.slots.find((s) => s.kind === 'human' && !s.connected && s.name === msg.name);
+              if (disc) rejoinSeat = disc.seat;
+            }
+            if (rejoinSeat !== null) {
+              peerSeatMapRef.current.set(peerId, rejoinSeat);
+              if (token) seatTokenMapRef.current.set(rejoinSeat, token);
+              const nextSlots = curLobby.slots.map((s) =>
+                s.seat === rejoinSeat ? { ...s, kind: 'human' as const, name: msg.name || s.name, peerId, connected: true } : s
+              ) as RoomLobbyState['slots'];
+              const nextLobby = { ...curLobby, slots: nextSlots };
+              syncLobbyToGuests(nextLobby);
+              session.sendTo(peerId, { type: 'LOBBY_SYNC', lobby: nextLobby, yourSeat: rejoinSeat });
+              setDisconnectedSeats((prev) => prev.filter((x) => x !== rejoinSeat));
+              const curGame = gameStateRef.current;
+              if (curGame) {
+                if (curGame.players[rejoinSeat].isBot) {
+                  applyAndBroadcastHostAction({ type: 'TOGGLE_SEAT_BOT', seat: rejoinSeat, isBot: false });
+                } else {
+                  session.sendTo(peerId, { type: 'GAME_STATE_SYNC', state: curGame });
+                }
+              }
+              return;
+            }
             if (curLobby.started) {
               session.sendTo(peerId, { type: 'ERROR_MSG', message: '该房间已开始对局' });
               return;
@@ -431,6 +454,7 @@ export const App: React.FC = () => {
                 : s
             ) as RoomLobbyState['slots'];
             peerSeatMapRef.current.set(peerId, emptySlot.seat);
+            if (token) seatTokenMapRef.current.set(emptySlot.seat, token);
             syncLobbyToGuests({ ...curLobby, slots: nextSlots });
             return;
           }
@@ -478,18 +502,33 @@ export const App: React.FC = () => {
           if (seat === undefined) return;
 
           const curGame = gameStateRef.current;
+          const curLobby = lobbyRef.current;
           if (curGame && curGame.phase !== 'ended') {
             setDisconnectedSeats((prev) => (prev.includes(seat) ? prev : [...prev, seat]));
+            if (curLobby) {
+              const nextSlots = curLobby.slots.map((s) =>
+                s.seat === seat ? { ...s, connected: false, peerId: undefined } : s
+              ) as RoomLobbyState['slots'];
+              syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+            }
             return;
           }
-          const curLobby = lobbyRef.current;
           if (curLobby && !curLobby.started) {
+            seatTokenMapRef.current.delete(seat);
             const nextSlots = curLobby.slots.map((s) =>
               s.seat === seat
                 ? { ...s, kind: 'empty' as const, name: `空位(${SEAT_SHORT[seat]}军)`, peerId: undefined, formation: undefined, connected: false }
                 : s
             ) as RoomLobbyState['slots'];
             syncLobbyToGuests({ ...curLobby, slots: nextSlots });
+          }
+        },
+        onReconnecting: (attempt) => setReconnectBanner(`🔄 网络波动，正在自动重连服务器（第 ${attempt} 次）…`),
+        onReconnected: () => {
+          setReconnectBanner(null);
+          if (lobbyRef.current) syncLobbyToGuests(lobbyRef.current);
+          if (gameStateRef.current) {
+            hostSessionRef.current?.broadcast({ type: 'GAME_STATE_SYNC', state: gameStateRef.current });
           }
         },
         onError: (err) => setNetError(err),
@@ -515,6 +554,14 @@ export const App: React.FC = () => {
         onConnected: () => {
           setNetRole('guest');
           netRoleRef.current = 'guest';
+          setReconnectBanner(null);
+          saveActiveNetSession({
+            roomCode: roomCode.trim().toUpperCase(),
+            gameMode: '4p',
+            role: 'guest',
+            mySeat: mySeatRef.current,
+            nickname,
+          });
         },
         onMessage: (msg) => {
           if (msg.type === 'ERROR_MSG') {
@@ -527,12 +574,20 @@ export const App: React.FC = () => {
             if (msg.yourSeat !== undefined && msg.yourSeat !== null) {
               setMyLobbySeat(msg.yourSeat);
               setMySeat(msg.yourSeat);
+              saveActiveNetSession({
+                roomCode: msg.lobby.roomCode,
+                gameMode: '4p',
+                role: 'guest',
+                mySeat: msg.yourSeat,
+                nickname,
+              });
             }
             return;
           }
           if (msg.type === 'GAME_STATE_SYNC') {
+            setReconnectBanner(null);
             setGameState((prev) => {
-              if (!prev && msg.state.turn > 0) {
+              if (prev && prev.turn === 0 && msg.state.turn > 0) {
                 setOpeningStep('dingque');
                 setPickTimeLeft(DINGQUE_PICK_SECONDS);
               }
@@ -540,7 +595,15 @@ export const App: React.FC = () => {
             });
           }
         },
+        onReconnecting: (attempt) =>
+          setReconnectBanner(
+            attempt === 0
+              ? '⏳ 房主网络短暂波动，等待房主自动重连（约30秒）…'
+              : `🔄 网络断开，正在自动重连（第 ${attempt} 次）…`
+          ),
+        onReconnected: () => setReconnectBanner(null),
         onDisconnected: () => {
+          setReconnectBanner(null);
           setNetError('与房主断开连接');
         },
         onError: (err) => setNetError(err),
@@ -686,9 +749,7 @@ export const App: React.FC = () => {
       deferFirstTurn: true,
     };
 
-    const initial = createInitialState(config);
-    const dice = rollAutoOpeningDice();
-    const started = dispatchAction(initial, { type: 'SET_OPENING_DICE', ...dice });
+    const started = createInitialState(config);
 
     const startedLobby = { ...cur, started: true };
     syncLobbyToGuests(startedLobby);
@@ -701,8 +762,7 @@ export const App: React.FC = () => {
     setBoardTargetSession(null);
     setDisconnectedSeats([]);
     hostSessionRef.current?.broadcast({ type: 'GAME_STATE_SYNC', state: started });
-    setPickTimeLeft(DINGQUE_PICK_SECONDS);
-    setOpeningStep('dingque');
+    setOpeningStep('none'); // Synchronized OpeningDiceModal auto-renders while turn === 0!
   }, [myLobbySeat, syncLobbyToGuests]);
 
   // AI loop (ONLY runs on solo or host!)
@@ -717,12 +777,13 @@ export const App: React.FC = () => {
       return;
     }
     if (timerRef.current) window.clearTimeout(timerRef.current);
+    const delay = gameState.turn === 0 ? Math.max(aiSpeed, 1300) : aiSpeed;
     timerRef.current = window.setTimeout(() => {
       const botAction = computeBotAction(gameState);
       if (botAction) {
         applyAndBroadcastHostAction(botAction);
       }
-    }, aiSpeed);
+    }, delay);
 
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -1084,10 +1145,17 @@ export const App: React.FC = () => {
           <header className="top-bar">
             <div className="top-title">
               <strong>{officeMode ? '协作调度矩阵 · 视图 A' : '五合一终极牌桌'}</strong>
-              <span className="turn-chip">
-                第 {gameState.turn} 回合 · 当前：{SEAT_NAMES[gameState.currentSeat]}
-                {netRole !== 'solo' && ` · 我:${SEAT_SHORT[mySeat]}军`}
-              </span>
+              {gameState.turn === 0 ? (
+                <span className="turn-chip">🎲 开局掷骰定先手中</span>
+              ) : (
+                <span className={`turn-chip ${gameState.currentSeat === mySeat ? 'is-my-turn' : 'is-other-turn'}`}>
+                  第 {gameState.turn} 回合 ·{' '}
+                  {gameState.currentSeat === mySeat
+                    ? `🟢 你的回合（${gameState.turnPhase === 'end_mahjong' ? '结束打麻将' : '出牌阶段'}）`
+                    : `⏳ ${formatSeatLabel(gameState.currentSeat, mySeat, gameState.players[gameState.currentSeat].isBot, gameState.players[gameState.currentSeat].name)}`}
+                </span>
+              )}
+              <span className="my-seat-chip">我是 {SEAT_SHORT[mySeat]}军</span>
               {gameState.phase === 'ended' && (
                 <span className="winner-chip">{gameState.winReason}</span>
               )}
@@ -1135,7 +1203,7 @@ export const App: React.FC = () => {
               <button
                 className="btn btn-sm"
                 onClick={() => {
-                  handleLeaveRoom();
+                  handleLeaveRoom(true);
                   setGameState(null);
                   setOpeningStep('none');
                 }}
@@ -1144,6 +1212,8 @@ export const App: React.FC = () => {
               </button>
             </div>
           </header>
+
+          {reconnectBanner && <div className="reconnect-banner">{reconnectBanner}</div>}
 
           {/* Mid-game disconnect AI takeover banner on Host */}
           {netRole === 'host' && disconnectedSeats.length > 0 && (
@@ -1267,6 +1337,23 @@ export const App: React.FC = () => {
             </div>
           )}
         </div>
+      )}
+
+      {gameState && gameState.turn === 0 && gameState.openingDiceSession && openingStep === 'none' && (
+        <OpeningDiceModal
+          officeMode={officeMode}
+          session={gameState.openingDiceSession}
+          mySeat={mySeat}
+          players={gameState.players}
+          onRollSeat={(seat, power, dirX, dirY) =>
+            handleDispatch({ type: 'ROLL_OPENING_DICE', seat, power, dirX, dirY })
+          }
+          onConfirmWinner={() => {
+            handleDispatch({ type: 'CONFIRM_OPENING_DICE', seat: mySeat });
+            setPickTimeLeft(DINGQUE_PICK_SECONDS);
+            setOpeningStep('dingque');
+          }}
+        />
       )}
 
       {gameState && openingStep === 'dice' && (
