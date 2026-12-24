@@ -1,4 +1,11 @@
-import Peer, { DataConnection } from 'peerjs';
+import mqtt, { type MqttClient } from 'mqtt';
+import {
+  EMQX_CN_WSS,
+  MQTT_PREFIX,
+  type RelayMode,
+  detectRelayMode,
+  getSelfHostWsUrl,
+} from './relayTransport';
 
 export interface PublicRoomSummary {
   roomCode: string;
@@ -19,30 +26,24 @@ type DirectoryMessage =
   | { type: 'REQUEST_LIST' }
   | { type: 'ROOM_LIST'; rooms: PublicRoomSummary[] };
 
-const HUB_ID = 'ft-unified-lobby-hub-v1';
-const BC_NAME = 'ft-unified-lobby-bc-v1';
-const STALE_MS = 20000;
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+const BC_NAME = 'ft-unified-lobby-bc-v2';
+const LOBBY_TOPIC_PREFIX = `${MQTT_PREFIX}/lobby/`;
+const STALE_MS = 40000;
 
 /**
- * Zero-server public Room Directory backed by:
- * 1) Same-browser BroadcastChannel for instant multi-tab updates
- * 2) Self-electing PeerJS Hub (`ft4p-lobby-hub-v1`) for cross-device live discovery
+ * Dual-mode Public Room Directory:
+ * 1) Same-browser BroadcastChannel for instant multi-tab sync
+ * 2) Self-hosted WebSocket `/ws` on Linux Mint / Sakura Frp deployments
+ * 3) Mainland China EMQX public WSS (`broker-cn.emqx.io:8084`) with Retained messages on static hosts
  */
 export class LobbyDirectoryClient {
   private onRoomsUpdate: (rooms: PublicRoomSummary[]) => void;
   private onStatus?: (status: 'connecting' | 'hub' | 'connected' | 'offline') => void;
   private bc: BroadcastChannel | null = null;
   private rooms = new Map<string, PublicRoomSummary>();
-  private peer: Peer | null = null;
-  private hubConn: DataConnection | null = null;
-  private clientConns = new Map<string, DataConnection>();
-  private isHub = false;
+  private mode: RelayMode | null = null;
+  private ws: WebSocket | null = null;
+  private mqttClient: MqttClient | null = null;
   private destroyed = false;
   private myAnnouncedRoom: PublicRoomSummary | null = null;
   private retryTimer: number | null = null;
@@ -59,27 +60,23 @@ export class LobbyDirectoryClient {
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         this.bc = new BroadcastChannel(BC_NAME);
-        this.bc.onmessage = (ev) => this.handleMessage(ev.data as DirectoryMessage, true);
+        this.bc.onmessage = (ev) => this.handleBcMessage(ev.data as DirectoryMessage);
       }
     } catch {
       this.bc = null;
     }
 
     this.pruneTimer = window.setInterval(() => {
-      const changed = this.pruneStale();
-      if (changed) {
-        this.emitLocal();
-        if (this.isHub) this.broadcastRoomList();
-      }
-    }, 5000);
+      if (this.pruneStale()) this.emitLocal();
+    }, 6000);
 
     this.heartbeatTimer = window.setInterval(() => {
       if (this.myAnnouncedRoom && !this.destroyed) {
-        this.sendAnnounce({ ...this.myAnnouncedRoom, updatedAt: Date.now() });
+        this.publishAnnounce({ ...this.myAnnouncedRoom, updatedAt: Date.now() });
       }
-    }, 5000);
+    }, 12000);
 
-    this.connectAsClient();
+    void this.connect();
   }
 
   private pruneStale(): boolean {
@@ -103,163 +100,165 @@ export class LobbyDirectoryClient {
     this.onRoomsUpdate(this.getSortedRooms());
   }
 
-  private cleanupPeer(): void {
-    try { this.hubConn?.close(); } catch { /* ignore */ }
-    this.hubConn = null;
-    for (const c of this.clientConns.values()) {
-      try { c.close(); } catch { /* ignore */ }
-    }
-    this.clientConns.clear();
-    try { this.peer?.destroy(); } catch { /* ignore */ }
-    this.peer = null;
-    this.isHub = false;
-  }
-
-  private scheduleRetry(fn: () => void, delayMs: number): void {
+  private scheduleReconnect(): void {
     if (this.destroyed) return;
     if (this.retryTimer) window.clearTimeout(this.retryTimer);
     this.retryTimer = window.setTimeout(() => {
-      if (!this.destroyed) fn();
-    }, delayMs);
+      if (!this.destroyed) void this.connect();
+    }, 2500);
   }
 
-  private connectAsClient(): void {
+  private async connect(): Promise<void> {
     if (this.destroyed) return;
-    this.cleanupPeer();
     this.onStatus?.('connecting');
+    const mode = await detectRelayMode();
+    if (this.destroyed) return;
+    this.mode = mode;
 
-    let peer: Peer;
-    try {
-      peer = new Peer({ config: ICE_SERVERS });
-    } catch {
-      this.onStatus?.('offline');
-      return;
+    if (mode === 'self-host') {
+      this.connectWs();
+    } else {
+      this.connectMqtt();
     }
-    this.peer = peer;
-
-    peer.on('open', () => {
-      if (this.destroyed) return;
-      const conn = peer.connect(HUB_ID, { reliable: true });
-      this.hubConn = conn;
-
-      conn.on('open', () => {
-        if (this.destroyed) return;
-        this.onStatus?.('connected');
-        conn.send({ type: 'REQUEST_LIST' } satisfies DirectoryMessage);
-        if (this.myAnnouncedRoom) {
-          conn.send({ type: 'ANNOUNCE', room: { ...this.myAnnouncedRoom, updatedAt: Date.now() } } satisfies DirectoryMessage);
-        }
-      });
-
-      conn.on('data', (data) => this.handleMessage(data as DirectoryMessage, false));
-
-      conn.on('close', () => {
-        if (this.destroyed) return;
-        this.hubConn = null;
-        this.onStatus?.('connecting');
-        const jitter = 300 + Math.floor(Math.random() * 900);
-        this.scheduleRetry(() => this.tryBecomeHubOrClient(), jitter);
-      });
-
-      conn.on('error', () => {
-        // Handled by peer error / close
-      });
-    });
-
-    peer.on('error', (err: { type?: string }) => {
-      if (this.destroyed) return;
-      if (err?.type === 'peer-unavailable') {
-        this.tryBecomeHubOrClient();
-      } else {
-        this.onStatus?.('offline');
-        this.scheduleRetry(() => this.tryBecomeHubOrClient(), 2500);
-      }
-    });
   }
 
-  private tryBecomeHubOrClient(): void {
-    if (this.destroyed) return;
-    this.cleanupPeer();
-    this.onStatus?.('connecting');
-
-    let peer: Peer;
+  private connectWs(): void {
     try {
-      peer = new Peer(HUB_ID, { config: ICE_SERVERS });
+      if (this.ws) this.ws.close();
+    } catch {
+      /* ignore */
+    }
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(getSelfHostWsUrl());
     } catch {
       this.onStatus?.('offline');
+      this.scheduleReconnect();
       return;
     }
-    this.peer = peer;
+    this.ws = ws;
 
-    peer.on('open', () => {
+    ws.onopen = () => {
       if (this.destroyed) return;
-      this.isHub = true;
-      this.onStatus?.('hub');
+      this.onStatus?.('connected');
+      ws.send(JSON.stringify({ type: 'LOBBY_SUB' }));
       if (this.myAnnouncedRoom) {
-        this.rooms.set(this.myAnnouncedRoom.roomCode, { ...this.myAnnouncedRoom, updatedAt: Date.now() });
+        ws.send(
+          JSON.stringify({
+            type: 'LOBBY_ANNOUNCE',
+            room: { ...this.myAnnouncedRoom, updatedAt: Date.now() },
+          })
+        );
       }
-      this.emitLocal();
-    });
+    };
 
-    peer.on('connection', (conn) => {
-      conn.on('open', () => {
-        if (this.destroyed) return;
-        this.clientConns.set(conn.peer, conn);
-        conn.send({ type: 'ROOM_LIST', rooms: this.getSortedRooms() } satisfies DirectoryMessage);
-      });
-      conn.on('data', (data) => this.handleMessage(data as DirectoryMessage, false));
-      conn.on('close', () => {
-        this.clientConns.delete(conn.peer);
-      });
-      conn.on('error', () => {
-        this.clientConns.delete(conn.peer);
-      });
-    });
-
-    peer.on('error', (err: { type?: string }) => {
+    ws.onmessage = (ev) => {
       if (this.destroyed) return;
-      if (err?.type === 'unavailable-id') {
-        this.scheduleRetry(() => this.connectAsClient(), 400);
-      } else {
-        this.onStatus?.('offline');
-        this.scheduleRetry(() => this.connectAsClient(), 2500);
+      let msg: { type?: string; rooms?: PublicRoomSummary[] };
+      try {
+        msg = JSON.parse(String(ev.data)) as { type?: string; rooms?: PublicRoomSummary[] };
+      } catch {
+        return;
       }
+      if (msg.type === 'LOBBY_LIST' && Array.isArray(msg.rooms)) {
+        this.rooms.clear();
+        for (const r of msg.rooms) {
+          if (r?.roomCode) this.rooms.set(r.roomCode, r);
+        }
+        this.emitLocal();
+      }
+    };
+
+    ws.onclose = () => {
+      if (this.destroyed) return;
+      this.ws = null;
+      this.onStatus?.('offline');
+      this.scheduleReconnect();
+    };
+
+    ws.onerror = () => {
+      if (this.destroyed) return;
+      this.onStatus?.('offline');
+    };
+  }
+
+  private connectMqtt(): void {
+    try {
+      this.mqttClient?.end(true);
+    } catch {
+      /* ignore */
+    }
+    const client = mqtt.connect(EMQX_CN_WSS, {
+      clientId: `lobby-${Math.random().toString(36).slice(2, 10)}`,
+      clean: true,
+      reconnectPeriod: 3000,
+      connectTimeout: 8000,
+      keepalive: 30,
+    });
+    this.mqttClient = client;
+
+    client.on('connect', () => {
+      if (this.destroyed) return;
+      this.onStatus?.('connected');
+      client.subscribe(`${LOBBY_TOPIC_PREFIX}+`, { qos: 0 });
+      if (this.myAnnouncedRoom) {
+        this.publishAnnounce({ ...this.myAnnouncedRoom, updatedAt: Date.now() });
+      }
+    });
+
+    client.on('message', (topic, raw) => {
+      if (this.destroyed || !topic.startsWith(LOBBY_TOPIC_PREFIX)) return;
+      const roomCode = topic.slice(LOBBY_TOPIC_PREFIX.length);
+      if (!roomCode) return;
+      const text = raw.toString().trim();
+      if (!text) {
+        this.rooms.delete(roomCode);
+        this.emitLocal();
+        return;
+      }
+      try {
+        const room = JSON.parse(text) as PublicRoomSummary;
+        if (room?.roomCode && Date.now() - (room.updatedAt || 0) <= STALE_MS) {
+          this.rooms.set(room.roomCode, room);
+          this.emitLocal();
+        } else {
+          this.rooms.delete(roomCode);
+          this.emitLocal();
+        }
+      } catch {
+        /* ignore malformed retained message */
+      }
+    });
+
+    client.on('offline', () => {
+      if (!this.destroyed) this.onStatus?.('offline');
+    });
+
+    client.on('error', () => {
+      if (!this.destroyed) this.onStatus?.('offline');
     });
   }
 
-  private broadcastRoomList(): void {
-    const listMsg: DirectoryMessage = { type: 'ROOM_LIST', rooms: this.getSortedRooms() };
-    for (const c of this.clientConns.values()) {
-      if (c.open) c.send(listMsg);
-    }
-    try { this.bc?.postMessage(listMsg); } catch { /* ignore */ }
-  }
-
-  private handleMessage(msg: DirectoryMessage, fromBc: boolean): void {
+  private handleBcMessage(msg: DirectoryMessage): void {
     if (!msg || this.destroyed) return;
     if (msg.type === 'ANNOUNCE' && msg.room?.roomCode) {
       this.rooms.set(msg.room.roomCode, { ...msg.room, updatedAt: msg.room.updatedAt || Date.now() });
       this.emitLocal();
-      if (this.isHub && !fromBc) {
-        this.broadcastRoomList();
-      }
       return;
     }
     if (msg.type === 'REMOVE' && msg.roomCode) {
       this.rooms.delete(msg.roomCode);
       this.emitLocal();
-      if (this.isHub && !fromBc) {
-        this.broadcastRoomList();
-      }
       return;
     }
-    if (msg.type === 'REQUEST_LIST') {
-      if (this.isHub) {
-        this.broadcastRoomList();
-      } else if (fromBc && this.myAnnouncedRoom) {
-        try {
-          this.bc?.postMessage({ type: 'ANNOUNCE', room: { ...this.myAnnouncedRoom, updatedAt: Date.now() } } satisfies DirectoryMessage);
-        } catch { /* ignore */ }
+    if (msg.type === 'REQUEST_LIST' && this.myAnnouncedRoom) {
+      try {
+        this.bc?.postMessage({
+          type: 'ANNOUNCE',
+          room: { ...this.myAnnouncedRoom, updatedAt: Date.now() },
+        } satisfies DirectoryMessage);
+      } catch {
+        /* ignore */
       }
       return;
     }
@@ -267,56 +266,75 @@ export class LobbyDirectoryClient {
       const now = Date.now();
       for (const r of msg.rooms) {
         if (r?.roomCode && now - (r.updatedAt || 0) <= STALE_MS) {
-          const prev = this.rooms.get(r.roomCode);
-          if (!prev || r.updatedAt >= prev.updatedAt) {
-            this.rooms.set(r.roomCode, r);
-          }
+          this.rooms.set(r.roomCode, r);
         }
       }
       this.emitLocal();
     }
   }
 
-  private sendAnnounce(room: PublicRoomSummary): void {
-    const msg: DirectoryMessage = { type: 'ANNOUNCE', room };
+  private publishAnnounce(room: PublicRoomSummary): void {
     this.rooms.set(room.roomCode, room);
     this.emitLocal();
-    try { this.bc?.postMessage(msg); } catch { /* ignore */ }
-    if (this.isHub) {
-      this.broadcastRoomList();
-    } else if (this.hubConn && this.hubConn.open) {
-      this.hubConn.send(msg);
+    try {
+      this.bc?.postMessage({ type: 'ANNOUNCE', room } satisfies DirectoryMessage);
+    } catch {
+      /* ignore */
+    }
+    if (this.mode === 'self-host') {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'LOBBY_ANNOUNCE', room }));
+      }
+    } else if (this.mqttClient?.connected) {
+      this.mqttClient.publish(`${LOBBY_TOPIC_PREFIX}${room.roomCode}`, JSON.stringify(room), {
+        qos: 0,
+        retain: true,
+      });
     }
   }
 
   announceRoom(room: PublicRoomSummary): void {
     this.myAnnouncedRoom = { ...room, updatedAt: Date.now() };
-    this.sendAnnounce(this.myAnnouncedRoom);
+    this.publishAnnounce(this.myAnnouncedRoom);
   }
 
   removeRoom(roomCode: string): void {
     if (this.myAnnouncedRoom?.roomCode === roomCode) {
       this.myAnnouncedRoom = null;
     }
-    const msg: DirectoryMessage = { type: 'REMOVE', roomCode };
     this.rooms.delete(roomCode);
     this.emitLocal();
-    try { this.bc?.postMessage(msg); } catch { /* ignore */ }
-    if (this.isHub) {
-      this.broadcastRoomList();
-    } else if (this.hubConn && this.hubConn.open) {
-      this.hubConn.send(msg);
+    try {
+      this.bc?.postMessage({ type: 'REMOVE', roomCode } satisfies DirectoryMessage);
+    } catch {
+      /* ignore */
+    }
+    if (this.mode === 'self-host') {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'LOBBY_REMOVE', roomCode }));
+      }
+    } else if (this.mqttClient?.connected) {
+      this.mqttClient.publish(`${LOBBY_TOPIC_PREFIX}${roomCode}`, '', {
+        qos: 0,
+        retain: true,
+      });
     }
   }
 
   refresh(): void {
-    try { this.bc?.postMessage({ type: 'REQUEST_LIST' } satisfies DirectoryMessage); } catch { /* ignore */ }
-    if (this.isHub) {
-      this.broadcastRoomList();
-    } else if (this.hubConn && this.hubConn.open) {
-      this.hubConn.send({ type: 'REQUEST_LIST' } satisfies DirectoryMessage);
-    } else if (!this.peer) {
-      this.connectAsClient();
+    try {
+      this.bc?.postMessage({ type: 'REQUEST_LIST' } satisfies DirectoryMessage);
+    } catch {
+      /* ignore */
+    }
+    if (this.mode === 'self-host') {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'LOBBY_SUB' }));
+      } else {
+        void this.connect();
+      }
+    } else if (this.mqttClient && !this.mqttClient.connected) {
+      void this.connect();
     }
     this.emitLocal();
   }
@@ -330,8 +348,23 @@ export class LobbyDirectoryClient {
     if (this.retryTimer) window.clearTimeout(this.retryTimer);
     if (this.pruneTimer) window.clearInterval(this.pruneTimer);
     if (this.heartbeatTimer) window.clearInterval(this.heartbeatTimer);
-    try { this.bc?.close(); } catch { /* ignore */ }
+    try {
+      this.bc?.close();
+    } catch {
+      /* ignore */
+    }
     this.bc = null;
-    this.cleanupPeer();
+    try {
+      this.ws?.close();
+    } catch {
+      /* ignore */
+    }
+    this.ws = null;
+    try {
+      this.mqttClient?.end(true);
+    } catch {
+      /* ignore */
+    }
+    this.mqttClient = null;
   }
 }

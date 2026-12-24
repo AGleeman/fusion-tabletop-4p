@@ -1,4 +1,4 @@
-import Peer, { DataConnection } from 'peerjs';
+import { RelayGuestSession, RelayHostSession } from './relayTransport';
 import {
   FormationStyle,
   GameAction,
@@ -48,14 +48,6 @@ export type P2PMessage =
   | { type: 'GAME_STATE_SYNC'; state: GameState }
   | { type: 'CLIENT_ACTION'; action: GameAction }
   | { type: 'ERROR_MSG'; message: string };
-
-const PEER_PREFIX = 'ft4p-';
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
 
 const DEFAULT_GENERALS: [GeneralId, GeneralId, GeneralId, GeneralId] = [
   'zhangfei',
@@ -198,101 +190,14 @@ export interface GuestCallbacks {
   onError: (err: string) => void;
 }
 
-export class P2PHostSession {
-  peer: Peer;
-  roomCode: string;
-  conns = new Map<string, DataConnection>();
-
+export class P2PHostSession extends RelayHostSession<P2PMessage> {
   constructor(roomCode: string, cb: HostCallbacks) {
-    this.roomCode = roomCode.toUpperCase();
-    this.peer = new Peer(`${PEER_PREFIX}${this.roomCode}`, { config: ICE_SERVERS });
-
-    this.peer.on('open', (id) => {
-      cb.onReady(id, this.roomCode);
-    });
-
-    this.peer.on('connection', (conn) => {
-      conn.on('open', () => {
-        this.conns.set(conn.peer, conn);
-      });
-      conn.on('data', (data) => {
-        cb.onClientMessage(conn.peer, data as P2PMessage);
-      });
-      conn.on('close', () => {
-        this.conns.delete(conn.peer);
-        cb.onPeerDisconnected(conn.peer);
-      });
-      conn.on('error', () => {
-        this.conns.delete(conn.peer);
-        cb.onPeerDisconnected(conn.peer);
-      });
-    });
-
-    this.peer.on('error', (err) => {
-      cb.onError(err?.message || '创建联机房间失败');
-    });
-  }
-
-  sendTo(peerId: string, msg: P2PMessage): void {
-    const conn = this.conns.get(peerId);
-    if (conn && conn.open) conn.send(msg);
-  }
-
-  broadcast(msg: P2PMessage): void {
-    for (const conn of this.conns.values()) {
-      if (conn.open) conn.send(msg);
-    }
-  }
-
-  destroy(): void {
-    for (const conn of this.conns.values()) {
-      try { conn.close(); } catch { /* ignore */ }
-    }
-    this.conns.clear();
-    try { this.peer.destroy(); } catch { /* ignore */ }
+    super(roomCode, cb);
   }
 }
 
-export class P2PGuestSession {
-  peer: Peer;
-  conn: DataConnection | null = null;
-
+export class P2PGuestSession extends RelayGuestSession<P2PMessage> {
   constructor(roomCode: string, guestName: string, cb: GuestCallbacks) {
-    const code = roomCode.trim().toUpperCase();
-    this.peer = new Peer({ config: ICE_SERVERS });
-
-    this.peer.on('open', (myPeerId) => {
-      const conn = this.peer.connect(`${PEER_PREFIX}${code}`, { reliable: true });
-      this.conn = conn;
-
-      conn.on('open', () => {
-        cb.onConnected(myPeerId);
-        conn.send({ type: 'JOIN_HELLO', name: guestName || '访客玩家' } satisfies P2PMessage);
-      });
-      conn.on('data', (data) => {
-        cb.onMessage(data as P2PMessage);
-      });
-      conn.on('close', () => {
-        cb.onDisconnected();
-      });
-      conn.on('error', (err) => {
-        cb.onError(err?.message || '连接房主失败');
-      });
-    });
-
-    this.peer.on('error', (err) => {
-      cb.onError(err?.message || '加入房间失败，请检查房间码');
-    });
-  }
-
-  send(msg: P2PMessage): void {
-    if (this.conn && this.conn.open) {
-      this.conn.send(msg);
-    }
-  }
-
-  destroy(): void {
-    try { this.conn?.close(); } catch { /* ignore */ }
-    try { this.peer.destroy(); } catch { /* ignore */ }
+    super(roomCode, guestName, cb);
   }
 }

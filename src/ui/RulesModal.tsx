@@ -47,7 +47,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
           <section>
             <h3>4. 房间大厅 &amp; 自由人机组合</h3>
             <ul>
-              <li>支持零服务器 <strong>PeerJS 实时房间大厅</strong>：点击 <strong>「➕ 建房」</strong> 创建公开/私密房间，可复制 <code>?room=房间号</code> 邀请链接分享给好友。</li>
+              <li>支持<strong>双模联机大厅</strong>：部署在自建 Linux 服务器 / Sakura Frp 时自动走同源 WebSocket 直连；部署在 GitHub Pages 等静态平台时自动切换国内 WSS 中继（无需 P2P 打洞，支持 4G/5G 直连）。点击 <strong>「➕ 建房」</strong> 创建房间并复制 <code>?room=房间号</code> 分享好友。</li>
               <li>一键支持全部人机组合：<strong>1人+3AI</strong>、<strong>2人同队 vs 2AI</strong>、<strong>2人各带1AI</strong>、<strong>3人+1AI</strong>、<strong>4人全真人</strong>；也可点击空位自由换座或将任意非房主席位切换为 AI。</li>
               <li>对局中若有好友掉线，房主可一键点击 <strong>「🤖 AI 接管」</strong> 顺畅续玩。</li>
             </ul>

@@ -22,6 +22,7 @@ import {
   RoomSeatSlot,
 } from '../net/p2pRoom';
 import { PublicRoomSummary } from '../net/lobbyDirectory';
+import { getRelayModeLabel } from '../net/relayTransport';
 import { GeneralPortrait } from './GeneralPortrait';
 
 export type UnifiedCreatePresetKey =
@@ -375,13 +376,11 @@ export const SetupScreen: React.FC<Props> = ({
 
   const allSeatsFilled = Boolean(lobbyState && lobbyState.slots.every((s) => s.kind !== 'empty'));
   const statusLabel =
-    lobbyStatus === 'hub'
-      ? '🟢 大厅已在线（主节点）'
-      : lobbyStatus === 'connected'
-        ? '🟢 大厅已在线'
-        : lobbyStatus === 'connecting'
-          ? '🟡 连接大厅中…'
-          : '⚪ 离线（仅本机同浏览器）';
+    lobbyStatus === 'hub' || lobbyStatus === 'connected'
+      ? `🟢 ${getRelayModeLabel()}已在线`
+      : lobbyStatus === 'connecting'
+        ? '🟡 连接大厅中…'
+        : '⚪ 离线（仅本机同浏览器）';
 
   return (
     <div className="setup-screen">
