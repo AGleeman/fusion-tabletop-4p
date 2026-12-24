@@ -1,114 +1,324 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 
 interface Props {
   onDismiss: () => void;
 }
 
-const ROWS = [
-  { id: 'PRJ-2041', name: '核心网关高可用切换', owner: '林致远', stage: '联调验收', progress: 86, status: '正常', eta: '2026-12-28' },
-  { id: 'PRJ-2044', name: '结算对账批处理优化', owner: '陈思明', stage: '灰度发布', progress: 92, status: '正常', eta: '2026-12-26' },
-  { id: 'PRJ-2049', name: '多端配置中心迁移', owner: '王嘉禾', stage: '风险评审', progress: 64, status: '关注', eta: '2027-01-06' },
-  { id: 'PRJ-2052', name: '权限矩阵审计日志归档', owner: '赵若琳', stage: '开发测试', progress: 78, status: '正常', eta: '2026-12-30' },
-  { id: 'PRJ-2055', name: 'Q4 指标看板性能压测', owner: '周文浩', stage: '压测复盘', progress: 81, status: '正常', eta: '2026-12-29' },
-  { id: 'PRJ-2060', name: '灾备演练脚本标准化', owner: '许晴', stage: '方案定稿', progress: 55, status: '待排期', eta: '2027-01-12' },
+interface GazetteCase {
+  id: string;
+  issue: string;
+  category: string;
+  title: string;
+  court: string;
+  caseNo: string;
+  summary: string;
+  parties: string[];
+  facts: string[];
+  holding: string[];
+  laws: string[];
+}
+
+const GAZETTE_CASES: GazetteCase[] = [
+  {
+    id: 'spc-2024-03',
+    issue: '2024年第3期（总第329期）',
+    category: '民事 · 金融借款合同纠纷',
+    title: '甲银行股份有限公司诉乙置业有限公司、丙控股集团有限公司金融借款合同纠纷案',
+    court: '最高人民法院',
+    caseNo: '（2023）最高法民终XX号',
+    summary:
+      '【裁判摘要】借款合同约定贷款人有权在借款人发生交叉违约时宣布贷款提前到期，但该权利的行使应受诚实信用原则与比例原则制约。如违约情形显著轻微且未实质影响债权安全，人民法院应对贷款人立即宣布全部贷款提前到期的请求依法予以审查衡量。',
+    parties: [
+      '上诉人（原审被告）：乙置业有限公司、丙控股集团有限公司。',
+      '被上诉人（原审原告）：甲银行股份有限公司。',
+    ],
+    facts: [
+      '2021年6月，甲银行与乙公司签订《固定资产借款合同》，约定贷款本金1.8亿元，期限五年，并由丙公司提供连带责任保证。合同第12.3条约定，乙公司在其他金融机构发生任何金额逾期即构成交叉违约。',
+      '2023年4月，乙公司因结算系统延迟导致一笔30万元流动资金利息逾期两日后即已全额清偿。甲银行据此发函宣布1.8亿元贷款全部提前到期并提起诉讼，请求立即清偿本息并执行担保财产。',
+    ],
+    holding: [
+      '最高人民法院二审认为，民事主体从事民事活动应当遵循诚信原则，秉持诚实，恪守承诺。金融借款合同中的交叉违约条款虽系双方真实意思表示，但在适用时仍须审查违约行为是否导致合同目的不能实现或实质危害债权人利益。',
+      '案涉逾期金额仅占本金的0.17%，且在两日内即主动纠正清偿，并未对甲银行债权实现造成实质风险。原审判决机械适用交叉违约条款支持全部提前到期欠妥，依法予以纠正，驳回甲银行关于立即提前清偿全部本金的诉讼请求。',
+    ],
+    laws: ['《中华人民共和国民法典》第七条', '《中华人民共和国民法典》第五百六十三条', '《中华人民共和国民法典》第六百七十六条'],
+  },
+  {
+    id: 'spc-2024-07',
+    issue: '2024年第7期（总第333期）',
+    category: '海事海商 · 海上货物运输合同纠纷',
+    title: '丁航运有限公司诉戊国际贸易有限公司海上货物运输合同无单放货纠纷案',
+    court: '最高人民法院',
+    caseNo: '（2023）最高法民再XX号',
+    summary:
+      '【裁判摘要】承运人未凭正本提单交付货物构成违约，但托运人或合法提单持有人在知晓货物已被提取后，另行与实际提货人达成延期付款协议并接受部分货款的，应结合协议内容判断其是否放弃向承运人主张无单放货赔偿责任。',
+    parties: [
+      '再审申请人（一审被告、二审上诉人）：丁航运有限公司。',
+      '被申请人（一审原告、二审被上诉人）：戊国际贸易有限公司。',
+    ],
+    facts: [
+      '戊公司委托丁航运公司将一批冷链机电设备自青岛港运往目的港，承运人签发一式三份全套指示提单。货物到港后，目的港代理在未收回正本提单的情况下将货物交付给买方己公司。',
+      '戊公司知悉放货事实后未立即要求丁航运公司承担责任，而是与己公司签署《还款确认书》，约定由己公司分六期支付货款并收取了首期30%款项。后因己公司破产，戊公司转而起诉丁航运公司赔偿全部货损。',
+    ],
+    holding: [
+      '最高人民法院再审认为，根据《最高人民法院关于审理无正本提单交付货物案件适用法律若干问题的规定》，承运人无正本提单放货通常应承担赔偿责任。但正本提单持有人就货款清偿与提货人达成新的付款合意并部分履行的，已实质转化为对放货事实的追认。',
+      '戊公司既已选择向提货人追偿并接受首期付款，就已丧失要求承运人承担无单放货违约赔偿的基础，仅就尚未受偿部分在因果关系范围内予以审查。最终判决撤销二审判决，驳回戊公司的全部诉讼请求。',
+    ],
+    laws: ['《中华人民共和国海商法》第七十一条', '《最高人民法院关于审理无正本提单交付货物案件适用法律若干问题的规定》第三条、第十三条'],
+  },
+  {
+    id: 'spc-2023-11',
+    issue: '2023年第11期（总第325期）',
+    category: '民事 · 建设工程施工合同纠纷',
+    title: '庚建设工程有限公司诉辛开发有限公司建设工程施工合同优先受偿权案',
+    court: '最高人民法院',
+    caseNo: '（2022）最高法民终XX号',
+    summary:
+      '【裁判摘要】建设工程施工合同解除后，已完工程质量合格且承包人享有工程价款债权的，仍可依法在折价或者拍卖价款范围内行使建设工程价款优先受偿权；行使期限自合同解除或双方结算应付之日最长不超过十八个月。',
+    parties: [
+      '上诉人（原审原告）：庚建设工程有限公司。',
+      '被上诉人（原审被告）：辛开发有限公司。',
+    ],
+    facts: [
+      '2020年3月，双方签订《建设工程施工合同》。施工至主体结构封顶后，因辛公司资金链断裂长期停工，庚公司于2021年10月依法发函解除合同并申请工程造价鉴定，确认应付工程款4,600万元。',
+      '原审以工程尚未竣工验收为由，不支持庚公司主张的建设工程价款优先受偿权。庚公司不服提起上诉。',
+    ],
+    holding: [
+      '最高人民法院二审认为，建设工程价款优先受偿权的立法目的在于保障施工单位的劳动与材料投入得以优先受偿。合同解除后，虽然工程未整体竣工，但已完分部分项工程经竣工验收或质量鉴定合格的，即满足法定优先权要件。',
+      '本案中，庚公司自合同解除之日起十八个月内通过诉讼主张优先受偿权，未超法定期限。二审依法改判庚公司在4,600万元未付工程价款范围内就案涉已完工程折价或拍卖价款享有优先受偿权。',
+    ],
+    laws: ['《中华人民共和国民法典》第八百零七条', '《最高人民法院关于审理建设工程施工合同纠纷案件适用法律问题的解释（一）》第三十五条至第四十一条'],
+  },
+  {
+    id: 'spc-2024-05',
+    issue: '2024年第5期（总第331期）',
+    category: '知识产权 · 侵害信息网络传播权纠纷',
+    title: '壬文化传媒有限公司诉癸科技有限公司侵害作品信息网络传播权纠纷案',
+    court: '最高人民法院',
+    caseNo: '（2023）最高法知民终XX号',
+    summary:
+      '【裁判摘要】生成式人工智能服务提供者对用户上传训练数据及输出内容的注意义务，应结合技术发展水平、服务场景与合理预防措施综合认定。在已采取显著标识、投诉即删和过滤拦截措施的情况下，不宜苛以普遍性事前实质审查义务。',
+    parties: [
+      '上诉人（原审原告）：壬文化传媒有限公司。',
+      '被上诉人（原审被告）：癸科技有限公司。',
+    ],
+    facts: [
+      '壬公司系涉案系列纪录片著作权人，发现某用户在癸公司运营的开放式云端剪辑与内容推荐平台上发布了经片段重组生成的短视频。壬公司未经事先通知即直接提起侵权之诉。',
+      '癸公司辩称其系信息存储空间与算法辅助工具服务提供者，事前已上线关键词及指纹比对机制，且在收到诉状副本后24小时内即下架了全部被诉内容。',
+    ],
+    holding: [
+      '最高人民法院二审认为，认定网络服务提供者是否构成帮助侵权，关键在于判断其是否“知道或者应当知道”侵权事实。对于用户生成内容，应综合作品知名度、平台是否直接获得经济利益以及是否设置合理通知—删除渠道予以评估。',
+      '本案现有证据不足以证明癸公司对涉案片段具有主观明知或应知，且其事后处置及时，依法适用“避风港规则”免予承担损害赔偿责任。',
+    ],
+    laws: ['《中华人民共和国民法典》第一千一百九十五条', '《信息网络传播权保护条例》第二十二条'],
+  },
+  {
+    id: 'spc-2024-01',
+    issue: '2024年第1期（总第327期）',
+    category: '商事 · 与公司有关的纠纷（对赌回购）',
+    title: '子股权投资合伙企业诉丑科技股份有限公司实际控制人股权回购纠纷案',
+    court: '最高人民法院',
+    caseNo: '（2023）最高法民终XX号',
+    summary:
+      '【裁判摘要】投资方与目标公司实际控制人约定的股权回购条款，性质上通常构成附期限的回购选择权而非纯粹诉讼时效。投资方在触发条件成就后未在合理期限内发出回购通知的，应结合商业惯例及合同约定判断其行权期间。',
+    parties: [
+      '上诉人（原审被告）：赵某（丑公司实际控制人）。',
+      '被上诉人（原审原告）：子股权投资合伙企业（有限合伙）。',
+    ],
+    facts: [
+      '2018年，子合伙企业向丑公司增资5,000万元，并与赵某签订《补充协议》，约定若丑公司未能在2021年12月31日前完成上市申报，子合伙企业有权要求赵某按年化8%单利回购全部股权。',
+      '触发条件成就后，子合伙企业于2022年5月发出书面《回购通知函》。赵某抗辩称该约定构成变相高利贷且违反资本维持原则，拒绝履行回购义务。',
+    ],
+    holding: [
+      '最高人民法院认为，投资方与目标公司股东/实际控制人之间的对赌回购条款不涉及公司资本减少与债权人利益受损，原则上应认定为合法有效。年化8%的回购溢价亦未超过合理商业融资成本区间。',
+      '子合伙企业在条件成就后五个月内发出通知，属于合理行权期间。赵某关于协议无效及已过行权期的抗辩均缺乏事实与法律依据，二审维持原判。',
+    ],
+    laws: ['《中华人民共和国公司法》第一百六十二条', '《中华人民共和国民法典》第四百六十五条、第五百零二条'],
+  },
+  {
+    id: 'spc-2023-09',
+    issue: '2023年第9期（总第323期）',
+    category: '行政 · 海关行政处罚及复议纠纷',
+    title: '寅进出口贸易公司诉某海关行政处罚决定纠纷案',
+    court: '最高人民法院',
+    caseNo: '（2022）最高法行再XX号',
+    summary:
+      '【裁判摘要】海关对进出口企业申报税号不实作出行政处罚时，应准确审查企业是否存在主观过错以及税号归类争议是否具有专业复杂性。对于初次违法且无主观故意、及时补缴税款的，应当贯彻过罚相当及处罚与教育相结合原则。',
+    parties: [
+      '再审申请人（一审原告、二审上诉人）：寅进出口贸易公司。',
+      '被申请人（一审被告、二审被上诉人）：某海关。',
+    ],
+    facts: [
+      '寅公司委托报关行进口新型工业传感器，按过往行业惯例申报为免关税税号。后海关经化验认定应归入税率5%的另一子目，并对寅公司作出处以漏缴税款30%罚款的行政处罚。',
+      '寅公司认为自身无主观故意且已主动补缴全部税款，请求撤销或减轻处罚。',
+    ],
+    holding: [
+      '最高人民法院再审认为，行政处罚应当遵循过罚相当原则。涉案传感器系新技术产品，国内尚无明确归类指引，寅公司参照同类产品历史报关记录申报具有合理信赖基础，且配合调查并及时足额补缴税款。',
+      '被诉处罚决定未能充分考虑企业主观过错程度与社会危害后果，裁量明显不当。依法判决撤销原处罚决定，责令某海关重新作出处理。',
+    ],
+    laws: ['《中华人民共和国行政处罚法》第五条、第三十三条', '《中华人民共和国海关行政处罚实施条例》第十五条'],
+  },
+  {
+    id: 'spc-2024-09',
+    issue: '2024年第9期（总第335期）',
+    category: '民事 · 竞业限制劳动争议纠纷',
+    title: '孙某诉卯信息技术有限公司竞业限制违约金纠纷案',
+    court: '最高人民法院',
+    caseNo: '（2023）最高法民申XX号',
+    summary:
+      '【裁判摘要】用人单位与普通岗位员工签订竞业限制协议，若该员工在职期间并未实际接触企业商业秘密或核心技术信息，即使协议约定高额违约金，人民法院亦应依法审查员工是否属于负有保密义务的法定主体。',
+    parties: [
+      '再审申请人（原审被告）：卯信息技术有限公司。',
+      '被申请人（原审原告）：孙某。',
+    ],
+    facts: [
+      '孙某在卯公司担任基础运维客服专员，月薪8,000元。入职时公司要求全部员工统一签署《竞业限制协议》，约定离职后两年内不得进入任何互联网企业，违约金为50万元。',
+      '孙某离职后入职另一家同行业公司从事客户咨询工作，卯公司遂提起仲裁并诉至法院，要求孙某返还竞业限制补偿并支付50万元违约金。',
+    ],
+    holding: [
+      '最高人民法院审查认为，依据《中华人民共和国劳动合同法》第二十四条规定，竞业限制的人员仅限于用人单位的高级管理人员、高级技术人员和其他负有保密义务的人员。',
+      '用人单位不得泛化适用竞业限制条款变相剥夺普通劳动者的自由择业权。卯公司未能举证证明孙某接触任何核心商业秘密，涉案竞业限制条款对孙某不发生拘束力，裁定驳回再审申请。',
+    ],
+    laws: ['《中华人民共和国劳动合同法》第二十三条、第二十四条'],
+  },
+  {
+    id: 'spc-2023-12',
+    issue: '2023年第12期（总第326期）',
+    category: '环境资源 · 生态环境民事公益诉讼',
+    title: '某市人民检察院诉辰化工有限公司生态环境损害赔偿公益诉讼案',
+    court: '最高人民法院',
+    caseNo: '（2022）最高法民终XX号',
+    summary:
+      '【裁判摘要】企业超标排放危险废物造成流域生态环境损害的，不仅应承担直接污染修复费用，还应依法承担修复期间服务功能损失。生态环境修复方案的确定应当兼顾技术可行性、修复效果与公共利益最大化。',
+    parties: [
+      '公益诉讼起诉人：某市人民检察院。',
+      '被告：辰化工有限公司。',
+    ],
+    facts: [
+      '辰化工有限公司为节省治污成本，长期利用暗管将未经处理的含重金属废液排入支流河道，导致下游饮用水源地临时关闭及局部底泥重金属严重超标。',
+      '检察机关在履行诉前公告程序后提起民事公益诉讼，请求判令辰公司承担生态环境修复费用、期间服务功能损失及惩罚性赔偿金。',
+    ],
+    holding: [
+      '人民法院审理认为，辰公司违反国家规定故意超标排污，主观恶性明显且造成重大生态损害，应当依法承担包括修复费用、功能损失在内的全部侵权责任，并适用惩罚性赔偿条款以强化环境司法威慑。',
+      '判决辰公司支付生态修复及评估费用1,240万元、惩罚性赔偿金310万元，并在国家级媒体上向社会公众赔礼道歉。',
+    ],
+    laws: ['《中华人民共和国民法典》第一千二百二十九条、第一千二百三十二条、第一千二百三十五条'],
+  },
 ];
 
 export const BossKeyOverlay: React.FC<Props> = ({ onDismiss }) => {
+  const initialIndex = useMemo(() => Math.floor(Math.random() * GAZETTE_CASES.length), []);
+  const [activeIdx, setActiveIdx] = useState(initialIndex);
+  const current = GAZETTE_CASES[activeIdx];
+
+  const handleRandomSwap = () => {
+    if (GAZETTE_CASES.length <= 1) return;
+    let next = activeIdx;
+    while (next === activeIdx) {
+      next = Math.floor(Math.random() * GAZETTE_CASES.length);
+    }
+    setActiveIdx(next);
+  };
+
   return (
-    <div className="boss-overlay" role="dialog" aria-label="Q4研发项目进度看板">
-      <div className="boss-header">
-        <div className="boss-brand">
-          <span className="boss-logo">OA</span>
+    <div className="spc-overlay" role="dialog" aria-label="中华人民共和国最高人民法院公报">
+      <header className="spc-masthead">
+        <div className="spc-masthead-inner">
           <div>
-            <div className="boss-title">2026 Q4 研发项目进度与资源调度看板</div>
-            <div className="boss-sub">数据更新时间：2026-12-23 14:30 · 部门内部协作视图</div>
+            <div className="spc-title">中华人民共和国最高人民法院公报</div>
+            <div className="spc-subtitle">
+              GAZETTE OF THE SUPREME PEOPLE&apos;S COURT OF THE PEOPLE&apos;S REPUBLIC OF CHINA · {current.issue}
+            </div>
           </div>
+          <button
+            type="button"
+            className="spc-swap-btn"
+            onClick={handleRandomSwap}
+            title="切换另一篇公报案例"
+          >
+            随机换一篇
+          </button>
         </div>
-        <div className="boss-tabs">
-          <span className="boss-tab active">总览</span>
-          <span className="boss-tab">里程碑</span>
-          <span className="boss-tab">工时分布</span>
-          <span className="boss-tab">风险台账</span>
+      </header>
+
+      <div className="spc-nav">
+        <div className="spc-nav-inner">
+          <span>首页</span>
+          <span>司法解释</span>
+          <span>司法文件</span>
+          <span className="active">典型案例</span>
+          <span>裁判文书选登</span>
+          <span>公报目录检索</span>
         </div>
       </div>
 
-      <div className="boss-body">
-        <div className="boss-kpis">
-          <div className="boss-kpi">
-            <div className="kpi-label">在研重点专项</div>
-            <div className="kpi-value">18</div>
-            <div className="kpi-note">环比上周 +2</div>
+      <div className="spc-layout">
+        <article className="spc-paper">
+          <div className="spc-breadcrumb">
+            最高人民法院公报 &gt; 案例选登 &gt; {current.category}
           </div>
-          <div className="boss-kpi">
-            <div className="kpi-label">整体里程碑达成率</div>
-            <div className="kpi-value">84.2%</div>
-            <div className="kpi-note">目标基线 82.0%</div>
+          <h1 className="spc-case-title">{current.title}</h1>
+          <div className="spc-meta-row">
+            <span>刊载期号：{current.issue}</span>
+            <span>审理法院：{current.court}</span>
+            <span>案号：{current.caseNo}</span>
           </div>
-          <div className="boss-kpi">
-            <div className="kpi-label">本周待关闭风险项</div>
-            <div className="kpi-value">3</div>
-            <div className="kpi-note">P2: 1 · P3: 2</div>
-          </div>
-          <div className="boss-kpi">
-            <div className="kpi-label">资源负载均衡度</div>
-            <div className="kpi-value">0.91</div>
-            <div className="kpi-note">区间正常</div>
-          </div>
-        </div>
 
-        <div className="boss-card">
-          <div className="boss-card-title">重点专项跟踪清单</div>
-          <table className="boss-table">
-            <thead>
-              <tr>
-                <th>编号</th>
-                <th>专项名称</th>
-                <th>负责人</th>
-                <th>当前阶段</th>
-                <th>完成进度</th>
-                <th>状态</th>
-                <th>预计完成</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ROWS.map((r) => (
-                <tr key={r.id}>
-                  <td className="mono">{r.id}</td>
-                  <td>{r.name}</td>
-                  <td>{r.owner}</td>
-                  <td>{r.stage}</td>
-                  <td>
-                    <div className="boss-bar-wrap">
-                      <div className="boss-bar" style={{ width: `${r.progress}%` }} />
-                    </div>
-                    <span className="mono small">{r.progress}%</span>
-                  </td>
-                  <td>
-                    <span className={`boss-status ${r.status === '关注' ? 'warn' : r.status === '待排期' ? 'muted' : 'ok'}`}>
-                      {r.status}
-                    </span>
-                  </td>
-                  <td className="mono">{r.eta}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          <section className="spc-summary-box">
+            {current.summary}
+          </section>
 
-        <div className="boss-notes">
-          <div className="boss-card">
-            <div className="boss-card-title">会议纪要摘要</div>
+          <section className="spc-section">
+            <h2>当事人及审理经过</h2>
+            {current.parties.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </section>
+
+          <section className="spc-section">
+            <h2>【案情】</h2>
+            {current.facts.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </section>
+
+          <section className="spc-section">
+            <h2>【审判】</h2>
+            {current.holding.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </section>
+
+          <section className="spc-section spc-laws">
+            <h3>【相关法条】</h3>
             <ul>
-              <li>周五 16:00 前完成核心网关回滚演练脚本复核，由林致远牵头输出验证记录。</li>
-              <li>结算对账批处理在预发环境耗时下降 37%，待观察连续 3 日峰值表现。</li>
-              <li>多端配置中心涉及历史兼容字段，下周二组织跨团队评审会确认灰度名单。</li>
+              {current.laws.map((law, i) => (
+                <li key={i}>{law}</li>
+              ))}
             </ul>
-          </div>
-        </div>
+          </section>
+        </article>
+
+        <aside className="spc-sidebar">
+          <div className="spc-side-title">近期公报案例目录</div>
+          <ul className="spc-side-list">
+            {GAZETTE_CASES.map((c, idx) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className={idx === activeIdx ? 'active' : ''}
+                  onClick={() => setActiveIdx(idx)}
+                >
+                  <div className="spc-side-issue">{c.issue}</div>
+                  <div className="spc-side-name">{c.title}</div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
       </div>
 
-      <button className="boss-return-btn" onClick={onDismiss} title="恢复视图 (F2 / Esc)">
-        视图同步中 · F2
+      <button className="spc-return-btn" onClick={onDismiss} title="恢复视图 (F2 / Esc)">
+        公报库同步 · F2
       </button>
     </div>
   );

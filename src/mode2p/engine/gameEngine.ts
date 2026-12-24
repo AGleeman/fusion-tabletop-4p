@@ -1354,6 +1354,7 @@ export function createInitialState(config: GameConfig): GameState {
         team: getTeam(s),
         name: config.seatNames?.[s] ?? SEAT_NAMES[s],
         isBot: config.seatBots ? config.seatBots[s] : s !== 0,
+        isManaged: false,
         eliminated: false,
         flagRevealed: false,
         generalId: 'none' as GeneralId,
@@ -1370,6 +1371,7 @@ export function createInitialState(config: GameConfig): GameState {
         mahjongHand: [],
         mahjongMelds: [],
         mahjongRiver: [],
+        huTiles: [],
         lastDrawnMahjongTileId: null,
         dingque: 'wan',
         hasHu: false,
@@ -2060,6 +2062,8 @@ function finalizeMahjongClaims(
       p.hasHu = true;
       p.huCount += 1;
       p.totalFan += fan;
+      if (!p.huTiles) p.huTiles = [];
+      p.huTiles.push(tile);
       // Item 3: 4+ fan big Hu upgrades to DOUBLE missile!
       const missileCount = fan >= 4 ? 2 : 1;
       addLog(
@@ -4102,7 +4106,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
-    // ----- 10. Self Mahjong Action (also supports 自摸胡 during extra moqie & 杠上开花!) -----
+    // ----- 10. Self Mahjong Action (also supports 自摸胡 during extra moqie, 杠上开花 & 回合结束阶段!) -----
     case 'SELF_MAHJONG_ACTION': {
       const isMoqieHu =
         action.action === 'zimo_hu' &&
@@ -4112,7 +4116,13 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         action.action === 'zimo_hu' &&
         state.pendingPrompt?.kind === 'MAHJONG_GANG_DISCARD' &&
         state.pendingPrompt.seat === action.seat;
-      if (!isMoqieHu && !isGangDiscardHu && (state.pendingPrompt || state.turnPhase !== 'action' || action.seat !== state.currentSeat)) {
+      const isEndPhaseHu =
+        action.action === 'zimo_hu' &&
+        !state.pendingPrompt &&
+        state.turnPhase === 'end_mahjong' &&
+        action.seat === state.currentSeat &&
+        !state.turnFlags.discardedMahjong;
+      if (!isMoqieHu && !isGangDiscardHu && !isEndPhaseHu && (state.pendingPrompt || state.turnPhase !== 'action' || action.seat !== state.currentSeat)) {
         return prevState;
       }
       const p = state.players[action.seat];
@@ -4126,11 +4136,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         p.huCount += 1;
         p.totalFan += self.huResult.fan;
         const missileCount = self.huResult.fan >= 4 ? 2 : 1;
-        addLog(
-          state,
-          'mahjong',
-          `🀄 ${SEAT_SHORT[p.seat]}军【${isGangKai ? '杠上开花' : isMoqieHu ? '额外摸切自摸' : '自摸胡牌'} ×${p.huCount}】（${self.huResult.patterns.join('·')}，${self.huResult.fan}番）🚀 发射 ${missileCount} 枚导弹！`
-        );
+        let huTileLabel = '';
         if (p.mahjongHand.length % 3 === 2) {
           if (!isMoqieHu && !isGangDiscardHu) state.turnFlags.discardedMahjong = true;
           const drawnIdx = p.lastDrawnMahjongTileId
@@ -4139,8 +4145,20 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           const [removed] =
             drawnIdx !== -1 ? p.mahjongHand.splice(drawnIdx, 1) : [p.mahjongHand.pop()!];
           p.mahjongRiver.push(removed);
+          if (!p.huTiles) p.huTiles = [];
+          p.huTiles.push(removed);
+          huTileLabel = `，打出胡牌【${formatTile(removed)}】并公开展示`;
+          if (isMoqieHu) {
+            const redrawn = drawMahjongTile(state, p.seat);
+            huTileLabel += redrawn ? '，并摸入 1 张新牌' : '';
+          }
           p.mahjongHand = sortMahjongHand(p.mahjongHand, p.dingque);
         }
+        addLog(
+          state,
+          'mahjong',
+          `🀄 ${SEAT_SHORT[p.seat]}军【${isGangKai ? '杠上开花' : isMoqieHu ? '额外摸切自摸' : '自摸胡牌'} ×${p.huCount}】（${self.huResult.patterns.join('·')}，${self.huResult.fan}番）${huTileLabel}！🚀 发射 ${missileCount} 枚导弹！`
+        );
         state.turnFlags.gangKaiPending = false;
         state.pendingPrompt = null;
         if (getMissileEligibleTargets(state.board, p.seat).length > 0) {
@@ -4673,12 +4691,19 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
-    // ----- 13e. Multiplayer Disconnect AI Takeover -----
+    // ----- 13e. Toggle AI Takeover for Seat -----
     case 'TOGGLE_SEAT_BOT': {
       const target = state.players[action.seat];
       if (!target) return prevState;
       target.isBot = action.isBot;
-      addLog(state, 'system', `${action.isBot ? '🤖 AI 已接管' : '👤 玩家已恢复控制'} ${SEAT_SHORT[action.seat]}军`);
+      target.isManaged = action.isBot;
+      addLog(
+        state,
+        'system',
+        action.isBot
+          ? `🤖 ${SEAT_SHORT[action.seat]}军开启了 AI 托管（正在托管中）`
+          : `✋ ${SEAT_SHORT[action.seat]}军已取消托管，恢复手动操作`
+      );
       return state;
     }
 

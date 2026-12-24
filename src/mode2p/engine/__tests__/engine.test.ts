@@ -516,4 +516,54 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.players[1].generalId).toBe(p1[0]);
     expect(s.players[0].generalId).not.toBe(s.players[1].generalId);
   });
+
+  it('discards & exposes winning tile on Hu, redraws on moqie Hu, and tracks isManaged on TOGGLE_SEAT_BOT', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 990),
+      firstSeat: 0,
+      seed: 990,
+    });
+    const makeWinningHand11 = (prefix: string) => [
+      { id: `${prefix}_1`, suit: 'wan' as const, value: 1 as const },
+      { id: `${prefix}_2`, suit: 'wan' as const, value: 1 as const },
+      { id: `${prefix}_3`, suit: 'wan' as const, value: 1 as const },
+      { id: `${prefix}_4`, suit: 'wan' as const, value: 2 as const },
+      { id: `${prefix}_5`, suit: 'wan' as const, value: 2 as const },
+      { id: `${prefix}_6`, suit: 'wan' as const, value: 2 as const },
+      { id: `${prefix}_7`, suit: 'tiao' as const, value: 4 as const },
+      { id: `${prefix}_8`, suit: 'tiao' as const, value: 4 as const },
+      { id: `${prefix}_9`, suit: 'tiao' as const, value: 4 as const },
+      { id: `${prefix}_10`, suit: 'tiao' as const, value: 8 as const },
+      { id: `${prefix}_win`, suit: 'tiao' as const, value: 8 as const },
+    ];
+    s.players[0].mahjongHand = makeWinningHand11('m1');
+    s.players[0].lastDrawnMahjongTileId = 'm1_win';
+    s.players[0].huTiles = [];
+    s.turnPhase = 'action';
+    s.turnFlags.discardedMahjong = false;
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.players[0].huTiles?.some((t) => t.id === 'm1_win')).toBe(true);
+    expect(s.players[0].mahjongRiver.some((t) => t.id === 'm1_win')).toBe(true);
+    expect(s.turnFlags.discardedMahjong).toBe(true);
+    expect(s.players[0].mahjongHand.length).toBe(10);
+
+    // Moqie Hu redraws 1 tile immediately (stays 11)
+    s.pendingPrompt = { kind: 'MAHJONG_MOQIE_DISCARD', seat: 0 };
+    s.players[0].mahjongHand = makeWinningHand11('m2');
+    s.players[0].lastDrawnMahjongTileId = 'm2_win';
+    s.turnFlags.discardedMahjong = false;
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.players[0].huTiles?.some((t) => t.id === 'm2_win')).toBe(true);
+    expect(s.players[0].mahjongHand.length).toBe(11);
+    expect(s.turnFlags.discardedMahjong).toBe(false);
+
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 1, isBot: true });
+    expect(s.players[1].isBot).toBe(true);
+    expect(s.players[1].isManaged).toBe(true);
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 1, isBot: false });
+    expect(s.players[1].isBot).toBe(false);
+    expect(s.players[1].isManaged).toBe(false);
+  });
 });

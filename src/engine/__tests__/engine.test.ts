@@ -2100,4 +2100,61 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.currentSeat).toBe(winner);
     expect(new Set(s.players.map((p) => p.generalId)).size).toBe(4);
   });
+
+  it('discards & exposes winning tile on Hu, redraws on moqie Hu, and tracks isManaged on TOGGLE_SEAT_BOT', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 899),
+      southDingque: 'tong',
+      firstSeat: 0,
+      seed: 899,
+    });
+    const makeWinningHand14 = (prefix: string) => [
+      { id: `${prefix}_1`, suit: 'wan' as const, value: 1 as const },
+      { id: `${prefix}_2`, suit: 'wan' as const, value: 1 as const },
+      { id: `${prefix}_3`, suit: 'wan' as const, value: 1 as const },
+      { id: `${prefix}_4`, suit: 'wan' as const, value: 2 as const },
+      { id: `${prefix}_5`, suit: 'wan' as const, value: 2 as const },
+      { id: `${prefix}_6`, suit: 'wan' as const, value: 2 as const },
+      { id: `${prefix}_7`, suit: 'wan' as const, value: 3 as const },
+      { id: `${prefix}_8`, suit: 'wan' as const, value: 3 as const },
+      { id: `${prefix}_9`, suit: 'wan' as const, value: 3 as const },
+      { id: `${prefix}_10`, suit: 'tiao' as const, value: 4 as const },
+      { id: `${prefix}_11`, suit: 'tiao' as const, value: 4 as const },
+      { id: `${prefix}_12`, suit: 'tiao' as const, value: 4 as const },
+      { id: `${prefix}_13`, suit: 'tiao' as const, value: 9 as const },
+      { id: `${prefix}_win`, suit: 'tiao' as const, value: 9 as const },
+    ];
+    // 1. Regular zimo Hu -> discards & exposes winning tile and marks discardedMahjong
+    s.players[0].mahjongHand = makeWinningHand14('z1');
+    s.players[0].lastDrawnMahjongTileId = 'z1_win';
+    s.players[0].huTiles = [];
+    s.turnPhase = 'action';
+    s.turnFlags.discardedMahjong = false;
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.players[0].huTiles?.some((t) => t.id === 'z1_win')).toBe(true);
+    expect(s.players[0].mahjongRiver.some((t) => t.id === 'z1_win')).toBe(true);
+    expect(s.turnFlags.discardedMahjong).toBe(true);
+    expect(s.players[0].mahjongHand.length).toBe(13);
+
+    // 2. Moqie zimo Hu -> discards & exposes winning tile AND immediately redraws 1 tile (stays 14!)
+    s.pendingPrompt = { kind: 'MAHJONG_MOQIE_DISCARD', seat: 0 };
+    s.players[0].mahjongHand = makeWinningHand14('z2');
+    s.players[0].lastDrawnMahjongTileId = 'z2_win';
+    s.turnFlags.discardedMahjong = false;
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.players[0].huTiles?.some((t) => t.id === 'z2_win')).toBe(true);
+    expect(s.players[0].mahjongRiver.some((t) => t.id === 'z2_win')).toBe(true);
+    expect(s.players[0].mahjongHand.length).toBe(14);
+    expect(s.turnFlags.discardedMahjong).toBe(false);
+
+    // 3. Per-player TOGGLE_SEAT_BOT sets both isBot and isManaged
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 0, isBot: true });
+    expect(s.players[0].isBot).toBe(true);
+    expect(s.players[0].isManaged).toBe(true);
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 0, isBot: false });
+    expect(s.players[0].isBot).toBe(false);
+    expect(s.players[0].isManaged).toBe(false);
+  });
 });

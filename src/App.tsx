@@ -78,7 +78,7 @@ import { setAudioMuted, sfx } from './ui/sound';
 const TwoPlayerApp = lazy(() => import('./mode2p/TwoPlayerApp'));
 
 const GAME_TITLE = '五合一终极牌桌 — 1v1极速 / 2v2四人统一版';
-const BOSS_TITLE = 'Q4 研发项目进度表 - OA系统';
+const BOSS_TITLE = '中华人民共和国最高人民法院公报';
 const PIECE_LABELS: Record<string, string> = Object.fromEntries(
   Object.entries(PIECE_META).map(([k, v]) => [k, v.label])
 );
@@ -995,6 +995,36 @@ export const App: React.FC = () => {
     [ensureLobbyDirectory, handleLeaveRoom, adoptAsHost, tryBuildAndShowRecap]
   );
 
+  const handleToggleSelfBot = useCallback(() => {
+    const cur = gameStateRef.current;
+    if (!cur || cur.phase !== 'playing') return;
+    const seat = mySeatRef.current;
+    const me = cur.players[seat];
+    const nextBot = !(me.isBot && me.isManaged);
+    if (nextBot) {
+      const code = lobbyRef.current?.roomCode;
+      if (code && cur.turn > 0) {
+        const lastLogId = cur.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+        saveAwayBaseline({
+          roomCode: code,
+          mySeat: seat,
+          turn: cur.turn,
+          lastLogId,
+          wasAutoBot: true,
+          pieceCountsBySeat: captureBoardPieceCounts(cur.board),
+          savedAt: Date.now(),
+        });
+      }
+      handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
+    } else {
+      handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: false });
+      const code = lobbyRef.current?.roomCode;
+      if (code && cur.turn > 0) {
+        tryBuildAndShowRecap(code, cur, seat, true);
+      }
+    }
+  }, [handleDispatch, tryBuildAndShowRecap]);
+
   const handleToggleAutoBotOnAway = useCallback(() => {
     setAutoBotOnAway((prev) => {
       const next = !prev;
@@ -1729,8 +1759,8 @@ export const App: React.FC = () => {
                 <span className={`turn-chip ${gameState.currentSeat === mySeat ? 'is-my-turn' : 'is-other-turn'}`}>
                   第 {gameState.turn} 回合 ·{' '}
                   {gameState.currentSeat === mySeat
-                    ? `🟢 你的回合（${gameState.turnPhase === 'end_mahjong' ? '结束打麻将' : '出牌阶段'}）`
-                    : `⏳ ${formatSeatLabel(gameState.currentSeat, mySeat, gameState.players[gameState.currentSeat].isBot, gameState.players[gameState.currentSeat].name)}`}
+                    ? `🟢 你的回合（${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '🤖 托管中' : gameState.turnPhase === 'end_mahjong' ? '结束打麻将' : '出牌阶段'}）`
+                    : `⏳ ${formatSeatLabel(gameState.currentSeat, mySeat, gameState.players[gameState.currentSeat].isBot, gameState.players[gameState.currentSeat].name)}${gameState.players[gameState.currentSeat].isBot && gameState.players[gameState.currentSeat].isManaged ? '（🤖 正在托管中）' : ''}`}
                 </span>
               )}
               <span className="my-seat-chip">我是 {SEAT_SHORT[mySeat]}军</span>
@@ -1770,17 +1800,26 @@ export const App: React.FC = () => {
               <button
                 className="btn btn-sm"
                 onClick={() => setBossKeyActive(true)}
-                title="F2 或 Alt+B 一键切换报表看板并暂停 AI"
+                title="F2 或 Alt+B 一键切换最高人民法院公报并暂停 AI"
               >
-                📊 老板键
+                ⚖️ 老板键
               </button>
+              {gameState.turn > 0 && gameState.phase === 'playing' && (
+                <button
+                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : ''}`}
+                  onClick={handleToggleSelfBot}
+                  title="仅托管你自己的角色，对手会看到「🤖 正在托管中」，取消后自动弹出托管战报"
+                >
+                  {gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '✋ 取消托管' : '🤖 托管自己'}
+                </button>
+              )}
               {netRole !== 'solo' && (
                 <button
                   className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
                   onClick={handleToggleAutoBotOnAway}
-                  title="开启后若你关页面或断线，系统会自动启用 AI 代打；联回后立即交还并弹出战局总结"
+                  title="开启后若你关页面或断线，系统会自动为你开启托管；联回后自动交还并弹出战报"
                 >
-                  {autoBotOnAway ? '🤖 离席托管开' : '🤖 离席托管关'}
+                  {autoBotOnAway ? '📡 断线托管开' : '📡 断线托管关'}
                 </button>
               )}
               <button
@@ -1826,6 +1865,15 @@ export const App: React.FC = () => {
           </header>
 
           {reconnectBanner && <div className="reconnect-banner">{reconnectBanner}</div>}
+
+          {gameState.phase === 'playing' && gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged && (
+            <div className="my-managed-banner">
+              <span>🤖 你当前正在【AI 托管中】，其他玩家可以看到你的托管状态</span>
+              <button className="btn btn-sm btn-gold" onClick={handleToggleSelfBot}>
+                ✋ 取消托管（恢复手操）
+              </button>
+            </div>
+          )}
 
           {/* Mid-game disconnect banner on Host */}
           {netRole === 'host' && disconnectedSeats.length > 0 && (

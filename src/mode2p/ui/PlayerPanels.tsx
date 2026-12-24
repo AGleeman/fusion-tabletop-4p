@@ -140,7 +140,11 @@ export const PlayerPanels: React.FC<Props> = ({
                 <span className="opp-dot" />
                 <strong>{seatLabel}</strong>
                 {state.enableGenerals && <span className="opp-gen">{gen.name}</span>}
-                {p.isBot && <span className="bot-tag">AI</span>}
+                {p.isBot && p.isManaged ? (
+                  <span className="managed-tag">🤖 正在托管中</span>
+                ) : (
+                  p.isBot && <span className="bot-tag">AI</span>
+                )}
                 {isCurrent && <span className="turn-now-badge">▶ 当前回合</span>}
               </div>
               <div className="opp-hp">
@@ -199,6 +203,16 @@ export const PlayerPanels: React.FC<Props> = ({
                 </div>
               </span>
             ))
+          )}
+          {p.huTiles && p.huTiles.length > 0 && (
+            <span className="opp-meld-set opp-hu-tiles" title="已公开展示的胡牌">
+              <span className="opp-meld-tag hu-tag">胡牌</span>
+              {p.huTiles.map((ht, hi) => (
+                <span key={ht.id || hi} className={`opp-meld-mini suit-${ht.suit} hu-shown`}>
+                  {ht.value}{SUIT_LABEL[ht.suit]}
+                </span>
+              ))}
+            </span>
           )}
           {p.mahjongMelds.map((m, idx) => {
             const label = m.type === 'peng' ? '碰' : m.type === 'an_gang' ? '暗杠' : m.type === 'bu_gang' ? '补杠' : '明杠';

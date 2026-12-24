@@ -3543,6 +3543,267 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
   cursor: not-allowed;
   border-style: dashed;
 }
+
+/* ===== Active Self-Managed Hosting & Exposed Hu Tiles ===== */
+.managed-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.28);
+  border: 1px solid #f59e0b;
+  color: #fef08a;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.my-managed-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: rgba(180, 83, 9, 0.34);
+  border-bottom: 1.5px solid #f59e0b;
+  color: #fef3c7;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.opp-hu-tiles {
+  border-color: rgba(250, 204, 21, 0.72) !important;
+  background: rgba(180, 83, 9, 0.24) !important;
+}
+.hu-tag {
+  background: #b91c1c !important;
+  color: #fef3c7 !important;
+}
+.hu-shown {
+  font-weight: 800;
+  border: 1px solid #facc15;
+}
+
+/* ===== Supreme People's Court Gazette Boss Key Overlay ===== */
+.spc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow-y: auto;
+  background: #f3f4f6;
+  color: #1f2937;
+  font-family: "SimSun", "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
+}
+.spc-masthead {
+  background: linear-gradient(180deg, #991b1b 0%, #7f1d1d 100%);
+  color: #fff;
+  border-bottom: 3px solid #d4af37;
+  padding: 16px 20px;
+}
+.spc-masthead-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.spc-title {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+.spc-subtitle {
+  font-size: 11.5px;
+  letter-spacing: 0.5px;
+  color: #fde68a;
+  margin-top: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.spc-swap-btn {
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(253, 230, 138, 0.7);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.spc-swap-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.spc-nav {
+  background: #ffffff;
+  border-bottom: 1px solid #d1d5db;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.spc-nav-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  gap: 24px;
+  padding: 10px 20px;
+  font-size: 13px;
+  color: #4b5563;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.spc-nav-inner .active {
+  color: #991b1b;
+  font-weight: 700;
+  border-bottom: 2px solid #991b1b;
+  padding-bottom: 2px;
+}
+.spc-layout {
+  max-width: 1120px;
+  margin: 18px auto 60px;
+  padding: 0 16px;
+  display: grid;
+  grid-template-columns: 1fr 290px;
+  gap: 18px;
+  align-items: start;
+}
+.spc-paper {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  padding: 28px 34px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  line-height: 1.9;
+}
+.spc-breadcrumb {
+  font-size: 12px;
+  color: #6b7280;
+  margin-bottom: 12px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.spc-case-title {
+  margin: 0 0 12px;
+  font-size: 22px;
+  color: #111827;
+  line-height: 1.45;
+  text-align: center;
+  font-family: "SimHei", "Songti SC", "Microsoft YaHei", serif;
+}
+.spc-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  font-size: 12.5px;
+  color: #4b5563;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e5e7eb;
+  margin-bottom: 16px;
+}
+.spc-summary-box {
+  background: #faf7f0;
+  border-left: 4px solid #991b1b;
+  padding: 12px 16px;
+  font-size: 15px;
+  color: #1f2937;
+  margin-bottom: 18px;
+}
+.spc-section {
+  margin-bottom: 18px;
+}
+.spc-section h2 {
+  font-size: 16px;
+  color: #111827;
+  margin: 0 0 8px;
+  border-bottom: 1px dashed #e5e7eb;
+  padding-bottom: 4px;
+}
+.spc-section p {
+  margin: 0 0 10px;
+  font-size: 15px;
+  text-indent: 2em;
+  color: #1f2937;
+}
+.spc-laws h3 {
+  font-size: 14px;
+  color: #7f1d1d;
+  margin: 0 0 6px;
+}
+.spc-laws ul {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 13.5px;
+  color: #374151;
+}
+.spc-sidebar {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  padding: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.spc-side-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #7f1d1d;
+  border-bottom: 2px solid #991b1b;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+}
+.spc-side-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.spc-side-list button {
+  width: 100%;
+  text-align: left;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  padding: 8px;
+  cursor: pointer;
+  color: #374151;
+}
+.spc-side-list button:hover {
+  border-color: #991b1b;
+}
+.spc-side-list button.active {
+  background: #fef2f2;
+  border-color: #991b1b;
+  color: #7f1d1d;
+}
+.spc-side-issue {
+  font-size: 11px;
+  color: #6b7280;
+  margin-bottom: 2px;
+}
+.spc-side-name {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.spc-return-btn {
+  position: fixed;
+  right: 14px;
+  bottom: 12px;
+  padding: 5px 10px;
+  font-size: 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #6b7280;
+  cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+@media (max-width: 820px) {
+  .spc-layout {
+    grid-template-columns: 1fr;
+  }
+  .spc-paper {
+    padding: 18px 16px;
+  }
+  .spc-title {
+    font-size: 20px;
+    letter-spacing: 1px;
+  }
+}
 @media (max-width: 640px) {
   .recap-summary-grid {
     grid-template-columns: 1fr;

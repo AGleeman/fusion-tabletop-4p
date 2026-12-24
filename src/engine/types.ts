@@ -217,6 +217,7 @@ export interface PlayerState {
   team: Team;
   name: string;
   isBot: boolean;
+  isManaged?: boolean; // 真人玩家主动开启托管中（区分永久 AI）
   eliminated: boolean;
   flagRevealed: boolean;
   generalId: GeneralId;
@@ -233,6 +234,7 @@ export interface PlayerState {
   mahjongHand: MahjongTile[];
   mahjongMelds: MahjongMeld[];
   mahjongRiver: MahjongTile[];
+  huTiles?: MahjongTile[]; // 已胡并公开展示给其他玩家的胡牌
   lastDrawnMahjongTileId?: string | null;
   dingque: MahjongSuit;
   hasHu: boolean;

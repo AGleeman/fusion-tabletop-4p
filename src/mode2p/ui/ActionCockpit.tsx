@@ -1109,7 +1109,7 @@ export const ActionCockpit: React.FC<Props> = ({
               className="btn btn-sm btn-danger"
               onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'zimo_hu' })}
             >
-              自摸胡！🚀发射{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹
+              自摸胡！（打出胡牌并展示再摸1张 · 🚀{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹）
             </button>
           )}
         </div>
@@ -2017,6 +2017,11 @@ export const ActionCockpit: React.FC<Props> = ({
                 <span className="dq-tag">72张·无定缺</span>
               )}
               {me.huCount > 0 && <span className="hu-badge">已胡×{me.huCount} ({me.totalFan}番)</span>}
+              {me.huTiles && me.huTiles.length > 0 && (
+                <span className="hu-badge" title="已打出并公开展示给对手的胡牌">
+                  已亮胡牌：{me.huTiles.map(formatTile).join(' ')}
+                </span>
+              )}
               {tingList.length > 0 && (
                 <span className="ting-chip">
                   听牌：{tingList.slice(0, 6).map(formatTileKey).join(' ')}
@@ -2026,12 +2031,12 @@ export const ActionCockpit: React.FC<Props> = ({
             </div>
 
             <div className="hand-actions">
-              {isMyMainTurn && selfMj.canZimoHu && (
+              {(isMyMainTurn || isMyEndMahjong) && selfMj.canZimoHu && (
                 <button
                   className="btn btn-sm btn-danger"
                   onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'zimo_hu' })}
                 >
-                  自摸胡！🚀发射{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹 ({selfMj.huResult.fan}番)
+                  自摸胡！（亮出胡牌 · 🚀{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹 · {selfMj.huResult.fan}番）
                 </button>
               )}
               {isMyMainTurn &&

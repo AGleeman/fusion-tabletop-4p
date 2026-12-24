@@ -213,6 +213,7 @@ export interface PlayerState {
   team: Team;
   name: string;
   isBot: boolean;
+  isManaged?: boolean;
   eliminated: boolean;
   flagRevealed: boolean;
   generalId: GeneralId;
@@ -229,6 +230,7 @@ export interface PlayerState {
   mahjongHand: MahjongTile[];
   mahjongMelds: MahjongMeld[];
   mahjongRiver: MahjongTile[];
+  huTiles?: MahjongTile[];
   lastDrawnMahjongTileId?: string | null;
   dingque: MahjongSuit | null;
   hasHu: boolean;
