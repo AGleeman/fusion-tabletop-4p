@@ -11,6 +11,7 @@ import {
   canAttackWithChess,
   canBonusAttackWithChess,
   getRemainingChessMoves,
+  getScoutEligibleNodeIds,
 } from '../engine/gameEngine';
 import { BattleEffectOverlay } from './BattleEffectOverlay';
 
@@ -69,6 +70,13 @@ export const LuzhanqiBoard: React.FC<Props> = ({
     state.pendingPrompt?.kind === 'PICK_OUTSIDE_PIECE' && state.pendingPrompt.pickerSeat === mySeat;
   const isReviveNodeMode =
     state.pendingPrompt?.kind === 'REVIVE_NODE_PICK' && state.pendingPrompt.pickerSeat === mySeat;
+  const isScoutMode =
+    state.pendingPrompt?.kind === 'SCOUT_PIECE_PICK' && state.pendingPrompt.pickerSeat === mySeat;
+
+  const scoutTargets = useMemo(() => {
+    if (isScoutMode) return new Set(getScoutEligibleNodeIds(state.board, mySeat));
+    return new Set<string>();
+  }, [isScoutMode, state.board, mySeat]);
 
   const reviveTargets = useMemo(() => {
     if (isReviveNodeMode && state.pendingPrompt?.kind === 'REVIVE_NODE_PICK') {
@@ -134,7 +142,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
   const riverY = (coordY(5) + coordY(6)) / 2;
 
   return (
-    <div className={`board-wrap board-2p-wrap ${isMissileMode || isPickOutsideMode || isReviveNodeMode || hasTrickHighlights ? 'missile-cursor' : ''}`}>
+    <div className={`board-wrap board-2p-wrap ${isMissileMode || isPickOutsideMode || isReviveNodeMode || isScoutMode || hasTrickHighlights ? 'missile-cursor' : ''}`}>
       <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} className="lzq-svg lzq-svg-2p">
         <rect
           x={0}
@@ -217,6 +225,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
           const isLegal = legalMoves.has(node.id);
           const isMissileTgt = missileTargets.has(node.id);
           const isReviveTgt = reviveTargets.has(node.id);
+          const isScoutTgt = scoutTargets.has(node.id);
           const isTrickTgt = Boolean(targetHighlightIds?.has(node.id));
           const isTrickSrc = targetSourceNodeId === node.id;
           const isLastCombat = state.lastCombatNodeId === node.id;
@@ -229,7 +238,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
               key={node.id}
               transform={`translate(${x}, ${y})`}
               onClick={() => onNodeClick(node.id)}
-              style={{ cursor: piece || isLegal || isMissileTgt || isReviveTgt || isTrickTgt ? 'pointer' : 'default' }}
+              style={{ cursor: piece || isLegal || isMissileTgt || isReviveTgt || isScoutTgt || isTrickTgt ? 'pointer' : 'default' }}
             >
               {node.kind === 'camp' && (
                 <circle r={17} fill={officeMode ? '#e2e8f0' : '#f3e7ce'} stroke={officeMode ? '#94a3b8' : '#a83228'} strokeWidth={2.2} />
@@ -306,6 +315,25 @@ export const LuzhanqiBoard: React.FC<Props> = ({
               {(isMissileTgt || isTrickTgt) && (
                 <g pointerEvents="none">
                   <rect x={-27} y={-17} width={54} height={34} rx={6} fill="none" stroke="#ef4444" strokeWidth={1.8} strokeDasharray="4 3" />
+                </g>
+              )}
+              {isScoutTgt && (
+                <g pointerEvents="none">
+                  <rect
+                    x={-27}
+                    y={-17}
+                    width={54}
+                    height={34}
+                    rx={6}
+                    fill="rgba(20,184,166,0.2)"
+                    stroke="#14b8a6"
+                    strokeWidth={2.5}
+                    strokeDasharray="4 2"
+                    className={!officeMode ? 'pulse-target' : undefined}
+                  />
+                  <text y={-19} textAnchor="middle" fontSize={11}>
+                    {officeMode ? '查' : '🔍'}
+                  </text>
                 </g>
               )}
               {isTrickSrc && (

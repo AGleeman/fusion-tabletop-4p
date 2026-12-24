@@ -2467,3 +2467,341 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
   min-width: 168px;
 }
 .office-mode .cpg-label { color: #334155; }
+
+/* ===== Animated Visual Card-Selection Modals (五谷丰登 / 顺手牵羊 / 过河拆桥 / 火攻 / 寒冰剑 / 反馈 / 突袭) ===== */
+@keyframes cardFlipDeal {
+  0% {
+    opacity: 0;
+    transform: perspective(600px) rotateY(-85deg) translateY(14px) scale(0.88);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(600px) rotateY(8deg) translateY(-2px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(600px) rotateY(0deg) translateY(0) scale(1);
+  }
+}
+
+@keyframes cardBackFanIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.82) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+.wugu-pick-modal,
+.trick-pick-modal,
+.huogong-show-modal,
+.tuxi-pick-modal {
+  max-width: 680px;
+  width: 94vw;
+  max-height: 86dvh;
+  overflow-y: auto;
+  border: 1.5px solid #d4af37;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(212, 175, 55, 0.25);
+}
+
+.modal-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+.modal-pill.active {
+  background: rgba(234, 179, 8, 0.24);
+  border-color: #eab308;
+  color: #fef08a;
+}
+
+.wugu-queue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.wugu-q-pill {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #cbd5e1;
+}
+.wugu-q-pill.now {
+  background: rgba(234, 179, 8, 0.28);
+  border-color: #facc15;
+  color: #fef08a;
+  font-weight: 700;
+}
+
+.wugu-card-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 4px;
+}
+.wugu-deal-slot {
+  opacity: 0;
+  animation: cardFlipDeal 460ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  transition: transform 160ms ease;
+}
+.wugu-deal-slot:hover {
+  transform: translateY(-6px) scale(1.04);
+}
+
+.wugu-taken-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(212, 175, 55, 0.3);
+}
+.wugu-taken-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #d1fae5;
+}
+
+.zone-section {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(212, 175, 55, 0.24);
+}
+.zone-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 8px;
+}
+
+.facedown-pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.facedown-pick-row.sm {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.facedown-pick-card {
+  width: 66px;
+  height: 94px;
+  border-radius: 8px;
+  border: 2px solid #d4af37;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(250, 204, 21, 0.24), transparent 62%),
+    repeating-linear-gradient(45deg, #5b1d17, #5b1d17 6px, #471510 6px, #471510 12px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 0 0 3px rgba(212, 175, 55, 0.32);
+  color: #fde68a;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  opacity: 0;
+  animation: cardBackFanIn 320ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.facedown-pick-card:hover {
+  transform: translateY(-8px) scale(1.06);
+  border-color: #fef08a;
+  box-shadow: 0 10px 22px rgba(250, 204, 21, 0.38), inset 0 0 0 3px rgba(254, 240, 138, 0.5);
+}
+.facedown-pick-card.sm {
+  width: 48px;
+  height: 68px;
+  border-radius: 6px;
+}
+.facedown-pick-card.picked {
+  transform: translateY(-6px) scale(1.05);
+  border-color: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.5), 0 8px 16px rgba(0, 0, 0, 0.45);
+}
+.fd-seal {
+  font-size: 20px;
+  font-weight: 800;
+  font-family: "STKaiti", "KaiTi", "Songti SC", serif;
+  line-height: 1;
+}
+.facedown-pick-card.sm .fd-seal {
+  font-size: 16px;
+}
+.fd-idx {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.9;
+  background: rgba(0, 0, 0, 0.38);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+.zone-card-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+.zone-card-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  animation: cardFlipDeal 400ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  transition: transform 160ms ease;
+}
+.zone-card-slot:hover {
+  transform: translateY(-6px) scale(1.04);
+}
+.zone-card-label {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(212, 175, 55, 0.22);
+  border: 1px solid rgba(212, 175, 55, 0.5);
+  color: #fef3c7;
+}
+
+.huogong-reveal-visual {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.huogong-shown-card {
+  flex-shrink: 0;
+  transform: scale(0.86);
+  transform-origin: left center;
+}
+
+.tuxi-targets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0;
+}
+.tuxi-target-row {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.tuxi-target-row.has-pick {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.1);
+}
+.tuxi-target-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.zone-count {
+  font-size: 11px;
+  opacity: 0.78;
+}
+.tuxi-picked-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.22);
+  border: 1px solid #34d399;
+  color: #a7f3d0;
+}
+.modal-footer-actions {
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+
+/* ===== Office Mode Static Monochrome Overrides for New Selection Modals ===== */
+.office-mode .wugu-pick-modal,
+.office-mode .trick-pick-modal,
+.office-mode .huogong-show-modal,
+.office-mode .tuxi-pick-modal {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #94a3b8;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+}
+.office-mode .wugu-deal-slot,
+.office-mode .zone-card-slot,
+.office-mode .facedown-pick-card {
+  opacity: 1 !important;
+  animation: none !important;
+  transform: none !important;
+}
+.office-mode .wugu-deal-slot:hover,
+.office-mode .zone-card-slot:hover,
+.office-mode .facedown-pick-card:hover {
+  transform: none !important;
+  box-shadow: none !important;
+}
+.office-mode .facedown-pick-card {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  box-shadow: none;
+  color: #334155;
+}
+.office-mode .facedown-pick-card.picked {
+  border-color: #0f172a;
+  background: #cbd5e1;
+}
+.office-mode .zone-section,
+.office-mode .tuxi-target-row {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+.office-mode .zone-section-title,
+.office-mode .modal-pill,
+.office-mode .zone-card-label,
+.office-mode .wugu-q-pill,
+.office-mode .wugu-taken-pill,
+.office-mode .tuxi-picked-badge {
+  color: #0f172a;
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+@media (max-width: 640px) {
+  .wugu-pick-modal,
+  .trick-pick-modal,
+  .huogong-show-modal,
+  .tuxi-pick-modal {
+    padding: 12px;
+    max-width: 96vw;
+  }
+  .facedown-pick-card {
+    width: 54px;
+    height: 76px;
+  }
+  .wugu-card-grid,
+  .zone-card-grid {
+    gap: 8px;
+  }
+  .huogong-shown-card {
+    transform: scale(0.76);
+  }
+}

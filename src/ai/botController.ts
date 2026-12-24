@@ -14,6 +14,7 @@ import {
   getFlagRescueOptions,
   getRemainingChessMoves,
   getRevivablePieceKinds,
+  getScoutEligibleNodeIds,
   hasAnyEmptyLegalMove,
   hasZhangbaSha,
   isCardUsableAsSha,
@@ -199,6 +200,19 @@ export function computeBotAction(state: GameState): GameAction | null {
       return null;
     }
 
+    if (prompt.kind === 'HUOGONG_SHOW') {
+      const victim = state.players[prompt.targetSeat];
+      if (victim.mainHand.length === 0) return null;
+      return { type: 'SHOW_HUOGONG_CARD', seat: prompt.targetSeat, cardId: victim.mainHand[0].id };
+    }
+
+    if (prompt.kind === 'SCOUT_PIECE_PICK') {
+      const cands = getScoutEligibleNodeIds(state.board, prompt.pickerSeat);
+      if (cands.length === 0) return null;
+      const bestId = cands.sort((a, b) => (TOPOLOGY.nodes[b].lr ?? 0) - (TOPOLOGY.nodes[a].lr ?? 0))[0];
+      return { type: 'PICK_SCOUT_PIECE', seat: prompt.pickerSeat, targetNodeId: bestId };
+    }
+
     if (prompt.kind === 'HUOGONG_DISCARD') {
       const caster = state.players[prompt.casterSeat];
       const match = caster.mainHand.find((c) =>
@@ -221,6 +235,11 @@ export function computeBotAction(state: GameState): GameAction | null {
 
     if (prompt.kind === 'TRICK_ZONE_PICK') {
       const target = state.players[prompt.targetSeat];
+      if (prompt.handOnly) {
+        return target.mainHand.length > 0
+          ? { type: 'PICK_TRICK_ZONE', seat: prompt.casterSeat, zone: 'hand', handIndex: 0 }
+          : null;
+      }
       if (!isEnemy(prompt.casterSeat, prompt.targetSeat) && target.delayTricks.length > 0) {
         return { type: 'PICK_TRICK_ZONE', seat: prompt.casterSeat, zone: 'delay', delayCardId: target.delayTricks[0].id };
       }

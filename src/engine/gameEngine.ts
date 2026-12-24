@@ -619,9 +619,17 @@ function handlePieceKilled(state: GameState, owner: Seat, kind: PieceKind, kille
       } else if (p.generalId === 'simayi' && killerSeat !== undefined && killerSeat !== owner) {
         const src = state.players[killerSeat];
         if (src.mainHand.length > 0) {
-          const stolen = src.mainHand.splice(Math.floor(randNext(state) * src.mainHand.length), 1)[0];
-          p.mainHand.push(stolen);
-          addLog(state, 'general', `👑 ${SEAT_SHORT[owner]}军·司马懿【反馈】夺得 ${SEAT_SHORT[killerSeat]}军 1 张牌`);
+          if (!p.isBot && !state.pendingPrompt && src.mainHand.length > 1) {
+            state.pendingPrompt = {
+              kind: 'TRICK_ZONE_PICK',
+              casterSeat: owner,
+              targetSeat: killerSeat,
+              trickName: '反馈',
+              handOnly: true,
+            };
+          } else {
+            applyTrickZonePick(state, owner, killerSeat, '反馈', 'hand', undefined, false, src.mainHand.length === 1 ? 0 : undefined);
+          }
         }
       }
     }
@@ -1020,12 +1028,20 @@ function executeInPlaceChessClash(
       p.extraBasicBonus += 1;
       addLog(state, 'chess', `🏅 斩杀敌方${PIECE_META[defender.kind].label}！获得 +1 额外基本牌！`);
     }
-    if (p.equipment.weapon?.name === '寒冰剑' && defPlayer.mainHand.length > 0 && state.phase !== 'ended') {
-      const drop = defPlayer.mainHand.splice(Math.floor(randNext(state) * defPlayer.mainHand.length), 1)[0];
-      state.mainDiscard.push(drop);
-      addLog(state, 'sgs', `❄ 寒冰剑缴获：弃置 ${SEAT_SHORT[defender.owner]}军 1 张主牌！`);
-    }
     triggerQilinBow(state, atkSeat, defender.owner);
+    if (p.equipment.weapon?.name === '寒冰剑' && defPlayer.mainHand.length > 0 && state.phase !== 'ended') {
+      if (!p.isBot && !state.pendingPrompt && defPlayer.mainHand.length > 1) {
+        state.pendingPrompt = {
+          kind: 'TRICK_ZONE_PICK',
+          casterSeat: atkSeat,
+          targetSeat: defender.owner,
+          trickName: '寒冰剑',
+          handOnly: true,
+        };
+      } else {
+        applyTrickZonePick(state, atkSeat, defender.owner, '寒冰剑', 'hand', undefined, false, defPlayer.mainHand.length === 1 ? 0 : undefined);
+      }
+    }
   } else if (outcome.result === 'defender_wins') {
     state.board[atkNodeId] = null;
     handlePieceKilled(state, atkSeat, attacker.kind, defender.owner);
@@ -1037,16 +1053,21 @@ function executeInPlaceChessClash(
   }
 }
 
-function revealRandomEnemyPiece(state: GameState, seat: Seat, targetSeat?: Seat): boolean {
+export function getScoutEligibleNodeIds(board: GameState['board'], pickerSeat: Seat, targetSeat?: Seat): string[] {
   const candidates: string[] = [];
-  for (const [id, piece] of Object.entries(state.board)) {
+  for (const [id, piece] of Object.entries(board)) {
     if (!piece || piece.revealed) continue;
     if (targetSeat !== undefined) {
       if (piece.owner === targetSeat && piece.kind !== 'flag') candidates.push(id);
-    } else if (isEnemy(seat, piece.owner) && piece.kind !== 'flag') {
+    } else if (isEnemy(pickerSeat, piece.owner) && piece.kind !== 'flag') {
       candidates.push(id);
     }
   }
+  return candidates;
+}
+
+function revealRandomEnemyPiece(state: GameState, seat: Seat, targetSeat?: Seat): boolean {
+  const candidates = getScoutEligibleNodeIds(state.board, seat, targetSeat);
   if (candidates.length === 0) return false;
   const pickId = candidates[Math.floor(randNext(state) * candidates.length)];
   const piece = state.board[pickId]!;
@@ -1551,20 +1572,33 @@ function applyTrickZonePick(
   state: GameState,
   casterSeat: Seat,
   targetSeat: Seat,
-  trickName: '过河拆桥' | '顺手牵羊',
+  trickName: '过河拆桥' | '顺手牵羊' | '寒冰剑' | '反馈',
   zone: TrickZoneKind,
   delayCardId?: string,
-  reversed = false
+  reversed = false,
+  handIndex?: number
 ): void {
   const caster = state.players[casterSeat];
   const victim = state.players[targetSeat];
   const revTag = reversed ? '（UNO反转！）' : '';
 
   if (zone === 'hand' && victim.mainHand.length > 0) {
-    const picked = victim.mainHand.splice(Math.floor(randNext(state) * victim.mainHand.length), 1)[0];
+    const idx =
+      handIndex !== undefined && handIndex >= 0 && handIndex < victim.mainHand.length
+        ? handIndex
+        : Math.floor(randNext(state) * victim.mainHand.length);
+    const picked = victim.mainHand.splice(idx, 1)[0];
+    syncUnoCalledFlag(victim);
     if (trickName === '过河拆桥') {
       state.mainDiscard.push(picked);
       addLog(state, 'sgs', `${SEAT_SHORT[casterSeat]}军【过河拆桥】弃置 ${SEAT_SHORT[targetSeat]}军 1 张手牌${revTag}`);
+    } else if (trickName === '寒冰剑') {
+      state.mainDiscard.push(picked);
+      addLog(state, 'sgs', `❄ 寒冰剑缴获：弃置 ${SEAT_SHORT[targetSeat]}军 1 张主牌！`);
+    } else if (trickName === '反馈') {
+      caster.mainHand.push(picked);
+      syncUnoCalledFlag(caster);
+      addLog(state, 'general', `👑 ${SEAT_SHORT[casterSeat]}军·司马懿【反馈】夺得 ${SEAT_SHORT[targetSeat]}军 1 张牌`);
     } else {
       caster.mainHand.push(picked);
       syncUnoCalledFlag(caster);
@@ -1684,7 +1718,22 @@ function executeSingleTargetTrick(
       addLog(state, 'sgs', `🔥 【火攻】${SEAT_SHORT[victimSeat]}军${!victimNodeId ? '无前线营外非旗棋子（后两排受保护）' : '无手牌可展示'}，锦囊落空！`);
       return;
     }
-    const shownCard = victim.mainHand[Math.floor(randNext(state) * victim.mainHand.length)];
+    if (!victim.isBot && victim.mainHand.length > 1) {
+      addLog(
+        state,
+        'sgs',
+        `🔥 ${SEAT_SHORT[casterSeat]}军选定 ${SEAT_SHORT[victimSeat]}军 1 枚营外棋子发动【火攻】${reversed ? '（UNO反转反弹！）' : ''}，等待对方自选 1 张手牌展示！`
+      );
+      state.pendingPrompt = {
+        kind: 'HUOGONG_SHOW',
+        casterSeat,
+        targetSeat: victimSeat,
+        targetNodeId: victimNodeId,
+        reversed,
+      };
+      return;
+    }
+    const shownCard = victim.mainHand[victim.mainHand.length === 1 ? 0 : Math.floor(randNext(state) * victim.mainHand.length)];
     addLog(
       state,
       'sgs',
@@ -1710,7 +1759,7 @@ function executeSingleTargetTrick(
       applyTrickZonePick(state, casterSeat, victimSeat, card.name, opts.targetZone, opts.delayCardId, reversed);
       return;
     }
-    if (!caster.isBot && zoneCount > 1) {
+    if (!caster.isBot) {
       state.pendingPrompt = {
         kind: 'TRICK_ZONE_PICK',
         casterSeat,
@@ -1814,12 +1863,30 @@ function resolveWinningDdzChain(state: GameState, chain: DdzChainState): void {
     `🏆 斗地主【${combo.label}】全场无人能接！${SEAT_SHORT[winner]}军默认获得【+1 额外军棋移动】与【+1 斗地主叠层】（当前 ×${state.players[winner].extraBasicBonus}，可当 杀 / 闪 / 桃 / 酒 或麻将摸切）！`
   );
 
-  if (combo.type === 'pair') {
-    revealRandomEnemyPiece(state, winner);
-  } else if (combo.type === 'pair_straight') {
-    revealRandomEnemyPiece(state, winner);
-    revealRandomEnemyPiece(state, winner);
-    addLog(state, 'ddz', `🔭 【连对双翼侦察】${SEAT_SHORT[winner]}军连揭敌方 2 枚暗棋！`);
+  if (combo.type === 'pair' || combo.type === 'pair_straight') {
+    const scoutCount = combo.type === 'pair_straight' ? 2 : 1;
+    const candidates = getScoutEligibleNodeIds(state.board, winner);
+    if (!state.players[winner].isBot && candidates.length > 0) {
+      const rem = Math.min(scoutCount, candidates.length);
+      state.pendingPrompt = {
+        kind: 'SCOUT_PIECE_PICK',
+        pickerSeat: winner,
+        remainingCount: rem,
+        reason: combo.label,
+      };
+      addLog(
+        state,
+        'ddz',
+        `🔍 ${SEAT_SHORT[winner]}军触发【${combo.label}】侦察，请点击棋盘上 ${rem} 枚敌方暗棋翻开查看！`
+      );
+      return;
+    }
+    for (let i = 0; i < scoutCount; i++) {
+      revealRandomEnemyPiece(state, winner);
+    }
+    if (combo.type === 'pair_straight') {
+      addLog(state, 'ddz', `🔭 【连对双翼侦察】${SEAT_SHORT[winner]}军连揭敌方 2 枚暗棋！`);
+    }
   } else if (combo.type === 'triple' || combo.type === 'triple_one' || combo.type === 'triple_pair') {
     if (getPickEligibleNodes(state, winner, 'any_enemy').length > 0) {
       startOrQueueOutsidePicks(state, [
@@ -1924,6 +1991,7 @@ function executeGroupOrSelfTrick(state: GameState, sourceSeat: Seat, card: SgsCa
         cards: revealed,
         queue,
         sourceSeat: p.seat,
+        takenLog: [],
       };
     }
     return;
@@ -2215,12 +2283,6 @@ function executeChessCombat(
       p.extraBasicBonus += 1;
       addLog(state, 'chess', `🏅 斩杀敌方${PIECE_META[defKind].label}！士气大振，获得 +1 额外基本牌！`);
     }
-    // Item 12: 寒冰剑 discards 1 random main card from defender
-    if (p.equipment.weapon?.name === '寒冰剑' && defPlayer.mainHand.length > 0 && state.phase !== 'ended') {
-      const drop = defPlayer.mainHand.splice(Math.floor(randNext(state) * defPlayer.mainHand.length), 1)[0];
-      state.mainDiscard.push(drop);
-      addLog(state, 'sgs', `❄ 寒冰剑缴获：弃置 ${SEAT_SHORT[defOwner]}军 1 张主牌！`);
-    }
     // Queue element bonus picks (藤甲引燃 / 铁索连环传导) BEFORE 麒麟弓 so Qilin auto-discards cleanly instead of overwriting pendingPrompt
     if (state.phase !== 'ended' && element && !state.players[defOwner].eliminated) {
       const elemPicks: OutsidePickItem[] = [];
@@ -2244,6 +2306,20 @@ function executeChessCombat(
     }
     // 麒麟弓: discard defender's equipped horse on hit!
     triggerQilinBow(state, attackerSeat, defOwner);
+    // Item 12: 寒冰剑 discards 1 main card from defender (player-chosen when no prompt is active!)
+    if (p.equipment.weapon?.name === '寒冰剑' && defPlayer.mainHand.length > 0 && state.phase !== 'ended') {
+      if (!p.isBot && !state.pendingPrompt && defPlayer.mainHand.length > 1) {
+        state.pendingPrompt = {
+          kind: 'TRICK_ZONE_PICK',
+          casterSeat: attackerSeat,
+          targetSeat: defOwner,
+          trickName: '寒冰剑',
+          handOnly: true,
+        };
+      } else {
+        applyTrickZonePick(state, attackerSeat, defOwner, '寒冰剑', 'hand', undefined, false, defPlayer.mainHand.length === 1 ? 0 : undefined);
+      }
+    }
   } else if (outcome.result === 'defender_wins') {
     state.board[toId] = defender;
     handlePieceKilled(state, attacker.owner, attacker.kind, defender.owner);
@@ -3354,6 +3430,28 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
+    // ----- 3a. 火攻 Defender Chooses Which Card to Show -----
+    case 'SHOW_HUOGONG_CARD': {
+      const prompt = state.pendingPrompt;
+      if (!prompt || prompt.kind !== 'HUOGONG_SHOW' || prompt.targetSeat !== action.seat) return prevState;
+      const victim = state.players[action.seat];
+      const shownCard = victim.mainHand.find((c) => c.id === action.cardId);
+      if (!shownCard) return prevState;
+      addLog(
+        state,
+        'sgs',
+        `🔥 ${SEAT_SHORT[action.seat]}军自选展示手牌 ${formatCardShort(shownCard)}！`
+      );
+      state.pendingPrompt = {
+        kind: 'HUOGONG_DISCARD',
+        casterSeat: prompt.casterSeat,
+        targetSeat: prompt.targetSeat,
+        targetNodeId: prompt.targetNodeId,
+        shownCard,
+      };
+      return state;
+    }
+
     // ----- 3b. Respond to 火攻 Discard Matching Suit -----
     case 'RESPOND_HUOGONG': {
       const prompt = state.pendingPrompt;
@@ -3415,6 +3513,28 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
+    // ----- 3b2. Dou Dizhu 对子/连对 Player-Chosen Scout -----
+    case 'PICK_SCOUT_PIECE': {
+      const prompt = state.pendingPrompt;
+      if (!prompt || prompt.kind !== 'SCOUT_PIECE_PICK' || prompt.pickerSeat !== action.seat) return prevState;
+      const eligible = getScoutEligibleNodeIds(state.board, action.seat);
+      if (!eligible.includes(action.targetNodeId)) return prevState;
+      const piece = state.board[action.targetNodeId]!;
+      piece.revealed = true;
+      addLog(
+        state,
+        'ddz',
+        `🔍 侦察成功！${SEAT_SHORT[action.seat]}军翻开 ${SEAT_SHORT[piece.owner]}军暗棋【${PIECE_META[piece.kind].label}】！`
+      );
+      const rem = prompt.remainingCount - 1;
+      if (rem <= 0 || getScoutEligibleNodeIds(state.board, action.seat).length === 0) {
+        state.pendingPrompt = null;
+      } else {
+        state.pendingPrompt = { ...prompt, remainingCount: rem };
+      }
+      return state;
+    }
+
     // ----- 3c. 五谷丰登 Face-Up Card Pick -----
     case 'PICK_WUGU_CARD': {
       const prompt = state.pendingPrompt;
@@ -3424,21 +3544,24 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const [picked] = prompt.cards.splice(idx, 1);
       state.players[action.seat].mainHand.push(picked);
       syncUnoCalledFlag(state.players[action.seat]);
-      addLog(state, 'sgs', `🌾 ${SEAT_SHORT[action.seat]}军从【五谷丰登】挑选了 ${formatCardShort(picked)}`);
+      const cardLabel = formatCardShort(picked);
+      addLog(state, 'sgs', `🌾 ${SEAT_SHORT[action.seat]}军从【五谷丰登】挑选了 ${cardLabel}`);
+      const nextLog = [...(prompt.takenLog ?? []), { seat: action.seat, label: cardLabel }];
       const nextQueue = prompt.queue.slice(1).filter((s) => !state.players[s].eliminated);
       if (nextQueue.length === 0 || prompt.cards.length === 0) {
         if (prompt.cards.length > 0) state.mainDiscard.push(...prompt.cards);
         state.pendingPrompt = null;
       } else {
-        state.pendingPrompt = { ...prompt, queue: nextQueue };
+        state.pendingPrompt = { ...prompt, queue: nextQueue, takenLog: nextLog };
       }
       return state;
     }
 
-    // ----- 3d. 过河拆桥 / 顺手牵羊 Zone Pick -----
+    // ----- 3d. 过河拆桥 / 顺手牵羊 / 寒冰剑 / 反馈 Zone Pick -----
     case 'PICK_TRICK_ZONE': {
       const prompt = state.pendingPrompt;
       if (!prompt || prompt.kind !== 'TRICK_ZONE_PICK' || prompt.casterSeat !== action.seat) return prevState;
+      if (prompt.handOnly && action.zone !== 'hand') return prevState;
       state.pendingPrompt = null;
       applyTrickZonePick(
         state,
@@ -3447,7 +3570,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         prompt.trickName,
         action.zone,
         action.delayCardId,
-        Boolean(prompt.reversed)
+        Boolean(prompt.reversed),
+        action.handIndex
       );
       return state;
     }
@@ -4482,7 +4606,13 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       for (const ts of uniqueTargets) {
         const tgt = state.players[ts];
         if (tgt.mainHand.length > 0) {
-          const stolen = tgt.mainHand.splice(Math.floor(randNext(state) * tgt.mainHand.length), 1)[0];
+          const reqIdx = action.handIndices?.[ts];
+          const idx =
+            reqIdx !== undefined && reqIdx >= 0 && reqIdx < tgt.mainHand.length
+              ? reqIdx
+              : Math.floor(randNext(state) * tgt.mainHand.length);
+          const stolen = tgt.mainHand.splice(idx, 1)[0];
+          syncUnoCalledFlag(tgt);
           p.mainHand.push(stolen);
           stolenLabels.push(`${SEAT_SHORT[ts]}军`);
         }

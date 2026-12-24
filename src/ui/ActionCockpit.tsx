@@ -132,7 +132,7 @@ export const ActionCockpit: React.FC<Props> = ({
   const [sortMode, setSortMode] = useState<'category' | 'rank'>('category');
   const [needColorPickerFor, setNeedColorPickerFor] = useState<string | null>(null);
   const [guanshiEquipSlots, setGuanshiEquipSlots] = useState<Array<'armor' | 'horsePlus' | 'horseMinus'>>([]);
-  const [tuxiPickedSeats, setTuxiPickedSeats] = useState<Seat[]>([]);
+  const [tuxiPickedCards, setTuxiPickedCards] = useState<Partial<Record<Seat, number>>>({});
   const [activeSkill, setActiveSkill] = useState<'longdan' | 'wusheng' | 'zhiheng' | 'rende' | 'zhangba' | 'ddz_sha' | null>(null);
   const [autoPickIdx, setAutoPickIdx] = useState(0);
   const [showJudgeToast, setShowJudgeToast] = useState(false);
@@ -151,7 +151,7 @@ export const ActionCockpit: React.FC<Props> = ({
   // Reset tuxi selections when prompt appears
   useEffect(() => {
     if (state.pendingPrompt?.kind === 'TUXI_CHOICE') {
-      setTuxiPickedSeats([]);
+      setTuxiPickedCards({});
     }
   }, [state.pendingPrompt?.kind]);
 
@@ -315,7 +315,10 @@ export const ActionCockpit: React.FC<Props> = ({
   const isMyTrickReverse = prompt?.kind === 'SGS_TRICK_REVERSE' && prompt.targetSeat === mySeat;
   const isMyMissile = prompt?.kind === 'MISSILE_TARGET' && prompt.queue[0] === mySeat;
   const isMyPickOutside = prompt?.kind === 'PICK_OUTSIDE_PIECE' && prompt.pickerSeat === mySeat;
+  const isMyScout = prompt?.kind === 'SCOUT_PIECE_PICK' && prompt.pickerSeat === mySeat;
+  const isMyHuogongShow = prompt?.kind === 'HUOGONG_SHOW' && prompt.targetSeat === mySeat;
   const isMyHuogong = prompt?.kind === 'HUOGONG_DISCARD' && prompt.casterSeat === mySeat;
+  const isWuguVisible = prompt?.kind === 'WUGU_PICK';
   const isMyWugu = prompt?.kind === 'WUGU_PICK' && prompt.queue[0] === mySeat;
   const isMyZonePick = prompt?.kind === 'TRICK_ZONE_PICK' && prompt.casterSeat === mySeat;
   const isMyGuanshi = prompt?.kind === 'GUANSHI_AXE' && prompt.attackerSeat === mySeat;
@@ -560,59 +563,100 @@ export const ActionCockpit: React.FC<Props> = ({
         );
       })()}
 
-      {/* 张辽【突袭】Draw-Phase Steal Prompt */}
-      {isMyTuxi && (
-        <div className="prompt-banner sgs tuxi-banner">
-          <div>
-            <strong>👑 张辽【突袭】（摸牌阶段）：</strong>
-            可少摸 1～{prompt.maxTargets} 张牌，从所选对手处各抽取 1 张主牌（当前已选{' '}
-            <strong>{tuxiPickedSeats.length}/{prompt.maxTargets}</strong>，将正常摸{' '}
-            <strong>{Math.max(0, 4 - tuxiPickedSeats.length)}</strong> 张）：
-          </div>
-          <div className="prompt-actions">
-            {prompt.eligibleTargets.map((es) => {
-              const ep = state.players[es];
-              const picked = tuxiPickedSeats.includes(es);
-              return (
+      {/* 张辽【突袭】Draw-Phase Animated Card-Back Steal Modal */}
+      {isMyTuxi && (() => {
+        const pickedSeats = Object.keys(tuxiPickedCards).map((k) => Number(k) as Seat);
+        const drawCount = Math.max(0, 4 - pickedSeats.length);
+        const toggleEnemyCard = (es: Seat, idx: number) => {
+          setTuxiPickedCards((prev) => {
+            if (prev[es] === idx) {
+              const next = { ...prev };
+              delete next[es];
+              return next;
+            }
+            const next = { ...prev };
+            if (!(es in next) && Object.keys(next).length >= prompt.maxTargets) {
+              const firstKey = Object.keys(next)[0];
+              if (firstKey !== undefined) delete next[Number(firstKey) as Seat];
+            }
+            next[es] = idx;
+            return next;
+          });
+        };
+        return (
+          <div className="modal-backdrop">
+            <div className="modal-card tuxi-pick-modal">
+              <div className="modal-head">
+                <h2>👑 张辽【突袭】— 自选抽取暗牌</h2>
+                <span className="modal-pill">
+                  已选 {pickedSeats.length}/{prompt.maxTargets} · 另摸 {drawCount} 张
+                </span>
+              </div>
+              <p className="dice-note">
+                点击对手手牌中的任意一张<strong>牌背</strong>即可锁定要抽取的位置（最多从 {prompt.maxTargets} 名对手各抽 1 张）：
+              </p>
+              <div className="tuxi-targets-list">
+                {prompt.eligibleTargets.map((es) => {
+                  const ep = state.players[es];
+                  const chosenIdx = tuxiPickedCards[es];
+                  return (
+                    <div key={es} className={`tuxi-target-row ${chosenIdx !== undefined ? 'has-pick' : ''}`}>
+                      <div className="tuxi-target-meta">
+                        <strong>{SEAT_SHORT[es]}军</strong>
+                        <span className="zone-count">手牌 {ep.mainHand.length}</span>
+                        {chosenIdx !== undefined && (
+                          <span className="tuxi-picked-badge">已选 #{chosenIdx + 1}</span>
+                        )}
+                      </div>
+                      <div className="facedown-pick-row sm">
+                        {ep.mainHand.map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            className={`facedown-pick-card sm ${chosenIdx === idx ? 'picked' : ''}`}
+                            style={{ animationDelay: `${idx * 40}ms` }}
+                            onClick={() => toggleEnemyCard(es, idx)}
+                            title={`抽取 ${SEAT_SHORT[es]}军第 ${idx + 1} 张手牌`}
+                          >
+                            <span className="fd-seal">{officeMode ? '牌' : '突'}</span>
+                            <span className="fd-idx">#{idx + 1}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="prompt-actions modal-footer-actions">
                 <button
-                  key={es}
-                  className={`btn btn-sm ${picked ? 'btn-primary' : ''}`}
-                  onClick={() =>
-                    setTuxiPickedSeats((prev) =>
-                      prev.includes(es)
-                        ? prev.filter((x) => x !== es)
-                        : prev.length >= prompt.maxTargets
-                          ? [...prev.slice(1), es]
-                          : [...prev, es]
-                    )
-                  }
+                  className="btn btn-sm btn-gold"
+                  disabled={pickedSeats.length === 0}
+                  onClick={() => {
+                    onDispatch({
+                      type: 'RESPOND_TUXI',
+                      seat: mySeat,
+                      targetSeats: pickedSeats,
+                      handIndices: tuxiPickedCards,
+                    });
+                    setTuxiPickedCards({});
+                  }}
                 >
-                  {picked ? '✓ ' : ''}{SEAT_SHORT[es]}军 (手牌{ep.mainHand.length})
+                  确认突袭 (偷{pickedSeats.length}·摸{drawCount})
                 </button>
-              );
-            })}
-            <button
-              className="btn btn-sm btn-gold"
-              disabled={tuxiPickedSeats.length === 0}
-              onClick={() => {
-                onDispatch({ type: 'RESPOND_TUXI', seat: mySeat, targetSeats: tuxiPickedSeats });
-                setTuxiPickedSeats([]);
-              }}
-            >
-              确认突袭 (偷{tuxiPickedSeats.length}·摸{Math.max(0, 4 - tuxiPickedSeats.length)})
-            </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => {
-                onDispatch({ type: 'RESPOND_TUXI', seat: mySeat, targetSeats: [] });
-                setTuxiPickedSeats([]);
-              }}
-            >
-              放弃突袭，正常摸4张
-            </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    onDispatch({ type: 'RESPOND_TUXI', seat: mySeat, targetSeats: [] });
+                    setTuxiPickedCards({});
+                  }}
+                >
+                  放弃突袭，正常摸4张
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Flexible 1-Stack Dou Dizhu Choice Bar (额外移棋已默认赠送，叠层可当 杀/闪/酒/桃/摸切) */}
       {isMyMainTurn && !me.leBuSiShuActive && me.extraBasicBonus > 0 && (
@@ -750,6 +794,43 @@ export const ActionCockpit: React.FC<Props> = ({
         </div>
       )}
 
+      {isMyScout && (
+        <div className="prompt-banner ddz">
+          <strong>
+            🔍 【{prompt.reason}】侦察暗棋：请点击上方棋盘高亮的敌方暗棋自选翻开查看（剩余 {prompt.remainingCount} 枚）！
+          </strong>
+        </div>
+      )}
+
+      {isMyHuogongShow && (
+        <div className="modal-backdrop">
+          <div className="modal-card huogong-show-modal">
+            <div className="modal-head">
+              <h2>🔥 火攻 — 自选展示 1 张手牌</h2>
+              <span className="modal-pill">{SEAT_SHORT[prompt.casterSeat]}军发起</span>
+            </div>
+            <p className="dice-note">
+              请选择你要展示给 <strong>{SEAT_SHORT[prompt.casterSeat]}军</strong> 的 1 张手牌（若对方弃置同花色主牌将点燃消灭你被锁定的棋子）：
+            </p>
+            <div className="wugu-card-grid">
+              {me.mainHand.map((c, idx) => (
+                <div
+                  key={c.id}
+                  className="wugu-deal-slot"
+                  style={{ animationDelay: `${idx * 45}ms` }}
+                >
+                  <CardVisual
+                    card={c}
+                    officeMode={officeMode}
+                    onClick={() => onDispatch({ type: 'SHOW_HUOGONG_CARD', seat: mySeat, cardId: c.id })}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isMyHuogong && (() => {
         const shown = prompt.shownCard;
         const matchCards = me.mainHand.filter((c) =>
@@ -760,10 +841,15 @@ export const ActionCockpit: React.FC<Props> = ({
         const matchLabel = shown.suit === 'uno' ? UNO_COLOR_LABEL[shown.unoColor] : suitSymbol(shown.suit);
         return (
           <div className="prompt-banner sgs huogong-banner">
-            <div className="huogong-reveal-box">
-              <strong>🔥 火攻展示：</strong>
-              {SEAT_SHORT[prompt.targetSeat]}军展示了 <strong>{suitSymbol(shown.suit)}{rankLabel(shown.rank)} {shown.name}</strong>
-              （须弃置同花色 <strong>{matchLabel}</strong> 主牌才能点燃消灭目标棋子！）
+            <div className="huogong-reveal-visual">
+              <div className="huogong-shown-card">
+                <CardVisual card={shown} officeMode={officeMode} />
+              </div>
+              <div className="huogong-reveal-box">
+                <strong>🔥 火攻展示：</strong>
+                {SEAT_SHORT[prompt.targetSeat]}军展示了 <strong>{suitSymbol(shown.suit)}{rankLabel(shown.rank)} {shown.name}</strong>
+                （须弃置同花色 <strong>{matchLabel}</strong> 主牌才能点燃消灭目标棋子！）
+              </div>
             </div>
             <div className="prompt-actions">
               {matchCards.slice(0, 4).map((c) => (
@@ -786,64 +872,170 @@ export const ActionCockpit: React.FC<Props> = ({
         );
       })()}
 
-      {isMyWugu && (
-        <div className="prompt-banner mj">
-          <div>
-            <strong>🌾 五谷丰登：</strong>请从以下亮出的主牌中挑选 1 张加入手牌！
-          </div>
-          <div className="wugu-pick-row">
-            {prompt.cards.map((c) => (
-              <button
-                key={c.id}
-                className="btn btn-sm btn-gold"
-                onClick={() => onDispatch({ type: 'PICK_WUGU_CARD', seat: mySeat, cardId: c.id })}
-              >
-                {suitSymbol(c.suit)}{rankLabel(c.rank)} {c.name}
-              </button>
-            ))}
+      {isWuguVisible && (
+        <div className="modal-backdrop">
+          <div className="modal-card wugu-pick-modal">
+            <div className="modal-head">
+              <h2>🌾 五谷丰登 — 轮流挑选</h2>
+              <span className={`modal-pill ${isMyWugu ? 'active' : ''}`}>
+                {isMyWugu ? '轮到你选牌！' : `正在等待 ${SEAT_SHORT[prompt.queue[0]]}军选牌`}
+              </span>
+            </div>
+            <div className="wugu-queue-bar">
+              {prompt.queue.map((s, idx) => (
+                <span key={`${s}_${idx}`} className={`wugu-q-pill ${idx === 0 ? 'now' : ''}`}>
+                  {idx === 0 ? '▶ ' : ''}{SEAT_SHORT[s]}军
+                </span>
+              ))}
+            </div>
+            <div className="wugu-card-grid">
+              {prompt.cards.map((c, idx) => (
+                <div
+                  key={c.id}
+                  className="wugu-deal-slot"
+                  style={{ animationDelay: `${idx * 85}ms` }}
+                >
+                  <CardVisual
+                    card={c}
+                    officeMode={officeMode}
+                    dimmed={!isMyWugu}
+                    onClick={
+                      isMyWugu
+                        ? () => onDispatch({ type: 'PICK_WUGU_CARD', seat: mySeat, cardId: c.id })
+                        : undefined
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            {prompt.takenLog && prompt.takenLog.length > 0 && (
+              <div className="wugu-taken-bar">
+                {prompt.takenLog.map((item, i) => (
+                  <span key={i} className="wugu-taken-pill">
+                    {SEAT_SHORT[item.seat]}军 取走 {item.label}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {isMyZonePick && (() => {
         const tgt = state.players[prompt.targetSeat];
-        const verb = prompt.trickName === '过河拆桥' ? '拆弃' : '顺走';
+        const verb =
+          prompt.trickName === '过河拆桥'
+            ? '拆弃'
+            : prompt.trickName === '寒冰剑'
+              ? '弃置'
+              : prompt.trickName === '反馈'
+                ? '夺取'
+                : '顺走';
+        const icon =
+          prompt.trickName === '过河拆桥'
+            ? '🌉'
+            : prompt.trickName === '寒冰剑'
+              ? '❄'
+              : prompt.trickName === '反馈'
+                ? '👑'
+                : '🐑';
+        const equipEntries: Array<{ slot: 'weapon' | 'armor' | 'horsePlus' | 'horseMinus'; label: string; card: SgsCard }> = [];
+        if (!prompt.handOnly) {
+          if (tgt.equipment.weapon) equipEntries.push({ slot: 'weapon', label: '武器', card: tgt.equipment.weapon });
+          if (tgt.equipment.armor) equipEntries.push({ slot: 'armor', label: '防具', card: tgt.equipment.armor });
+          if (tgt.equipment.horsePlus) equipEntries.push({ slot: 'horsePlus', label: '防御马', card: tgt.equipment.horsePlus });
+          if (tgt.equipment.horseMinus) equipEntries.push({ slot: 'horseMinus', label: '进攻马', card: tgt.equipment.horseMinus });
+        }
         return (
-          <div className="prompt-banner sgs">
-            <div>
-              <strong>🃏 {prompt.trickName}：</strong>请选择要{verb} {SEAT_SHORT[prompt.targetSeat]}军哪个区域的牌：
-            </div>
-            <div className="zone-pick-row">
+          <div className="modal-backdrop">
+            <div className="modal-card trick-pick-modal">
+              <div className="modal-head">
+                <h2>
+                  {icon} {prompt.trickName} — {verb} {SEAT_SHORT[prompt.targetSeat]}军
+                  {prompt.reversed ? '（UNO反转！）' : ''}
+                </h2>
+                <span className="modal-pill active">点击目标牌</span>
+              </div>
+
               {tgt.mainHand.length > 0 && (
-                <button className="btn btn-sm btn-primary" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'hand' })}>
-                  手牌 (随机1张 / 共{tgt.mainHand.length})
-                </button>
+                <div className="zone-section">
+                  <div className="zone-section-title">
+                    🃏 手牌区（点击任意一张牌背{verb} · 共 {tgt.mainHand.length} 张）
+                  </div>
+                  <div className="facedown-pick-row">
+                    {tgt.mainHand.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className="facedown-pick-card"
+                        style={{ animationDelay: `${idx * 50}ms` }}
+                        onClick={() =>
+                          onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'hand', handIndex: idx })
+                        }
+                        title={`${verb}第 ${idx + 1} 张手牌`}
+                      >
+                        <span className="fd-seal">
+                          {officeMode ? '牌' : prompt.trickName === '寒冰剑' ? '冰' : prompt.trickName === '反馈' ? '魏' : '秘'}
+                        </span>
+                        <span className="fd-idx">#{idx + 1}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
-              {tgt.equipment.weapon && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'weapon' })}>
-                  武器：{tgt.equipment.weapon.name}
-                </button>
+
+              {equipEntries.length > 0 && (
+                <div className="zone-section">
+                  <div className="zone-section-title">🛡 装备区</div>
+                  <div className="zone-card-grid">
+                    {equipEntries.map((entry, idx) => (
+                      <div
+                        key={entry.slot}
+                        className="zone-card-slot"
+                        style={{ animationDelay: `${idx * 65}ms` }}
+                      >
+                        <span className="zone-card-label">{entry.label}</span>
+                        <CardVisual
+                          card={entry.card}
+                          officeMode={officeMode}
+                          onClick={() =>
+                            onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: entry.slot })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
-              {tgt.equipment.armor && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'armor' })}>
-                  防具：{tgt.equipment.armor.name}
-                </button>
+
+              {!prompt.handOnly && tgt.delayTricks.length > 0 && (
+                <div className="zone-section">
+                  <div className="zone-section-title">⏳ 判定区</div>
+                  <div className="zone-card-grid">
+                    {tgt.delayTricks.map((dt, idx) => (
+                      <div
+                        key={dt.id}
+                        className="zone-card-slot"
+                        style={{ animationDelay: `${idx * 65}ms` }}
+                      >
+                        <span className="zone-card-label">判定</span>
+                        <CardVisual
+                          card={dt}
+                          officeMode={officeMode}
+                          onClick={() =>
+                            onDispatch({
+                              type: 'PICK_TRICK_ZONE',
+                              seat: mySeat,
+                              zone: 'delay',
+                              delayCardId: dt.id,
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
-              {tgt.equipment.horsePlus && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'horsePlus' })}>
-                  防御马：{tgt.equipment.horsePlus.name}
-                </button>
-              )}
-              {tgt.equipment.horseMinus && (
-                <button className="btn btn-sm btn-gold" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'horseMinus' })}>
-                  进攻马：{tgt.equipment.horseMinus.name}
-                </button>
-              )}
-              {tgt.delayTricks.map((dt) => (
-                <button key={dt.id} className="btn btn-sm btn-uno" onClick={() => onDispatch({ type: 'PICK_TRICK_ZONE', seat: mySeat, zone: 'delay', delayCardId: dt.id })}>
-                  判定区：{dt.name}
-                </button>
-              ))}
             </div>
           </div>
         );

@@ -303,6 +303,14 @@ export interface PickOutsidePiecePrompt {
   afterPicksContinueTurnStart?: { seat: Seat; remainingDelays: SgsCard[] };
 }
 
+export interface HuoGongShowPrompt {
+  kind: 'HUOGONG_SHOW';
+  casterSeat: Seat;
+  targetSeat: Seat;
+  targetNodeId: string;
+  reversed?: boolean;
+}
+
 export interface HuoGongPrompt {
   kind: 'HUOGONG_DISCARD';
   casterSeat: Seat;
@@ -311,19 +319,28 @@ export interface HuoGongPrompt {
   shownCard: SgsCard;
 }
 
+export interface ScoutPiecePickPrompt {
+  kind: 'SCOUT_PIECE_PICK';
+  pickerSeat: Seat;
+  remainingCount: number;
+  reason: string;
+}
+
 export interface WuguPickPrompt {
   kind: 'WUGU_PICK';
   cards: SgsCard[];
   queue: Seat[];
   sourceSeat: Seat;
+  takenLog?: { seat: Seat; label: string }[];
 }
 
 export interface TrickZonePickPrompt {
   kind: 'TRICK_ZONE_PICK';
   casterSeat: Seat;
   targetSeat: Seat;
-  trickName: '顺手牵羊' | '过河拆桥';
+  trickName: '顺手牵羊' | '过河拆桥' | '寒冰剑' | '反馈';
   reversed?: boolean;
+  handOnly?: boolean;
 }
 
 export interface GuanshiAxePrompt {
@@ -485,7 +502,9 @@ export type PendingPrompt =
   | SgsResponsePrompt
   | SgsTrickReversePrompt
   | PickOutsidePiecePrompt
+  | HuoGongShowPrompt
   | HuoGongPrompt
+  | ScoutPiecePickPrompt
   | WuguPickPrompt
   | TrickZonePickPrompt
   | GuanshiAxePrompt
@@ -643,9 +662,11 @@ export type GameAction =
   | { type: 'SELF_MAHJONG_ACTION'; seat: Seat; action: 'zimo_hu' | 'an_gang' | 'bu_gang'; tileKey?: string }
   | { type: 'LAUNCH_MISSILE'; seat: Seat; targetNodeId: string }
   | { type: 'PICK_OUTSIDE_PIECE'; seat: Seat; targetNodeId: string }
+  | { type: 'SHOW_HUOGONG_CARD'; seat: Seat; cardId: string }
   | { type: 'RESPOND_HUOGONG'; seat: Seat; discardCardId?: string }
+  | { type: 'PICK_SCOUT_PIECE'; seat: Seat; targetNodeId: string }
   | { type: 'PICK_WUGU_CARD'; seat: Seat; cardId: string }
-  | { type: 'PICK_TRICK_ZONE'; seat: Seat; zone: 'hand' | 'weapon' | 'armor' | 'horsePlus' | 'horseMinus' | 'delay'; delayCardId?: string }
+  | { type: 'PICK_TRICK_ZONE'; seat: Seat; zone: 'hand' | 'weapon' | 'armor' | 'horsePlus' | 'horseMinus' | 'delay'; delayCardId?: string; handIndex?: number }
   | { type: 'RESPOND_GUANSHI'; seat: Seat; cardIds?: string[]; equipSlots?: Array<'armor' | 'horsePlus' | 'horseMinus'> }
   | { type: 'RESPOND_CIXIONG'; seat: Seat; choice: 'discard' | 'draw'; cardId?: string }
   | { type: 'PICK_QILIN_HORSE'; seat: Seat; slot: 'horsePlus' | 'horseMinus' }
@@ -657,5 +678,5 @@ export type GameAction =
   | { type: 'END_TURN'; seat: Seat }
   | { type: 'DISCARD_MAIN_CARDS'; seat: Seat; cardIds: string[] }
   | { type: 'RESPOND_GUICAI'; seat: Seat; cardId?: string }
-  | { type: 'RESPOND_TUXI'; seat: Seat; targetSeats: Seat[] }
+  | { type: 'RESPOND_TUXI'; seat: Seat; targetSeats: Seat[]; handIndices?: Partial<Record<Seat, number>> }
   | { type: 'TOGGLE_SEAT_BOT'; seat: Seat; isBot: boolean };

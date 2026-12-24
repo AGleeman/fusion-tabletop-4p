@@ -70,7 +70,9 @@ function isWaitingForBot(state: GameState): boolean {
   if (p) {
     if (p.kind === 'MISSILE_TARGET') return state.players[p.queue[0]].isBot;
     if (p.kind === 'PICK_OUTSIDE_PIECE') return state.players[p.pickerSeat].isBot;
+    if (p.kind === 'HUOGONG_SHOW') return state.players[p.targetSeat].isBot;
     if (p.kind === 'HUOGONG_DISCARD') return state.players[p.casterSeat].isBot;
+    if (p.kind === 'SCOUT_PIECE_PICK') return state.players[p.pickerSeat].isBot;
     if (p.kind === 'WUGU_PICK') return state.players[p.queue[0]].isBot;
     if (p.kind === 'TRICK_ZONE_PICK') return state.players[p.casterSeat].isBot;
     if (p.kind === 'GUANSHI_AXE') return state.players[p.attackerSeat].isBot;
@@ -955,6 +957,14 @@ export const App: React.FC = () => {
       gameState.pendingPrompt.pickerSeat === mySeat
     ) {
       handleDispatch({ type: 'PICK_OUTSIDE_PIECE', seat: mySeat, targetNodeId: nodeId });
+      return;
+    }
+
+    if (
+      gameState.pendingPrompt?.kind === 'SCOUT_PIECE_PICK' &&
+      gameState.pendingPrompt.pickerSeat === mySeat
+    ) {
+      handleDispatch({ type: 'PICK_SCOUT_PIECE', seat: mySeat, targetNodeId: nodeId });
       return;
     }
 

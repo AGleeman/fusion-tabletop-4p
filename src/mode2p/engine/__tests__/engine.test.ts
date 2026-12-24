@@ -379,3 +379,63 @@ describe('2P Phase 1 Mechanics: 司马懿【鬼才】, UNO Hand Limit & Draw-Pha
     expect(s.players[0].huCount).toBe(huBefore + 1);
   });
 });
+
+describe('2P Player-Chosen Card Selections & Non-Random Effects', () => {
+  it('opens TRICK_ZONE_PICK for human hand-only target and steals exact handIndex', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 910),
+      firstSeat: 0,
+      seed: 910,
+    });
+    const sh = makeCard('sh2p', '顺手牵羊', 'spade', 3, { category: 'trick' });
+    s.players[0].isBot = false;
+    s.players[0].mainHand = [sh];
+    s.players[1].mainHand = [
+      makeCard('o0', '杀', 'spade', 7),
+      makeCard('o1', '桃', 'heart', 4),
+      makeCard('o2', '闪', 'diamond', 2),
+    ];
+    s.players[1].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+    s.players[1].delayTricks = [];
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: sh.id, targetSeat: 1 });
+    expect(s.pendingPrompt?.kind).toBe('TRICK_ZONE_PICK');
+    s = dispatchAction(s, { type: 'PICK_TRICK_ZONE', seat: 0, zone: 'hand', handIndex: 2 });
+    expect(s.players[0].mainHand.some((c) => c.id === 'o2')).toBe(true);
+    expect(s.players[1].mainHand.map((c) => c.id)).toEqual(['o0', 'o1']);
+  });
+
+  it('prompts human 火攻 defender with HUOGONG_SHOW and supports SCOUT_PIECE_PICK & exact 突袭 handIndices', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhangliao',
+      southFormation: generatePresetFormation(0, 'balanced', 911),
+      firstSeat: 0,
+      seed: 911,
+    });
+    expect(s.pendingPrompt?.kind).toBe('TUXI_CHOICE');
+    const exactCard = s.players[1].mainHand[2];
+    s = dispatchAction(s, { type: 'RESPOND_TUXI', seat: 0, targetSeats: [1], handIndices: { 1: 2 } });
+    expect(s.players[0].mainHand.some((c) => c.id === exactCard.id)).toBe(true);
+
+    // Human 火攻 defender chooses exact card to show
+    s.players[0].isBot = false;
+    s.players[1].isBot = true;
+    s.currentSeat = 1;
+    s.turnPhase = 'action';
+    const hg = makeCard('hg2p', '火攻', 'heart', 3, { category: 'trick' });
+    s.players[1].mainHand = [hg];
+    s.players[0].mainHand = [makeCard('a', '杀', 'club', 8), makeCard('b', '闪', 'diamond', 2)];
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 1, cardId: hg.id, targetSeat: 0 });
+    if (s.pendingPrompt?.kind === 'SGS_TRICK_REVERSE') {
+      s = dispatchAction(s, { type: 'RESPOND_TRICK_REVERSE', seat: s.pendingPrompt.targetSeat });
+    }
+    expect(s.pendingPrompt?.kind).toBe('HUOGONG_SHOW');
+    s = dispatchAction(s, { type: 'SHOW_HUOGONG_CARD', seat: 0, cardId: 'b' });
+    expect(s.pendingPrompt?.kind).toBe('HUOGONG_DISCARD');
+    if (s.pendingPrompt?.kind === 'HUOGONG_DISCARD') {
+      expect(s.pendingPrompt.shownCard.id).toBe('b');
+    }
+  });
+});

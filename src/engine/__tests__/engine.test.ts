@@ -1884,3 +1884,140 @@ describe('Phase 1 Mechanics: Free 【杀】, 司马懿【鬼才】, UNO Hand Lim
     expect(s.players[0].mainHand.length).toBe(handBefore + 4);
   });
 });
+
+describe('Player-Chosen Card Selections & Non-Random Effects (4P)', () => {
+  it('opens TRICK_ZONE_PICK for human even with hand-only target and steals exact handIndex', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 701),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 701,
+    });
+    const sh = makeCard('sh_exact', '顺手牵羊', 'spade', 3, { category: 'trick' });
+    const c0 = makeCard('opp_0', '杀', 'spade', 7);
+    const c1 = makeCard('opp_1', '桃', 'heart', 4);
+    const c2 = makeCard('opp_2', '闪', 'diamond', 2);
+    s.players[0].isBot = false;
+    s.players[0].mainHand = [sh];
+    s.players[1].mainHand = [c0, c1, c2];
+    s.players[1].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+    s.players[1].delayTricks = [];
+
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: sh.id, targetSeat: 1 });
+    expect(s.pendingPrompt?.kind).toBe('TRICK_ZONE_PICK');
+    s = dispatchAction(s, { type: 'PICK_TRICK_ZONE', seat: 0, zone: 'hand', handIndex: 1 });
+    expect(s.pendingPrompt).toBeNull();
+    expect(s.players[0].mainHand.some((c) => c.id === 'opp_1')).toBe(true);
+    expect(s.players[1].mainHand.map((c) => c.id)).toEqual(['opp_0', 'opp_2']);
+  });
+
+  it('prompts human 火攻 defender with HUOGONG_SHOW to choose exact card to reveal', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 702),
+      southDingque: 'wan',
+      firstSeat: 1,
+      seed: 702,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = true;
+    const hg = makeCard('hg_show', '火攻', 'heart', 3, { category: 'trick' });
+    const keepClub = makeCard('d_club', '杀', 'club', 8);
+    const showSpade = makeCard('d_spade', '闪', 'spade', 2);
+    s.players[1].mainHand = [hg];
+    s.players[0].mainHand = [keepClub, showSpade];
+
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 1, cardId: hg.id, targetSeat: 0 });
+    if (s.pendingPrompt?.kind === 'SGS_TRICK_REVERSE') {
+      s = dispatchAction(s, { type: 'RESPOND_TRICK_REVERSE', seat: s.pendingPrompt.targetSeat });
+    }
+    expect(s.pendingPrompt?.kind).toBe('HUOGONG_SHOW');
+    s = dispatchAction(s, { type: 'SHOW_HUOGONG_CARD', seat: 0, cardId: 'd_spade' });
+    expect(s.pendingPrompt?.kind).toBe('HUOGONG_DISCARD');
+    if (s.pendingPrompt?.kind === 'HUOGONG_DISCARD') {
+      expect(s.pendingPrompt.shownCard.id).toBe('d_spade');
+    }
+  });
+
+  it('opens SCOUT_PIECE_PICK for human DDZ pair_straight and reveals chosen enemy pieces', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 703),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 703,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = true;
+    s.players[2].isBot = true;
+    s.players[3].isBot = true;
+    const comboCards = [
+      makeCard('ps1', '扑克', 'spade', 3, { category: 'poker' }),
+      makeCard('ps2', '扑克', 'heart', 3, { category: 'poker' }),
+      makeCard('ps3', '扑克', 'spade', 4, { category: 'poker' }),
+      makeCard('ps4', '扑克', 'heart', 4, { category: 'poker' }),
+      makeCard('ps5', '扑克', 'spade', 5, { category: 'poker' }),
+      makeCard('ps6', '扑克', 'heart', 5, { category: 'poker' }),
+    ];
+    s.players[0].mainHand = comboCards;
+    s.players[1].mainHand = [];
+    s.players[2].mainHand = [];
+    s.players[3].mainHand = [];
+
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: comboCards.map((c) => c.id) });
+    while (s.pendingPrompt?.kind === 'DDZ_CHAIN') {
+      s = dispatchAction(s, { type: 'PASS_DDZ', seat: s.pendingPrompt.chain.pendingSeat });
+    }
+    expect(s.pendingPrompt?.kind).toBe('SCOUT_PIECE_PICK');
+    const enemyHidden = Object.entries(s.board)
+      .filter(([, p]) => p && (p.owner === 1 || p.owner === 3) && !p.revealed && p.kind !== 'flag')
+      .slice(0, 2)
+      .map(([id]) => id);
+    s = dispatchAction(s, { type: 'PICK_SCOUT_PIECE', seat: 0, targetNodeId: enemyHidden[0] });
+    expect(s.board[enemyHidden[0]]?.revealed).toBe(true);
+    expect(s.pendingPrompt?.kind).toBe('SCOUT_PIECE_PICK');
+    s = dispatchAction(s, { type: 'PICK_SCOUT_PIECE', seat: 0, targetNodeId: enemyHidden[1] });
+    expect(s.board[enemyHidden[1]]?.revealed).toBe(true);
+    expect(s.pendingPrompt).toBeNull();
+  });
+
+  it('tracks takenLog in WUGU_PICK and supports exact handIndices in 张辽【突袭】', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhangliao',
+      southFormation: generatePresetFormation(0, 'balanced', 704),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 704,
+    });
+    expect(s.pendingPrompt?.kind).toBe('TUXI_CHOICE');
+    const targetCard1 = s.players[1].mainHand[1];
+    const targetCard3 = s.players[3].mainHand[0];
+    s = dispatchAction(s, {
+      type: 'RESPOND_TUXI',
+      seat: 0,
+      targetSeats: [1, 3],
+      handIndices: { 1: 1, 3: 0 },
+    });
+    expect(s.players[0].mainHand.some((c) => c.id === targetCard1.id)).toBe(true);
+    expect(s.players[0].mainHand.some((c) => c.id === targetCard3.id)).toBe(true);
+
+    // 五谷丰登 takenLog tracks each pick
+    const wg = makeCard('wg_log', '五谷丰登', 'heart', 3, { category: 'trick' });
+    s.players[0].mainHand.push(wg);
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: wg.id });
+    if (s.pendingPrompt?.kind === 'WUGU_PICK') {
+      const firstId = s.pendingPrompt.cards[0].id;
+      s = dispatchAction(s, { type: 'PICK_WUGU_CARD', seat: 0, cardId: firstId });
+      expect(s.pendingPrompt?.kind).toBe('WUGU_PICK');
+      if (s.pendingPrompt?.kind === 'WUGU_PICK') {
+        expect(s.pendingPrompt.takenLog?.length).toBe(1);
+        expect(s.pendingPrompt.takenLog?.[0].seat).toBe(0);
+      }
+    }
+  });
+});
