@@ -74,6 +74,8 @@ import {
   buildAwayRecap,
   captureBoardPieceCounts,
 } from './ui/TurnActivityHud';
+import { PushNotifyModal } from './ui/PushNotifyModal';
+import { getSavedPushPrefs, notifyRoomPush, syncExistingPushSubscription } from './net/pushClient';
 import { setAudioMuted, sfx } from './ui/sound';
 
 const TwoPlayerApp = lazy(() => import('./mode2p/TwoPlayerApp'));
@@ -228,6 +230,8 @@ export const App: React.FC = () => {
   const [desktopNotify, setDesktopNotify] = useState<boolean>(() => {
     try { return localStorage.getItem('ft_desktop_notify') === '1'; } catch { return false; }
   });
+  const [showPushModal, setShowPushModal] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState<boolean>(() => getSavedPushPrefs().enabled);
   const [openingStep, setOpeningStep] = useState<'none' | 'dice' | 'general' | 'dingque'>('none');
   const [generalCandidates, setGeneralCandidates] = useState<GeneralId[]>([]);
   const [pickTimeLeft, setPickTimeLeft] = useState<number>(DINGQUE_PICK_SECONDS);
@@ -276,6 +280,7 @@ export const App: React.FC = () => {
   const autoBotOnAwayRef = useRef(autoBotOnAway);
   const syncedAutoBotKeyRef = useRef<string | null>(null);
   const pendingRecapRoomRef = useRef<string | null>(null);
+  const lastTurnPushKeyRef = useRef<string>('');
 
   lobbyRef.current = lobbyState;
   gameStateRef.current = gameState;
@@ -335,6 +340,24 @@ export const App: React.FC = () => {
       savedAt: Date.now(),
     });
   }, [gameState, lobbyState?.roomCode, netRole, mySeat, autoBotOnAway]);
+
+  // Send Web Push alert to away human players when it becomes their turn or urgent response
+  useEffect(() => {
+    if (netRole !== 'host' || !gameState || !lobbyState || gameState.phase !== 'playing' || gameState.pausedBy || gameState.turn <= 0) {
+      return;
+    }
+    const promptActor = getPendingActorSeat(gameState);
+    const targetSeat = promptActor ?? gameState.currentSeat;
+    if (!disconnectedSeats.includes(targetSeat)) return;
+    if (gameState.players[targetSeat]?.isBot) return;
+    const targetToken = seatTokenMapRef.current.get(targetSeat);
+    if (!targetToken) return;
+    const kind = promptActor !== null ? 'urgent_prompt' : 'your_turn';
+    const key = `${lobbyState.roomCode}:${gameState.turn}:${targetSeat}:${kind}:${gameState.pendingPrompt?.kind ?? ''}`;
+    if (lastTurnPushKeyRef.current === key) return;
+    lastTurnPushKeyRef.current = key;
+    void notifyRoomPush(lobbyState.roomCode, kind, [targetToken]);
+  }, [netRole, gameState, lobbyState, disconnectedSeats]);
 
   const flashReconnectBanner = useCallback((msg: string, durationMs = 4500) => {
     if (bannerTimerRef.current !== null) {
@@ -469,6 +492,9 @@ export const App: React.FC = () => {
 
   const handleDispatch = useCallback(
     (action: GameAction) => {
+      if (action.type === 'TOGGLE_PAUSE' && lobbyRef.current?.roomCode) {
+        void notifyRoomPush(lobbyRef.current.roomCode, action.paused ? 'pause' : 'resume');
+      }
       if (netRoleRef.current === 'guest') {
         guestSessionRef.current?.send({ type: 'CLIENT_ACTION', action });
         if (action.type === 'MOVE_PIECE' || action.type === 'END_TURN') {
@@ -567,6 +593,7 @@ export const App: React.FC = () => {
             hostToken: hostSessionRef.current?.hostToken,
           });
           pushHostSnapshot(readyLobby, gameStateRef.current);
+          void syncExistingPushSubscription(roomCode);
           if (isPublic) {
             lobbyDirRef.current?.announceRoom(toPublicSummary(readyLobby));
           }
@@ -914,6 +941,7 @@ export const App: React.FC = () => {
             setNetRole('guest');
             netRoleRef.current = 'guest';
             setReconnectBanner(null);
+            void syncExistingPushSubscription(normCode);
             saveActiveNetSession({
               roomCode: normCode,
               gameMode: '4p',
@@ -1750,6 +1778,15 @@ export const App: React.FC = () => {
           onResumeSaveRoom={handleResumeSaveRoom}
           autoBotOnAway={autoBotOnAway}
           onToggleAutoBotOnAway={handleToggleAutoBotOnAway}
+          desktopNotify={desktopNotify}
+          onToggleDesktopNotify={() => {
+            const next = !desktopNotify;
+            setDesktopNotify(next);
+            try { localStorage.setItem('ft_desktop_notify', next ? '1' : '0'); } catch { /* ignore */ }
+            if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+              Notification.requestPermission().catch(() => {});
+            }
+          }}
         />
       ) : (
         <div className="game-layout">
@@ -1787,18 +1824,11 @@ export const App: React.FC = () => {
                 {officeMode ? '🔇 已静音' : '🔊 音效开'}
               </button>
               <button
-                className={`btn btn-sm ${desktopNotify ? 'btn-primary' : ''}`}
-                onClick={() => {
-                  const next = !desktopNotify;
-                  setDesktopNotify(next);
-                  try { localStorage.setItem('ft_desktop_notify', next ? '1' : '0'); } catch { /* ignore */ }
-                  if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-                    Notification.requestPermission().catch(() => {});
-                  }
-                }}
-                title="切换后台页签时通过标题栏与桌面通知提醒轮到你"
+                className={`btn btn-sm ${pushEnabled || desktopNotify ? 'btn-primary' : ''}`}
+                onClick={() => setShowPushModal(true)}
+                title="设置匿名锁屏推送（iPhone 添加到桌面指南）与后台提醒"
               >
-                {desktopNotify ? '🔔 提醒开' : '🔕 提醒关'}
+                {pushEnabled ? '🔔 锁屏推送开' : '🔔 锁屏提醒'}
               </button>
               <button
                 className="btn btn-sm"
@@ -2289,6 +2319,22 @@ export const App: React.FC = () => {
       )}
 
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      {showPushModal && (
+        <PushNotifyModal
+          roomCode={lobbyState?.roomCode ?? null}
+          desktopNotify={desktopNotify}
+          onToggleDesktopNotify={() => {
+            const next = !desktopNotify;
+            setDesktopNotify(next);
+            try { localStorage.setItem('ft_desktop_notify', next ? '1' : '0'); } catch { /* ignore */ }
+            if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+              Notification.requestPermission().catch(() => {});
+            }
+          }}
+          onPushEnabledChange={setPushEnabled}
+          onClose={() => setShowPushModal(false)}
+        />
+      )}
       {awayRecap && <AwayRecapModal recap={awayRecap} onClose={() => setAwayRecap(null)} />}
       {gameState && gameState.phase === 'playing' && gameState.pausedBy && !bossKeyActive && (
         <PauseOverlay

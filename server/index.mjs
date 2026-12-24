@@ -5,6 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
+import * as webpush from 'web-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,6 +17,7 @@ const MIME_TYPES = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -103,6 +105,50 @@ export function createGameServer(options = {}) {
   /** @type {WeakMap<WebSocket, { role?: 'host' | 'guest', roomCode?: string, peerId?: string, announcedCodes: Set<string>, isAlive: boolean }>} */
   const metaMap = new WeakMap();
 
+  /** @type {Map<string, Map<string, { subscription: any, disguised: boolean, updatedAt: number }>>} */
+  const roomPushSubs = new Map();
+  /** @type {Map<string, number>} */
+  const pushCooldowns = new Map();
+
+  let vapidKeys = null;
+  try {
+    fs.mkdirSync(savesDir, { recursive: true });
+    const vapidPath = path.join(savesDir, '_vapid_keys.json');
+    if (fs.existsSync(vapidPath)) {
+      const parsed = JSON.parse(fs.readFileSync(vapidPath, 'utf-8'));
+      if (parsed?.publicKey && parsed?.privateKey) vapidKeys = parsed;
+    }
+    if (!vapidKeys) {
+      vapidKeys = webpush.generateVAPIDKeys();
+      fs.writeFileSync(vapidPath, JSON.stringify(vapidKeys), 'utf-8');
+    }
+    webpush.setVapidDetails('mailto:notify@localhost.invalid', vapidKeys.publicKey, vapidKeys.privateKey);
+  } catch {
+    vapidKeys = null;
+  }
+
+  function buildPushPayload(eventType, disguised) {
+    if (disguised !== false) {
+      if (eventType === 'resume') return { title: '日程状态更新', body: '待办流程已恢复，请查收', tag: 'ft-pause' };
+      if (eventType === 'pause') return { title: '日程状态更新', body: '当前事项已暂缓，稍后继续', tag: 'ft-pause' };
+      if (eventType === 'urgent_prompt') return { title: '审批协同提醒', body: '有一条紧急事项需您及时回复', tag: 'ft-turn' };
+      if (eventType === 'test') return { title: '日程提醒测试', body: '锁屏提醒通道已就绪（当前为低调办公伪装模式）', tag: 'ft-test' };
+      return { title: '工作待办提醒', body: '有一项新的进度待您确认', tag: 'ft-turn' };
+    }
+    if (eventType === 'resume') return { title: '对局已恢复', body: '对方已解除暂停，请继续对局', tag: 'ft-pause' };
+    if (eventType === 'pause') return { title: '对局已暂停', body: '对方暂时暂停了对局', tag: 'ft-pause' };
+    if (eventType === 'urgent_prompt') return { title: '需要你响应！', body: '有待响应操作，请及时回到牌桌', tag: 'ft-turn' };
+    if (eventType === 'test') return { title: '锁屏推送测试成功', body: '解除暂停或轮到你时将通过此通道提醒', tag: 'ft-test' };
+    return { title: '轮到你行动了', body: '请回到牌桌继续你的回合', tag: 'ft-turn' };
+  }
+
+  function clearRoomPushData(code) {
+    roomPushSubs.delete(code);
+    for (const k of pushCooldowns.keys()) {
+      if (k.startsWith(`${code}:`)) pushCooldowns.delete(k);
+    }
+  }
+
   function liveFilePath(code) {
     return path.join(savesDir, `_live_${code}.json`);
   }
@@ -158,6 +204,7 @@ export function createGameServer(options = {}) {
     cur.guestInfos.clear();
     gameRooms.delete(code);
     deleteLiveRoomFile(code);
+    clearRoomPushData(code);
     if (removeLobbyRoomByCode(code)) {
       broadcastLobbyList();
     }
@@ -347,6 +394,7 @@ export function createGameServer(options = {}) {
       room.guestInfos.clear();
       gameRooms.delete(code);
       deleteLiveRoomFile(code);
+      clearRoomPushData(code);
       if (removeLobbyRoomByCode(code, ws)) {
         broadcastLobbyList();
       }
@@ -486,12 +534,158 @@ export function createGameServer(options = {}) {
       return;
     }
 
+    if (pathname === '/api/push/vapid-key' && req.method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          enabled: Boolean(vapidKeys?.publicKey),
+          publicKey: vapidKeys?.publicKey || null,
+        })
+      );
+      return;
+    }
+
+    if (pathname === '/api/push/subscribe' && req.method === 'POST') {
+      readJsonBody(req, 64 * 1024)
+        .then((body) => {
+          const roomCode = String(body?.roomCode || '').trim().toUpperCase();
+          const clientToken = String(body?.clientToken || '').trim();
+          const subscription = body?.subscription;
+          if (!roomCode || !clientToken || !subscription?.endpoint) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: '推送订阅参数不完整' }));
+            return;
+          }
+          let map = roomPushSubs.get(roomCode);
+          if (!map) {
+            map = new Map();
+            roomPushSubs.set(roomCode, map);
+          }
+          map.set(clientToken, {
+            subscription,
+            disguised: body.disguised !== false,
+            updatedAt: Date.now(),
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, count: map.size }));
+        })
+        .catch((err) => {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err?.message || '订阅失败' }));
+        });
+      return;
+    }
+
+    if (pathname === '/api/push/unsubscribe' && req.method === 'POST') {
+      readJsonBody(req, 32 * 1024)
+        .then((body) => {
+          const roomCode = String(body?.roomCode || '').trim().toUpperCase();
+          const clientToken = String(body?.clientToken || '').trim();
+          if (roomCode && clientToken) {
+            roomPushSubs.get(roomCode)?.delete(clientToken);
+          } else if (clientToken) {
+            for (const map of roomPushSubs.values()) map.delete(clientToken);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true }));
+        })
+        .catch(() => {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: '取消订阅失败' }));
+        });
+      return;
+    }
+
+    if (pathname === '/api/push/test' && req.method === 'POST') {
+      readJsonBody(req, 64 * 1024)
+        .then(async (body) => {
+          const subscription = body?.subscription;
+          if (!vapidKeys || !subscription?.endpoint) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: '当前服务器未就绪或订阅无效' }));
+            return;
+          }
+          const payload = JSON.stringify({
+            ...buildPushPayload('test', body.disguised !== false),
+            url: './',
+          });
+          await webpush.sendNotification(subscription, payload);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true }));
+        })
+        .catch((err) => {
+          res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err?.body || err?.message || '推送发送失败' }));
+        });
+      return;
+    }
+
+    if (pathname === '/api/push/notify-room' && req.method === 'POST') {
+      readJsonBody(req, 64 * 1024)
+        .then(async (body) => {
+          const roomCode = String(body?.roomCode || '').trim().toUpperCase();
+          const senderToken = String(body?.senderClientToken || '').trim();
+          const eventType = String(body?.eventType || 'resume');
+          const targetTokens = Array.isArray(body?.targetClientTokens)
+            ? body.targetClientTokens.map((x) => String(x)).filter(Boolean)
+            : null;
+          const map = roomPushSubs.get(roomCode);
+          if (!map || !vapidKeys) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, targeted: 0, sent: 0 }));
+            return;
+          }
+          const cooldownMs = eventType === 'resume' || eventType === 'pause' ? 2000 : 8000;
+          const now = Date.now();
+          const targets = [];
+          for (const [token, entry] of map.entries()) {
+            if (token === senderToken) continue;
+            if (targetTokens && !targetTokens.includes(token)) continue;
+            const ck = `${roomCode}:${token}:${eventType}`;
+            const last = pushCooldowns.get(ck) || 0;
+            if (now - last < cooldownMs) continue;
+            pushCooldowns.set(ck, now);
+            targets.push([token, entry]);
+          }
+          let sent = 0;
+          const sendFn = options.sendPushNotification || ((sub, data) => webpush.sendNotification(sub, data));
+          await Promise.all(
+            targets.map(async ([token, entry]) => {
+              const payload = JSON.stringify({
+                ...buildPushPayload(eventType, entry.disguised),
+                url: `./?room=${encodeURIComponent(roomCode)}`,
+              });
+              try {
+                await sendFn(entry.subscription, payload);
+                sent += 1;
+              } catch (err) {
+                const status = err?.statusCode;
+                if (status === 404 || status === 410) {
+                  map.delete(token);
+                }
+              }
+            })
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, targeted: targets.length, sent }));
+        })
+        .catch((err) => {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err?.message || '通知失败' }));
+        });
+      return;
+    }
+
     if (pathname === '/api/saves' && req.method === 'GET') {
       const list = [];
       try {
         if (fs.existsSync(savesDir)) {
           for (const fname of fs.readdirSync(savesDir)) {
-            if (!fname.endsWith('.json') || fname.startsWith('_live_')) continue;
+            if (!fname.endsWith('.json') || fname.startsWith('_live_') || fname.startsWith('_vapid_')) continue;
             try {
               const raw = fs.readFileSync(path.join(savesDir, fname), 'utf-8');
               const parsed = JSON.parse(raw);
@@ -576,10 +770,10 @@ export function createGameServer(options = {}) {
 
     const ext = path.extname(targetPath).toLowerCase();
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
-    const isHtml = ext === '.html';
+    const noCache = ext === '.html' || ext === '.webmanifest' || path.basename(targetPath) === 'sw.js';
     res.writeHead(200, {
       'Content-Type': mime,
-      'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=604800, immutable',
+      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=604800, immutable',
     });
     fs.createReadStream(targetPath).pipe(res);
   });

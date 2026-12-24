@@ -406,4 +406,97 @@ describe('Self-hosted WebSocket game relay server', () => {
       fs.rmSync(tmpSaves, { recursive: true, force: true });
     }
   });
+
+  it('exposes anonymous Web Push VAPID key, filters sender/targets, disguises copy, and hides _vapid_keys.json', async () => {
+    const tmpSaves = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-push-'));
+    const sentCalls: Array<{ endpoint: string; payload: Record<string, any> }> = [];
+    try {
+      srv = createGameServer({
+        port: 0,
+        keepaliveMs: 0,
+        savesDir: tmpSaves,
+        sendPushNotification: async (sub: any, data: string) => {
+          sentCalls.push({ endpoint: sub.endpoint, payload: JSON.parse(data) });
+        },
+      });
+      const { port } = await srv.start();
+      const base = `http://127.0.0.1:${port}`;
+
+      // VAPID key generated and excluded from /api/saves
+      const vk = (await (await fetch(`${base}/api/push/vapid-key`)).json()) as {
+        ok: boolean;
+        enabled: boolean;
+        publicKey: string;
+      };
+      expect(vk.ok).toBe(true);
+      expect(vk.enabled).toBe(true);
+      expect(vk.publicKey.length).toBeGreaterThan(20);
+      expect(fs.existsSync(path.join(tmpSaves, '_vapid_keys.json'))).toBe(true);
+      const saves = (await (await fetch(`${base}/api/saves`)).json()) as { saves: unknown[] };
+      expect(saves.saves).toEqual([]);
+
+      // Subscribe player A (disguised: true) and player B (disguised: false)
+      await fetch(`${base}/api/push/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomCode: '2PUSH1',
+          clientToken: 'tok-a',
+          subscription: { endpoint: 'https://push.example/a', keys: { p256dh: 'x', auth: 'y' } },
+          disguised: true,
+        }),
+      });
+      await fetch(`${base}/api/push/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomCode: '2PUSH1',
+          clientToken: 'tok-b',
+          subscription: { endpoint: 'https://push.example/b', keys: { p256dh: 'x', auth: 'y' } },
+          disguised: false,
+        }),
+      });
+
+      // Notify room on resume from tok-a -> only tok-b receives it (plain text because disguised=false)
+      const n1 = (await (
+        await fetch(`${base}/api/push/notify-room`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomCode: '2PUSH1', senderClientToken: 'tok-a', eventType: 'resume' }),
+        })
+      ).json()) as { sent: number };
+      expect(n1.sent).toBe(1);
+      expect(sentCalls[0].endpoint).toBe('https://push.example/b');
+      expect(sentCalls[0].payload.title).toBe('对局已恢复');
+
+      // Notify room on resume from tok-b -> only tok-a receives it (disguised office copy!)
+      const n2 = (await (
+        await fetch(`${base}/api/push/notify-room`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomCode: '2PUSH1', senderClientToken: 'tok-b', eventType: 'resume' }),
+        })
+      ).json()) as { sent: number };
+      expect(n2.sent).toBe(1);
+      expect(sentCalls[1].endpoint).toBe('https://push.example/a');
+      expect(sentCalls[1].payload.title).toBe('日程状态更新');
+
+      // Unsubscribe tok-a -> no longer notified
+      await fetch(`${base}/api/push/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode: '2PUSH1', clientToken: 'tok-a' }),
+      });
+      const n3 = (await (
+        await fetch(`${base}/api/push/notify-room`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomCode: '2PUSH1', senderClientToken: 'tok-b', eventType: 'pause' }),
+        })
+      ).json()) as { sent: number };
+      expect(n3.sent).toBe(0);
+    } finally {
+      fs.rmSync(tmpSaves, { recursive: true, force: true });
+    }
+  });
 });

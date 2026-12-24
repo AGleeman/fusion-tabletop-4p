@@ -34,6 +34,7 @@ import {
   listSavedMatches,
 } from '../net/saveStore';
 import { GeneralPortrait } from './GeneralPortrait';
+import { PushNotifyModal } from './PushNotifyModal';
 
 export type UnifiedCreatePresetKey =
   | `4p:${RoomPresetKey}`
@@ -93,6 +94,8 @@ interface Props {
   onResumeSaveRoom: (code: string, nickname: string) => Promise<string | null>;
   autoBotOnAway?: boolean;
   onToggleAutoBotOnAway?: () => void;
+  desktopNotify?: boolean;
+  onToggleDesktopNotify?: () => void;
 }
 
 const isCampLocal = (lr: number, lc: number) =>
@@ -131,6 +134,8 @@ export const SetupScreen: React.FC<Props> = ({
   onResumeSaveRoom,
   autoBotOnAway = false,
   onToggleAutoBotOnAway,
+  desktopNotify = false,
+  onToggleDesktopNotify,
 }) => {
   const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(initialRoomCode ? 'lobby' : 'lobby');
   const [enableGenerals, setEnableGenerals] = useState(true);
@@ -158,6 +163,7 @@ export const SetupScreen: React.FC<Props> = ({
   const [saveLoading, setSaveLoading] = useState(false);
   const [recentSaves, setRecentSaves] = useState<SavedMatchMeta[]>([]);
   const [copiedTip, setCopiedTip] = useState(false);
+  const [showPushGuide, setShowPushGuide] = useState(false);
   const [savedSession, setSavedSession] = useState<ActiveNetSession | null>(() => loadActiveNetSession());
 
   useEffect(() => {
@@ -445,11 +451,29 @@ export const SetupScreen: React.FC<Props> = ({
               统一入口：1v1 极速单双人 &amp; 2v2 四人标准模式 · 军棋 × 三国杀 × 斗地主 × 血流麻将 × UNO
             </p>
           </div>
-          <label className="office-toggle-pill" title="仅静音游戏音效，不改变画面配色">
-            <input type="checkbox" checked={officeMode} onChange={onToggleOfficeMode} />
-            <span>{officeMode ? '🔇 已静音' : '🔊 音效开'}</span>
-          </label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-gold"
+              onClick={() => setShowPushGuide(true)}
+              title="查看 iPhone/安卓添加桌面与开启匿名锁屏提醒步骤"
+            >
+              📱 锁屏提醒与桌面指南
+            </button>
+            <label className="office-toggle-pill" title="仅静音游戏音效，不改变画面配色">
+              <input type="checkbox" checked={officeMode} onChange={onToggleOfficeMode} />
+              <span>{officeMode ? '🔇 已静音' : '🔊 音效开'}</span>
+            </label>
+          </div>
         </header>
+        {showPushGuide && (
+          <PushNotifyModal
+            roomCode={lobbyState?.roomCode ?? null}
+            desktopNotify={desktopNotify}
+            onToggleDesktopNotify={() => onToggleDesktopNotify?.()}
+            onClose={() => setShowPushGuide(false)}
+          />
+        )}
 
         {/* Primary Mode Tabs (Unified 1v1 + 2v2) */}
         <div className="setup-mode-bar">
