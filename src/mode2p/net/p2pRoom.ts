@@ -27,6 +27,18 @@ export interface RoomSeatSlot {
   connected: boolean;
 }
 
+export interface SavedRoomSummary {
+  code: string;
+  turn: number;
+  seatSummaries: Array<{
+    seat: number;
+    generalId: GeneralId;
+    alivePieces: number;
+    handCount: number;
+    huCount: number;
+  }>;
+}
+
 export interface RoomLobbyState {
   roomCode: string;
   roomName: string;
@@ -35,6 +47,7 @@ export interface RoomLobbyState {
   enableGenerals: boolean;
   slots: [RoomSeatSlot, RoomSeatSlot];
   started: boolean;
+  savedMatch?: SavedRoomSummary;
 }
 
 export type P2PMessage =

@@ -2060,4 +2060,38 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     expect(formatSeatLabel(1, 0, true, 'AI 东军')).toBe('东军（AI）');
     expect(formatSeatLabel(3, 3, false, '阿西')).toBe('西军·阿西（我方）');
   });
+
+  it('launches disjoint synchronized OpeningGeneralSession after dice for 4 humans', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhangfei',
+      southFormation: generatePresetFormation(0, 'balanced', 855),
+      southDingque: 'wan',
+      seatBots: [false, false, false, false],
+      deferFirstTurn: true,
+      seed: 855,
+    });
+    let guard = 0;
+    while (s.openingDiceSession && s.openingDiceSession.winnerSeat === null && guard++ < 40) {
+      const active = s.openingDiceSession.contenders[s.openingDiceSession.queueIdx];
+      s = dispatchAction(s, { type: 'ROLL_OPENING_DICE', seat: active });
+    }
+    const winner = s.openingDiceSession!.winnerSeat!;
+    s = dispatchAction(s, { type: 'CONFIRM_OPENING_DICE', seat: winner });
+    expect(s.turn).toBe(0);
+    expect(s.openingGeneralSession).toBeTruthy();
+    const seen = new Set<string>();
+    for (const seat of [0, 1, 2, 3] as const) {
+      const pool = s.openingGeneralSession!.candidates[seat]!;
+      expect(pool.length).toBeGreaterThanOrEqual(2);
+      for (const g of pool) {
+        expect(seen.has(g)).toBe(false);
+        seen.add(g);
+      }
+      s = dispatchAction(s, { type: 'PICK_OPENING_GENERAL', seat, generalId: pool[0] });
+    }
+    expect(s.openingGeneralSession).toBeNull();
+    expect(s.turn).toBe(1);
+    expect(s.currentSeat).toBe(winner);
+  });
 });

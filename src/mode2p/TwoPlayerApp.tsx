@@ -37,6 +37,11 @@ import {
   clearActiveNetSession,
   saveActiveNetSession,
 } from '../net/relayTransport';
+import {
+  SavedMatchRecord,
+  saveGameMatch,
+} from '../net/saveStore';
+import { getSeatPieceCount } from './engine/boardTopology';
 import { SetupScreen } from './ui/SetupScreen';
 import { LuzhanqiBoard } from './ui/LuzhanqiBoard';
 import { InspectInfo, PlayerPanels, PlayerTargetSession } from './ui/PlayerPanels';
@@ -144,7 +149,9 @@ export type TwoPlayerLaunchRequest =
         enableGenerals: boolean;
       };
     }
-  | { mode: 'join'; roomCode: string; nickname: string };
+  | { mode: 'join'; roomCode: string; nickname: string }
+  | { mode: 'resume_solo'; save: SavedMatchRecord }
+  | { mode: 'resume_room'; save: SavedMatchRecord; nickname: string };
 
 export interface TwoPlayerAppProps {
   officeMode: boolean;
@@ -187,6 +194,16 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const [netError, setNetError] = useState<string | null>(null);
   const [reconnectBanner, setReconnectBanner] = useState<string | null>(null);
   const [disconnectedSeats, setDisconnectedSeats] = useState<Seat[]>([]);
+  const [savedMatchCode, setSavedMatchCode] = useState<string | null>(null);
+  const [saveModalInfo, setSaveModalInfo] = useState<{
+    code: string;
+    storage: 'server' | 'local';
+    turn: number;
+    copied?: boolean;
+  } | null>(null);
+  const [draftTimeLeft, setDraftTimeLeft] = useState<number>(GENERAL_PICK_SECONDS);
+  const loadedSaveStateRef = useRef<GameState | null>(null);
+  const loadedSaveMetaRef = useRef<RoomLobbyState['savedMatch'] | undefined>(undefined);
 
   const timerRef = useRef<number | null>(null);
   const hostSessionRef = useRef<P2PHostSession | null>(null);
@@ -342,10 +359,16 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   }, []);
 
   const handleCreateRoom = useCallback(
-    (opts: { nickname: string; roomName: string; isPublic: boolean; preset: RoomPresetKey; enableGenerals: boolean }) => {
+    (
+      opts: { nickname: string; roomName: string; isPublic: boolean; preset: RoomPresetKey; enableGenerals: boolean },
+      savedMatch?: RoomLobbyState['savedMatch'],
+      savedState?: GameState
+    ) => {
       ensureLobbyDirectory();
       handleLeaveRoom();
       setNetError(null);
+      loadedSaveStateRef.current = savedState ?? null;
+      loadedSaveMetaRef.current = savedMatch;
       const code = generateRoomCode();
       const tempHostId = `host-${code}`;
       hostPeerIdRef.current = tempHostId;
@@ -357,6 +380,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         enableGenerals: opts.enableGenerals,
         slots: createPresetSlots(opts.nickname, tempHostId, opts.preset),
         started: false,
+        savedMatch,
       };
 
       const session = new P2PHostSession(code, {
@@ -572,28 +596,42 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     const cur = lobbyRef.current;
     if (!cur || netRoleRef.current !== 'host') return;
     if (!cur.slots.every((s) => s.kind !== 'empty')) return;
-    const seatBots: [boolean, boolean] = [cur.slots[0].kind === 'ai', cur.slots[1].kind === 'ai'];
-    const seatNames: [string, string] = [cur.slots[0].name, cur.slots[1].name];
-    const seatGenerals: Partial<Record<Seat, GeneralId>> = {};
-    const seatFormations: Partial<Record<Seat, Record<string, PieceKind>>> = {};
-    for (const sl of cur.slots) {
-      if (sl.kind === 'human') {
-        seatGenerals[sl.seat] = sl.generalId;
-        if (sl.formation) seatFormations[sl.seat] = sl.formation;
-      }
-    }
     const hostSeat = myLobbySeat ?? 0;
-    const started = createInitialState({
-      enableGenerals: cur.enableGenerals,
-      playerGeneral: cur.slots[hostSeat].generalId,
-      southFormation: cur.slots[0].formation ?? generatePresetFormation(0, 'balanced', 2026),
-      southDingque: null,
-      seatBots,
-      seatNames,
-      seatGenerals,
-      seatFormations,
-      deferFirstTurn: true,
-    });
+
+    let started: GameState;
+    if (loadedSaveStateRef.current) {
+      started = JSON.parse(JSON.stringify(loadedSaveStateRef.current)) as GameState;
+      for (const sl of cur.slots) {
+        started.players[sl.seat].isBot = sl.kind === 'ai';
+        started.players[sl.seat].name = sl.name;
+      }
+      setSavedMatchCode(cur.savedMatch?.code ?? null);
+      loadedSaveStateRef.current = null;
+      loadedSaveMetaRef.current = undefined;
+    } else {
+      const seatBots: [boolean, boolean] = [cur.slots[0].kind === 'ai', cur.slots[1].kind === 'ai'];
+      const seatNames: [string, string] = [cur.slots[0].name, cur.slots[1].name];
+      const seatGenerals: Partial<Record<Seat, GeneralId>> = {};
+      const seatFormations: Partial<Record<Seat, Record<string, PieceKind>>> = {};
+      for (const sl of cur.slots) {
+        if (sl.kind === 'human') {
+          seatGenerals[sl.seat] = sl.generalId;
+          if (sl.formation) seatFormations[sl.seat] = sl.formation;
+        }
+      }
+      setSavedMatchCode(null);
+      started = createInitialState({
+        enableGenerals: cur.enableGenerals,
+        playerGeneral: cur.slots[hostSeat].generalId,
+        southFormation: cur.slots[0].formation ?? generatePresetFormation(0, 'balanced', 2026),
+        southDingque: null,
+        seatBots,
+        seatNames,
+        seatGenerals,
+        seatFormations,
+        deferFirstTurn: true,
+      });
+    }
     syncLobbyToGuests({ ...cur, started: true });
     lobbyDirRef.current?.removeRoom(cur.roomCode);
 
@@ -604,8 +642,26 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     setBoardTargetSession(null);
     setDisconnectedSeats([]);
     hostSessionRef.current?.broadcast({ type: 'GAME_STATE_SYNC', state: started });
-    setOpeningStep('none'); // Synchronized OpeningDiceModal auto-renders while turn === 0!
+    setOpeningStep('none');
   }, [myLobbySeat, syncLobbyToGuests]);
+
+  const handleSaveCurrentMatch = useCallback(async (forceNewCode = false) => {
+    const cur = gameStateRef.current;
+    if (!cur || cur.turn <= 0) return;
+    const res = await saveGameMatch({
+      code: forceNewCode ? undefined : (savedMatchCode ?? undefined),
+      gameMode: '2p',
+      roomName: lobbyRef.current?.roomName || '1v1 对局',
+      hostName: lobbyRef.current?.slots[0]?.name || cur.players[0].name,
+      state: cur,
+    });
+    if (res.ok) {
+      setSavedMatchCode(res.code);
+      setSaveModalInfo({ code: res.code, storage: res.storage, turn: res.turn });
+    } else {
+      setNetError(res.error);
+    }
+  }, [savedMatchCode]);
 
   const launchedRef = useRef(false);
   useEffect(() => {
@@ -615,8 +671,75 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       handleCreateRoom(launch.opts);
     } else if (launch.mode === 'join') {
       handleJoinRoom(launch.roomCode, launch.nickname);
+    } else if (launch.mode === 'resume_solo') {
+      const cloned = JSON.parse(JSON.stringify(launch.save.state)) as GameState;
+      cloned.players[0].isBot = false;
+      cloned.players[1].isBot = true;
+      setSavedMatchCode(launch.save.code);
+      setMySeat(0);
+      setNetRole('solo');
+      netRoleRef.current = 'solo';
+      setGameState(cloned);
+      gameStateRef.current = cloned;
+      setOpeningStep('none');
+    } else if (launch.mode === 'resume_room') {
+      const cloned = JSON.parse(JSON.stringify(launch.save.state)) as GameState;
+      const summary: RoomLobbyState['savedMatch'] = {
+        code: launch.save.code,
+        turn: launch.save.turn,
+        seatSummaries: ([0, 1] as Seat[]).map((s) => ({
+          seat: s,
+          generalId: cloned.players[s].generalId,
+          alivePieces: getSeatPieceCount(cloned.board, s),
+          handCount: cloned.players[s].mainHand.length,
+          huCount: cloned.players[s].huCount,
+        })),
+      };
+      handleCreateRoom(
+        {
+          nickname: launch.nickname,
+          roomName: `续玩存档 #${launch.save.code}`,
+          isPublic: true,
+          preset: '2h',
+          enableGenerals: cloned.enableGenerals,
+        },
+        summary,
+        cloned
+      );
     }
   }, [launch, handleCreateRoom, handleJoinRoom]);
+
+  // Synchronized opening general draft countdown (20s)
+  const draftActive = Boolean(
+    gameState &&
+      gameState.turn === 0 &&
+      gameState.openingGeneralSession &&
+      openingStep === 'none'
+  );
+  useEffect(() => {
+    if (!draftActive || bossKeyActive) return;
+    setDraftTimeLeft(GENERAL_PICK_SECONDS);
+    const id = window.setInterval(() => {
+      setDraftTimeLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(id);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [draftActive, bossKeyActive]);
+
+  useEffect(() => {
+    if (!draftActive || bossKeyActive || draftTimeLeft > 0 || !gameState?.openingGeneralSession) return;
+    const gs = gameState.openingGeneralSession;
+    if (gs.pickedSeats.includes(mySeat)) return;
+    const auto = gs.candidates[mySeat]?.[0];
+    if (auto) {
+      handleDispatch({ type: 'PICK_OPENING_GENERAL', seat: mySeat, generalId: auto });
+    }
+  }, [draftActive, bossKeyActive, draftTimeLeft, gameState, mySeat, handleDispatch]);
 
   useEffect(() => {
     if (netRole === 'guest' || !gameState || bossKeyActive || openingStep !== 'none' || !isWaitingForBot(gameState)) return;
@@ -929,6 +1052,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   <option value={950}>AI 悠闲</option>
                 </select>
               )}
+              {gameState.turn > 0 && gameState.phase === 'playing' && netRole !== 'guest' && (
+                <button className="btn btn-sm btn-gold" onClick={() => void handleSaveCurrentMatch(false)} title="保存当前对局进度，获取对局序号">
+                  💾 保存
+                </button>
+              )}
               <button className="btn btn-sm" onClick={() => setShowRules(true)}>规则</button>
               <button className="btn btn-sm" onClick={() => { handleLeaveRoom(true); setGameState(null); setOpeningStep('none'); onExitToUnifiedLobby(); }}>
                 返回大厅
@@ -1119,6 +1247,107 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             </div>
             {inspectInfo.subtitle && <div className="inspect-sub">{inspectInfo.subtitle}</div>}
             <p className="inspect-desc">{inspectInfo.description}</p>
+          </div>
+        </div>
+      )}
+
+      {gameState && gameState.turn === 0 && gameState.openingGeneralSession && openingStep === 'none' && (() => {
+        const gs = gameState.openingGeneralSession;
+        const alreadyPicked = gs.pickedSeats.includes(mySeat);
+        const myPool = gs.candidates[mySeat] ?? [];
+        const pct = Math.max(0, Math.min(100, (draftTimeLeft / GENERAL_PICK_SECONDS) * 100));
+        return (
+          <div className="modal-backdrop">
+            <div className="modal-card general-pick-modal">
+              <div className="timed-modal-head">
+                <h2>👑 全体同步选将（{myPool.length} 选 1）</h2>
+                <span className={`timer-badge ${draftTimeLeft <= 5 ? 'timer-urgent' : ''}`}>剩余 {draftTimeLeft}s</span>
+              </div>
+              <div className="timer-bar-wrap">
+                <div className={`timer-bar-fill ${draftTimeLeft <= 5 ? 'timer-urgent' : ''}`} style={{ width: `${pct}%` }} />
+              </div>
+              <div className="draft-status-bar">
+                {([0, 1] as Seat[]).map((s) => {
+                  const done = gs.pickedSeats.includes(s);
+                  return (
+                    <span key={s} className={`draft-status-pill ${done ? 'done' : ''}`}>
+                      {formatSeatLabel(s, mySeat, gameState.players[s].isBot, gameState.players[s].name)}：
+                      {done ? '✅ 已锁定' : '⏳ 选将中'}
+                    </span>
+                  );
+                })}
+              </div>
+              {alreadyPicked ? (
+                <div className="draft-waiting-box">
+                  ✅ 你已选定主将 <strong>【{GENERALS[gameState.players[mySeat].generalId].name}】</strong>，正在等待对手完成选将后开战…
+                </div>
+              ) : (
+                <>
+                  <p className="dice-note">
+                    先手已定（{SEAT_SHORT[gameState.openingDice.winnerSeat]}军率先行动）！双方武将池互斥无重复，选完立即开战：
+                  </p>
+                  <div className="general-pick-grid">
+                    {myPool.map((gid, idx) => {
+                      const g = GENERALS[gid];
+                      return (
+                        <button
+                          key={gid}
+                          className={`gen-card gen-pick-card ${idx === 0 ? 'default-pick' : ''}`}
+                          onClick={() => handleDispatch({ type: 'PICK_OPENING_GENERAL', seat: mySeat, generalId: gid })}
+                        >
+                          <GeneralPortrait generalId={gid} size="md" officeMode={officeMode} />
+                          <div className="gen-top">
+                            <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
+                            <strong className="gen-name">{g.name}</strong>
+                            <span className="gen-hp">上限{g.handLimit}</span>
+                          </div>
+                          <div className="gen-skills">{g.skillNames.join(' · ')}</div>
+                          <div className="gen-desc">{g.summary}</div>
+                          {idx === 0 && <span className="dq-rec-tag">默认</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {saveModalInfo && (
+        <div className="modal-backdrop" onClick={() => setSaveModalInfo(null)}>
+          <div className="modal-card save-confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>💾 对局已保存</h2>
+              <button className="btn btn-sm" onClick={() => setSaveModalInfo(null)}>关闭</button>
+            </div>
+            <p className="dice-note">
+              下次在大厅「读取存档」输入下方<strong>对局序号</strong>即可继续当前第 <strong>{saveModalInfo.turn}</strong> 回合（支持单人续玩或联机开房续玩）：
+            </p>
+            <div className="save-code-display">
+              <strong>{saveModalInfo.code}</strong>
+              <span className="save-storage-tag">
+                {saveModalInfo.storage === 'server' ? '已存至服务器磁盘' : '已存至本机浏览器'}
+              </span>
+            </div>
+            <div className="prompt-actions modal-footer-actions">
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(saveModalInfo.code).catch(() => {});
+                  setSaveModalInfo((prev) => (prev ? { ...prev, copied: true } : null));
+                }}
+              >
+                {saveModalInfo.copied ? '✓ 已复制序号' : '📋 复制对局序号'}
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={() => void handleSaveCurrentMatch(true)}
+              >
+                另存为新序号
+              </button>
+            </div>
           </div>
         </div>
       )}

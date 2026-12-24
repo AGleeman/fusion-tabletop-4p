@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { createGameServer } from '../index.mjs';
@@ -173,5 +176,49 @@ describe('Self-hosted WebSocket game relay server', () => {
 
     host2.close();
     guest.close();
+  });
+
+  it('supports POST /api/saves, GET /api/saves list, GET /api/saves/:code and 404 on missing code', async () => {
+    const tmpSaves = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-saves-'));
+    try {
+      srv = createGameServer({ port: 0, keepaliveMs: 0, savesDir: tmpSaves });
+      const { port } = await srv.start();
+      const base = `http://127.0.0.1:${port}`;
+
+      // Missing code -> 404
+      const missRes = await fetch(`${base}/api/saves/S2NONE`);
+      expect(missRes.status).toBe(404);
+
+      // Create save
+      const postRes = await fetch(`${base}/api/saves`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gameMode: '2p',
+          roomName: '摸鱼局',
+          hostName: '房主A',
+          state: { turn: 5, marker: 'ok' },
+        }),
+      });
+      expect(postRes.status).toBe(200);
+      const created = (await postRes.json()) as { ok: boolean; code: string; turn: number };
+      expect(created.ok).toBe(true);
+      expect(created.code).toMatch(/^S2/);
+      expect(created.turn).toBe(5);
+
+      // Fetch by code
+      const getRes = await fetch(`${base}/api/saves/${created.code}`);
+      expect(getRes.status).toBe(200);
+      const loaded = (await getRes.json()) as { ok: boolean; save: { code: string; state: { marker: string } } };
+      expect(loaded.save.code).toBe(created.code);
+      expect(loaded.save.state.marker).toBe('ok');
+
+      // List
+      const listRes = await fetch(`${base}/api/saves`);
+      const list = (await listRes.json()) as { ok: boolean; saves: Array<{ code: string }> };
+      expect(list.saves.some((x) => x.code === created.code)).toBe(true);
+    } finally {
+      fs.rmSync(tmpSaves, { recursive: true, force: true });
+    }
   });
 });

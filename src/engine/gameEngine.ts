@@ -8,6 +8,7 @@ import {
   LogCategory,
   MahjongClaimOption,
   MahjongTile,
+  OpeningGeneralSession,
   OutsidePickItem,
   PendingPrompt,
   PIECE_META,
@@ -1421,6 +1422,7 @@ export function createInitialState(config: GameConfig): GameState {
       rolls: [2, 2, 2, 2],
       winnerSeat: 0,
     },
+    openingGeneralSession: null,
     mahjongWall: createMahjongWall(),
     mahjongDiscardCount: 0,
     turnFlags: {
@@ -2433,7 +2435,48 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         'system',
         `🎲 开局投骰子决定先手：南(${rolls[0]})、东(${rolls[1]})、北(${rolls[2]})、西(${rolls[3]}) → ${SEAT_SHORT[winnerSeat]}军点数最大，率先行动！`
       );
+      if (state.enableGenerals && state.players.some((pl) => !pl.isBot)) {
+        const pool = [...PLAYABLE_GENERAL_IDS];
+        shuffleInPlace(pool, state);
+        const pickedSeats: Seat[] = [];
+        for (const pl of state.players) {
+          if (!pl.isBot) continue;
+          const prefIdx = pool.indexOf(pl.generalId);
+          const gid = prefIdx !== -1 ? pool.splice(prefIdx, 1)[0] : pool.pop()!;
+          pl.generalId = gid;
+          pl.handLimit = GENERALS[gid].handLimit;
+          pickedSeats.push(pl.seat);
+        }
+        const humans = state.players.filter((pl) => !pl.isBot);
+        const perHuman = Math.max(2, Math.min(5, Math.floor(pool.length / humans.length)));
+        const candidates: Partial<Record<Seat, GeneralId[]>> = {};
+        for (const h of humans) {
+          candidates[h.seat] = pool.splice(0, perHuman);
+        }
+        state.openingGeneralSession = { candidates, pickedSeats };
+        addLog(state, 'general', `👑 先手已定（${SEAT_SHORT[winnerSeat]}军），进入全体玩家同步选将阶段！`);
+        return state;
+      }
       advanceToSeat(state, winnerSeat);
+      return state;
+    }
+
+    // ----- 0c. Synchronized Multiplayer Opening General Draft -----
+    case 'PICK_OPENING_GENERAL': {
+      const gs = state.openingGeneralSession;
+      if (state.turn !== 0 || !gs) return prevState;
+      if (gs.pickedSeats.includes(action.seat)) return prevState;
+      const pool = gs.candidates[action.seat];
+      if (!pool || !pool.includes(action.generalId)) return prevState;
+      const pl = state.players[action.seat];
+      pl.generalId = action.generalId;
+      pl.handLimit = GENERALS[action.generalId].handLimit;
+      gs.pickedSeats.push(action.seat);
+      addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军选定主将【${GENERALS[action.generalId].name}】！`);
+      if (gs.pickedSeats.length >= state.players.length) {
+        state.openingGeneralSession = null;
+        advanceToSeat(state, state.openingDice.winnerSeat);
+      }
       return state;
     }
 

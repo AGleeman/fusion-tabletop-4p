@@ -37,8 +37,45 @@ function safeSend(ws, data) {
   }
 }
 
+function generateSaveCode(savesDir, gameMode) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const prefix = gameMode === '2p' ? 'S2' : 'S4';
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let code = prefix;
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    if (!fs.existsSync(path.join(savesDir, `${code}.json`))) return code;
+  }
+  return `${prefix}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('存档体积过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf-8');
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new Error('无效的 JSON 请求体'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 export function createGameServer(options = {}) {
   const distDir = path.resolve(options.distDir || DEFAULT_DIST_DIR);
+  const savesDir = path.resolve(options.savesDir || path.join(__dirname, 'saves'));
   const host = options.host || process.env.HOST || '0.0.0.0';
   const port = options.port !== undefined ? Number(options.port) : Number(process.env.PORT || 3000);
   const keepaliveMs = options.keepaliveMs ?? 25000;
@@ -154,6 +191,104 @@ export function createGameServer(options = {}) {
           clients: wss.clients.size,
         })
       );
+      return;
+    }
+
+    if (pathname === '/api/saves' && req.method === 'POST') {
+      readJsonBody(req)
+        .then((body) => {
+          const gameMode = body?.gameMode === '2p' ? '2p' : body?.gameMode === '4p' ? '4p' : null;
+          if (!gameMode || !body?.state || typeof body.state !== 'object') {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: '存档参数不完整' }));
+            return;
+          }
+          fs.mkdirSync(savesDir, { recursive: true });
+          const rawCode = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+          const code = /^[A-Z0-9]{4,12}$/.test(rawCode) ? rawCode : generateSaveCode(savesDir, gameMode);
+          const record = {
+            code,
+            gameMode,
+            roomName: String(body.roomName || '未命名对局').slice(0, 24),
+            hostName: String(body.hostName || '房主').slice(0, 16),
+            turn: Number(body.state.turn || 0),
+            savedAt: Date.now(),
+            state: body.state,
+          };
+          fs.writeFileSync(path.join(savesDir, `${code}.json`), JSON.stringify(record), 'utf-8');
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(JSON.stringify({ ok: true, code, gameMode, turn: record.turn, savedAt: record.savedAt }));
+        })
+        .catch((err) => {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err?.message || '保存失败' }));
+        });
+      return;
+    }
+
+    if (pathname === '/api/saves' && req.method === 'GET') {
+      const list = [];
+      try {
+        if (fs.existsSync(savesDir)) {
+          for (const fname of fs.readdirSync(savesDir)) {
+            if (!fname.endsWith('.json')) continue;
+            try {
+              const raw = fs.readFileSync(path.join(savesDir, fname), 'utf-8');
+              const parsed = JSON.parse(raw);
+              if (parsed?.code) {
+                list.push({
+                  code: parsed.code,
+                  gameMode: parsed.gameMode === '2p' ? '2p' : '4p',
+                  roomName: parsed.roomName || '未命名对局',
+                  hostName: parsed.hostName || '房主',
+                  turn: Number(parsed.turn || 0),
+                  savedAt: Number(parsed.savedAt || 0),
+                });
+              }
+            } catch {
+              // ignore corrupt file
+            }
+          }
+        }
+      } catch {
+        // ignore read error
+      }
+      list.sort((a, b) => b.savedAt - a.savedAt);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(JSON.stringify({ ok: true, saves: list.slice(0, 20) }));
+      return;
+    }
+
+    if (pathname.startsWith('/api/saves/') && req.method === 'GET') {
+      const code = pathname.slice('/api/saves/'.length).trim().toUpperCase();
+      if (!/^[A-Z0-9]{4,12}$/.test(code)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: '无效的对局序号' }));
+        return;
+      }
+      const filePath = path.join(savesDir, `${code}.json`);
+      if (!fs.existsSync(filePath)) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: '未找到该对局序号对应的存档' }));
+        return;
+      }
+      try {
+        const record = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify({ ok: true, save: record }));
+      } catch {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: '存档文件读取失败' }));
+      }
       return;
     }
 

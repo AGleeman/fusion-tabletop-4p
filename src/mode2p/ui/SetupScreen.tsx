@@ -576,10 +576,24 @@ export const SetupScreen: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="setup-grid">
-              {renderFormationEditor()}
-              {renderGeneralPicker(lobbyState.enableGenerals)}
-            </div>
+            {lobbyState.savedMatch ? (
+              <div className="saved-room-banner">
+                <strong>💾 续玩存档 #{lobbyState.savedMatch.code}（第 {lobbyState.savedMatch.turn} 回合）</strong>
+                <span>请各位玩家选择各自原先的阵营席位，未入座席位可设为 AI，点击开始即可无缝续玩！</span>
+                <div className="saved-seat-summary-grid">
+                  {lobbyState.savedMatch.seatSummaries.map((ss) => (
+                    <div key={ss.seat} className="saved-seat-chip">
+                      <strong>{SEAT_SHORT[ss.seat as Seat]}军</strong> · {GENERALS[ss.generalId]?.name || '统帅'} · 棋{ss.alivePieces} · 牌{ss.handCount} · 胡{ss.huCount}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="setup-grid">
+                {renderFormationEditor()}
+                {renderGeneralPicker(lobbyState.enableGenerals)}
+              </div>
+            )}
 
             <div className="setup-footer">
               <div className="quick-rules">

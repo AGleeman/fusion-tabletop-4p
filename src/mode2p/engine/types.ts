@@ -615,6 +615,11 @@ export interface OpeningDiceSession {
   };
 }
 
+export interface OpeningGeneralSession {
+  candidates: Partial<Record<Seat, GeneralId[]>>;
+  pickedSeats: Seat[];
+}
+
 export interface GameConfig {
   enableGenerals: boolean;
   playerGeneral: GeneralId;
@@ -649,6 +654,7 @@ export interface GameState {
   unoLastPlayedBy: Seat | null;
   openingDice: OpeningDiceInfo;
   openingDiceSession?: OpeningDiceSession | null;
+  openingGeneralSession?: OpeningGeneralSession | null;
   mahjongWall: MahjongTile[];
   mahjongDiscardCount: number;
   turnFlags: TurnFlags;
@@ -669,6 +675,7 @@ export type GameAction =
   | { type: 'SET_OPENING_DICE'; dicePairs: [[number, number], [number, number]]; rolls: [number, number]; winnerSeat: Seat }
   | { type: 'ROLL_OPENING_DICE'; seat: Seat; power?: number; dirX?: number; dirY?: number }
   | { type: 'CONFIRM_OPENING_DICE'; seat: Seat }
+  | { type: 'PICK_OPENING_GENERAL'; seat: Seat; generalId: GeneralId }
   | { type: 'PLAY_SGS_CARD'; seat: Seat; cardId: string; targetSeat?: Seat; secondTargetSeat?: Seat; sourceNodeId?: string; targetNodeId?: string; targetZone?: 'hand' | 'weapon' | 'armor' | 'horsePlus' | 'horseMinus' | 'delay'; delayCardId?: string; recast?: boolean; asSha?: boolean; asShan?: boolean }
   | { type: 'PLAY_DDZ_COMBO'; seat: Seat; cardIds: string[]; targetSeat?: Seat; targetNodeId?: string }
   | { type: 'PASS_DDZ'; seat: Seat }

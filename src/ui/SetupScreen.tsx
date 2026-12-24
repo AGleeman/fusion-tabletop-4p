@@ -28,6 +28,11 @@ import {
   getRelayModeLabel,
   loadActiveNetSession,
 } from '../net/relayTransport';
+import {
+  SavedMatchMeta,
+  SavedMatchRecord,
+  listSavedMatches,
+} from '../net/saveStore';
 import { GeneralPortrait } from './GeneralPortrait';
 
 export type UnifiedCreatePresetKey =
@@ -53,6 +58,8 @@ interface Props {
           };
         }
       | { mode: 'join'; roomCode: string; nickname: string }
+      | { mode: 'resume_solo'; save: SavedMatchRecord }
+      | { mode: 'resume_room'; save: SavedMatchRecord; nickname: string }
   ) => void;
   // Multiplayer / Room Lobby bindings
   lobbyState: RoomLobbyState | null;
@@ -81,6 +88,8 @@ interface Props {
   onKickSeat: (seat: Seat) => void;
   onUpdateMyLobbySetup: (formation: Record<string, PieceKind>, generalId: GeneralId) => void;
   onStartLobbyGame: () => void;
+  onResumeSaveSolo: (code: string) => Promise<string | null>;
+  onResumeSaveRoom: (code: string, nickname: string) => Promise<string | null>;
 }
 
 const isCampLocal = (lr: number, lc: number) =>
@@ -115,6 +124,8 @@ export const SetupScreen: React.FC<Props> = ({
   onKickSeat,
   onUpdateMyLobbySetup,
   onStartLobbyGame,
+  onResumeSaveSolo,
+  onResumeSaveRoom,
 }) => {
   const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(initialRoomCode ? 'lobby' : 'lobby');
   const [enableGenerals, setEnableGenerals] = useState(true);
@@ -137,11 +148,21 @@ export const SetupScreen: React.FC<Props> = ({
   const [isPublic, setIsPublic] = useState(true);
   const [createPreset, setCreatePreset] = useState<UnifiedCreatePresetKey>('2p:2h');
   const [joinCode, setJoinCode] = useState(initialRoomCode);
+  const [saveCodeInput, setSaveCodeInput] = useState('');
+  const [saveLoadErr, setSaveLoadErr] = useState<string | null>(null);
+  const [saveLoading, setSaveLoading] = useState(false);
+  const [recentSaves, setRecentSaves] = useState<SavedMatchMeta[]>([]);
   const [copiedTip, setCopiedTip] = useState(false);
   const [savedSession, setSavedSession] = useState<ActiveNetSession | null>(() => {
     const s = loadActiveNetSession();
     return s && s.role === 'guest' ? s : null;
   });
+
+  useEffect(() => {
+    if (modeTab === 'lobby' && !lobbyState) {
+      void listSavedMatches().then(setRecentSaves);
+    }
+  }, [modeTab, lobbyState]);
 
   // Lobby formation state bound to active seat (host/guest)
   const activeEditSeat: Seat = modeTab === 'lobby' && lobbyState && myLobbySeat !== null ? myLobbySeat : 0;
@@ -655,6 +676,72 @@ export const SetupScreen: React.FC<Props> = ({
               </div>
             </div>
 
+            <div className="lobby-card save-load-box">
+              <div className="panel-title-row">
+                <h3>💾 读取存档（输入对局序号续玩）</h3>
+                <button className="btn btn-xs" onClick={() => void listSavedMatches().then(setRecentSaves)}>
+                  刷新存档列表
+                </button>
+              </div>
+              <div className="join-code-row">
+                <input
+                  className="lobby-input code-input"
+                  maxLength={12}
+                  value={saveCodeInput}
+                  onChange={(e) => {
+                    setSaveCodeInput(e.target.value.toUpperCase());
+                    setSaveLoadErr(null);
+                  }}
+                  placeholder="如 S2A8K3"
+                />
+                <button
+                  className="btn btn-primary"
+                  disabled={saveLoading || saveCodeInput.trim().length < 4}
+                  onClick={async () => {
+                    setSaveLoading(true);
+                    setSaveLoadErr(null);
+                    const err = await onResumeSaveRoom(saveCodeInput.trim(), nickname.trim() || '房主');
+                    setSaveLoading(false);
+                    if (err) setSaveLoadErr(err);
+                  }}
+                >
+                  📂 读档开房（联机续玩）
+                </button>
+                <button
+                  className="btn btn-gold"
+                  disabled={saveLoading || saveCodeInput.trim().length < 4}
+                  onClick={async () => {
+                    setSaveLoading(true);
+                    setSaveLoadErr(null);
+                    const err = await onResumeSaveSolo(saveCodeInput.trim());
+                    setSaveLoading(false);
+                    if (err) setSaveLoadErr(err);
+                  }}
+                >
+                  ⚡ 单人续玩（带AI）
+                </button>
+              </div>
+              {saveLoadErr && <div className="lobby-error-banner">⚠ {saveLoadErr}</div>}
+              {recentSaves.length > 0 && (
+                <div className="recent-saves-row">
+                  <span className="hint-text">最近存档：</span>
+                  {recentSaves.slice(0, 6).map((sv) => (
+                    <button
+                      key={sv.code}
+                      type="button"
+                      className="recent-save-chip"
+                      onClick={() => {
+                        setSaveCodeInput(sv.code);
+                        setSaveLoadErr(null);
+                      }}
+                    >
+                      #{sv.code} · {sv.gameMode === '2p' ? '1v1' : '2v2'} · 第{sv.turn}回合
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="lobby-card room-list-box">
               <div className="panel-title-row">
                 <h3>🌐 公开房间大厅（{publicRooms.length} 个房间等待中）</h3>
@@ -772,10 +859,24 @@ export const SetupScreen: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="setup-grid">
-              {renderFormationEditor()}
-              {renderGeneralPicker(lobbyState.enableGenerals)}
-            </div>
+            {lobbyState.savedMatch ? (
+              <div className="saved-room-banner">
+                <strong>💾 续玩存档 #{lobbyState.savedMatch.code}（第 {lobbyState.savedMatch.turn} 回合）</strong>
+                <span>请各位玩家选择各自原先的阵营席位，未入座席位可设为 AI，点击开始即可无缝续玩！</span>
+                <div className="saved-seat-summary-grid">
+                  {lobbyState.savedMatch.seatSummaries.map((ss) => (
+                    <div key={ss.seat} className="saved-seat-chip">
+                      <strong>{SEAT_SHORT[ss.seat as Seat]}军</strong> · {GENERALS[ss.generalId]?.name || '统帅'} · 棋{ss.alivePieces} · 牌{ss.handCount} · 胡{ss.huCount}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="setup-grid">
+                {renderFormationEditor()}
+                {renderGeneralPicker(lobbyState.enableGenerals)}
+              </div>
+            )}
 
             <div className="setup-footer">
               <div className="quick-rules">

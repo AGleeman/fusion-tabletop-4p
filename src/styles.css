@@ -2914,3 +2914,124 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
   background: #cbd5e1;
   border-color: #0f172a;
 }
+
+/* ===== Save/Resume Match & Synchronized General Draft Styles ===== */
+.save-load-box {
+  margin-top: 10px;
+}
+.recent-saves-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.recent-save-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 175, 55, 0.5);
+  background: rgba(212, 175, 55, 0.14);
+  color: #fef3c7;
+  cursor: pointer;
+}
+.recent-save-chip:hover {
+  background: rgba(212, 175, 55, 0.28);
+}
+
+.save-confirm-modal {
+  max-width: 440px;
+  width: 92vw;
+}
+.save-code-display {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px;
+  margin: 10px 0;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1.5px dashed #d4af37;
+}
+.save-code-display strong {
+  font-size: 28px;
+  letter-spacing: 3px;
+  color: #fde047;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.save-storage-tag {
+  font-size: 11px;
+  color: #a7f3d0;
+}
+
+.draft-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.draft-status-pill {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(51, 65, 85, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #e2e8f0;
+}
+.draft-status-pill.done {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #34d399;
+  color: #d1fae5;
+  font-weight: 700;
+}
+.draft-waiting-box {
+  padding: 18px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  text-align: center;
+  font-size: 13px;
+  color: #ecfdf5;
+}
+
+.saved-room-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(212, 175, 55, 0.14);
+  border: 1.5px solid #d4af37;
+  color: #fef3c7;
+  margin: 8px 0;
+}
+.saved-seat-summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.saved-seat-chip {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  color: #f8fafc;
+}
+
+/* Office mode overrides */
+.office-mode .recent-save-chip,
+.office-mode .save-code-display,
+.office-mode .draft-status-pill,
+.office-mode .draft-waiting-box,
+.office-mode .saved-room-banner,
+.office-mode .saved-seat-chip {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+.office-mode .save-code-display strong,
+.office-mode .save-storage-tag {
+  color: #0f172a;
+}
