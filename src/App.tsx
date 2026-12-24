@@ -390,6 +390,21 @@ export const App: React.FC = () => {
     }
   }, [gameState?.phase, netRole]);
 
+  const isPvpMatch = Boolean(
+    gameState &&
+      (gameState.players.some(
+        (p) => isEnemy(mySeat, p.seat) && (!p.isBot || Boolean(p.isManaged))
+      ) ||
+        lobbyState?.slots.some(
+          (s) => isEnemy(mySeat, s.seat) && s.kind === 'human'
+        ))
+  );
+  const effectiveGodView = !isPvpMatch && godView;
+
+  useEffect(() => {
+    if (isPvpMatch && godView) setGodView(false);
+  }, [isPvpMatch, godView]);
+
   useEffect(() => {
     setAudioMuted(officeMode);
     try {
@@ -1871,10 +1886,14 @@ export const App: React.FC = () => {
                 </button>
               )}
               <button
-                className={`btn btn-sm ${godView ? 'btn-gold' : ''}`}
-                onClick={() => setGodView((v) => !v)}
+                className={`btn btn-sm ${effectiveGodView ? 'btn-gold' : ''}`}
+                disabled={isPvpMatch}
+                title={isPvpMatch ? '真人玩家对决中已禁用透视暗棋，仅对战 AI 模式可开启' : '透视双方暗棋（仅对战 AI 可用）'}
+                onClick={() => {
+                  if (!isPvpMatch) setGodView((v) => !v);
+                }}
               >
-                {godView ? '👁 透视' : '透视暗棋'}
+                {isPvpMatch ? '🔒 透视禁用' : effectiveGodView ? '👁 透视' : '透视暗棋'}
               </button>
               {netRole !== 'guest' && (
                 <select
@@ -1958,7 +1977,7 @@ export const App: React.FC = () => {
                   state={gameState}
                   mySeat={mySeat}
                   selectedPieceNodeId={selectedPieceNodeId}
-                  godView={godView}
+                  godView={effectiveGodView}
                   officeMode={false}
                   targetHighlightIds={targetHighlightIds}
                   targetSourceNodeId={boardTargetSession?.sourceNodeId ?? null}

@@ -383,6 +383,21 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     }
   }, [gameState?.phase, netRole]);
 
+  const isPvpMatch = Boolean(
+    gameState &&
+      (gameState.players.some(
+        (p) => isEnemy(mySeat, p.seat) && (!p.isBot || Boolean(p.isManaged))
+      ) ||
+        lobbyState?.slots.some(
+          (s) => isEnemy(mySeat, s.seat) && s.kind === 'human'
+        ))
+  );
+  const effectiveGodView = !isPvpMatch && godView;
+
+  useEffect(() => {
+    if (isPvpMatch && godView) setGodView(false);
+  }, [isPvpMatch, godView]);
+
   useEffect(() => {
     setAudioMuted(officeMode);
     try { localStorage.setItem('fusion_office_mode_2p', officeMode ? '1' : '0'); } catch { /* ignore */ }
@@ -1543,8 +1558,15 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   {autoBotOnAway ? '📡 断线托管开' : '📡 断线托管关'}
                 </button>
               )}
-              <button className={`btn btn-sm ${godView ? 'btn-gold' : ''}`} onClick={() => setGodView((v) => !v)}>
-                {godView ? '👁 透视' : '透视暗棋'}
+              <button
+                className={`btn btn-sm ${effectiveGodView ? 'btn-gold' : ''}`}
+                disabled={isPvpMatch}
+                title={isPvpMatch ? '真人玩家对决中已禁用透视暗棋，仅对战 AI 模式可开启' : '透视双方暗棋（仅对战 AI 可用）'}
+                onClick={() => {
+                  if (!isPvpMatch) setGodView((v) => !v);
+                }}
+              >
+                {isPvpMatch ? '🔒 透视禁用' : effectiveGodView ? '👁 透视' : '透视暗棋'}
               </button>
               {netRole !== 'guest' && (
                 <select className="speed-select" value={aiSpeed} onChange={(e) => setAiSpeed(Number(e.target.value))}>
@@ -1608,7 +1630,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   state={gameState}
                   mySeat={mySeat}
                   selectedPieceNodeId={selectedPieceNodeId}
-                  godView={godView}
+                  godView={effectiveGodView}
                   officeMode={false}
                   targetHighlightIds={targetHighlightIds}
                   targetSourceNodeId={boardTargetSession?.sourceNodeId ?? null}
