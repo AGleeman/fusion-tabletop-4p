@@ -1753,6 +1753,19 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 onCatchUno={(targetSeat) => handleDispatch({ type: 'CATCH_UNO', catcherSeat: mySeat, targetSeat })}
               />
 
+              {gameState.phase === 'playing' && (
+                <FloatingEventToasts
+                  turn={gameState.turn}
+                  logs={gameState.logs}
+                  isMyTurn={gameState.turn > 0 && !gameState.pendingPrompt && gameState.currentSeat === mySeat}
+                  isMyPrompt={getPendingActorSeat(gameState) === mySeat}
+                  promptHint={gameState.pendingPrompt ? (PROMPT_HINTS[gameState.pendingPrompt.kind] ?? null) : null}
+                  bossKeyActive={bossKeyActive}
+                  desktopNotify={desktopNotify}
+                  baseTitle={GAME_TITLE}
+                />
+              )}
+
               <div className="board-center">
                 <LuzhanqiBoard
                   state={gameState}
@@ -1848,19 +1861,6 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               </div>
             </aside>
           </div>
-
-          {gameState.phase === 'playing' && (
-            <FloatingEventToasts
-              turn={gameState.turn}
-              logs={gameState.logs}
-              isMyTurn={gameState.turn > 0 && !gameState.pendingPrompt && gameState.currentSeat === mySeat}
-              isMyPrompt={getPendingActorSeat(gameState) === mySeat}
-              promptHint={gameState.pendingPrompt ? (PROMPT_HINTS[gameState.pendingPrompt.kind] ?? null) : null}
-              bossKeyActive={bossKeyActive}
-              desktopNotify={desktopNotify}
-              baseTitle={GAME_TITLE}
-            />
-          )}
 
           {gameState.phase === 'ended' && (
             <div className="modal-backdrop">

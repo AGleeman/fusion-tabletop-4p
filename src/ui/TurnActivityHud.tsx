@@ -148,7 +148,7 @@ export const FloatingEventToasts: React.FC<{
   const lastNotifyAtRef = useRef(0);
 
   const pushToast = (toast: ToastItem, durationMs: number) => {
-    setToasts((prev) => [...prev, toast].slice(-3));
+    setToasts((prev) => [...prev, toast].slice(-2));
     const t = window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.key !== toast.key));
       timersRef.current.delete(toast.key);
@@ -248,16 +248,22 @@ export const FloatingEventToasts: React.FC<{
     }
   }, [logs, bossKeyActive]);
 
-  if (bossKeyActive || toasts.length === 0) return null;
+  if (bossKeyActive) return null;
 
   return (
-    <div className="event-toast-stack" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.key} className={`event-toast kind-${t.kind}`}>
-          <span className="et-tag">{t.tag}</span>
-          <span className="et-text">{t.text}</span>
+    <div className="event-toast-dock" aria-live="polite">
+      {toasts.length > 0 ? (
+        <div className="event-toast-stack">
+          {toasts.map((t) => (
+            <div key={t.key} className={`event-toast kind-${t.kind}`} title={t.text}>
+              <span className="et-tag">{t.tag}</span>
+              <span className="et-text">{t.text}</span>
+            </div>
+          ))}
         </div>
-      ))}
+      ) : (
+        <div className="event-toast-idle">💬 实时战报提示栏 · 暂无新动态</div>
+      )}
     </div>
   );
 };
