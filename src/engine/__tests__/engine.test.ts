@@ -6,6 +6,7 @@ import {
   getLegalMoves,
   getNonFlagNodes,
   getOutsideCampNonFlagNodes,
+  getReviveEligibleNodeIds,
   getSeatPieceCount,
   getTrickEligibleTargets,
   nodeId,
@@ -23,6 +24,7 @@ import {
   dispatchAction,
   getEffectiveHandLimit,
   getRemainingChessMoves,
+  getRevivablePieceKinds,
   getValidEndTurnStatus,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
@@ -296,12 +298,18 @@ describe('Strict 【杀】-to-Capture & Retreat-to-Previous-Square', () => {
     if (s.pendingPrompt?.kind === 'REVIVE_PIECE_PICK') {
       s = dispatchAction(s, { type: 'PICK_REVIVE_PIECE', seat: 0, pieceKind: s.pendingPrompt.options[0] });
     }
+    if (s.pendingPrompt?.kind === 'REVIVE_NODE_PICK') {
+      s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: dropIds[0] });
+    }
     expect(getSeatPieceCount(s.board, 0)).toBe(countStart - 1);
 
     const r1 = makeCard('r_1', '扑克', 'spade', 3, { category: 'poker' });
     const r2 = makeCard('r_2', '扑克', 'club', 4, { category: 'poker' });
     s.players[0].mainHand.push(r1, r2);
     s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'rende', cardIds: [r1.id, r2.id] });
+    if (s.pendingPrompt?.kind === 'REVIVE_NODE_PICK') {
+      s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: dropIds[1] });
+    }
     expect(getSeatPieceCount(s.board, 0)).toBe(countStart);
   });
 });
@@ -837,6 +845,10 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     s.players[0].fallenPieces = ['company'];
     const beforeRevive = getSeatPieceCount(s.board, 0);
     s = dispatchAction(s, { type: 'USE_DDZ_STACK', seat: 0, effect: 'peach' });
+    if (s.pendingPrompt?.kind === 'REVIVE_NODE_PICK') {
+      const slot = getReviveEligibleNodeIds(s.board, 0)[0];
+      s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: slot });
+    }
     expect(getSeatPieceCount(s.board, 0)).toBe(beforeRevive + 1);
     s = dispatchAction(s, { type: 'USE_DDZ_STACK', seat: 0, effect: 'wine' });
     expect(s.players[0].wineActive).toBe(true);
@@ -1441,19 +1453,28 @@ describe('Unlimited 【杀】 Chess Moves & Bug Fixes', () => {
       expect(s.pendingPrompt.options).toEqual(['commander', 'bomb']);
     }
     s = dispatchAction(s, { type: 'PICK_REVIVE_PIECE', seat: 0, pieceKind: 'bomb' });
+    expect(s.pendingPrompt?.kind).toBe('REVIVE_NODE_PICK');
+    const campSlot = TOPOLOGY.campNodesBySeat[0].find((n) => n.kind === 'camp' && !s.board[n.id])!.id;
+    // Out-of-territory center/enemy node MUST be rejected
+    expect(dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: nodeId(8, 8) })).toBe(s);
+    // Reviving directly into own empty 行营 camp IS allowed!
+    s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: campSlot });
     expect(s.pendingPrompt).toBeNull();
+    expect(s.board[campSlot]?.kind).toBe('bomb');
     expect(getSeatPieceCount(s.board, 0)).toBe(beforeRevive + 1);
     expect(s.players[0].fallenPieces).toEqual(['commander']);
 
-    // 4. Single revivable kind auto-revives immediately without opening REVIVE_PIECE_PICK
+    // 4. Single revivable kind still lets human pick placement node via REVIVE_NODE_PICK!
     const peach = makeCard('p_auto', '桃', 'heart', 7);
     s.players[0].mainHand = [peach, makeCard('p_keep', '闪', 'club', 8)];
     s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: peach.id });
+    expect(s.pendingPrompt?.kind).toBe('REVIVE_NODE_PICK');
+    s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: nonFlagIds[0] });
     expect(s.pendingPrompt).toBeNull();
     expect(getSeatPieceCount(s.board, 0)).toBe(beforeRevive + 2);
     expect(s.players[0].fallenPieces).toEqual([]);
 
-    // 5. 桃园结义 & losing 白银狮子 also trigger REVIVE_PIECE_PICK when >=2 distinct revivable pieces exist
+    // 5. 桃园结义 & losing 白银狮子 trigger REVIVE_PIECE_PICK -> REVIVE_NODE_PICK when >=2 distinct revivable pieces exist
     s.board[nonFlagIds[0]] = null;
     s.board[nonFlagIds[1]] = null;
     s.players[0].fallenPieces = ['corps', 'engineer'];
@@ -1462,6 +1483,8 @@ describe('Unlimited 【杀】 Chess Moves & Bug Fixes', () => {
     s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: ty.id });
     expect(s.pendingPrompt?.kind).toBe('REVIVE_PIECE_PICK');
     s = dispatchAction(s, { type: 'PICK_REVIVE_PIECE', seat: 0, pieceKind: 'engineer' });
+    expect(s.pendingPrompt?.kind).toBe('REVIVE_NODE_PICK');
+    s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: nonFlagIds[0] });
     expect(s.players[0].fallenPieces).toEqual(['corps']);
 
     s.players[0].fallenPieces = ['corps', 'platoon'];
@@ -1471,7 +1494,20 @@ describe('Unlimited 【杀】 Chess Moves & Bug Fixes', () => {
     s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: newArmor.id });
     expect(s.pendingPrompt?.kind).toBe('REVIVE_PIECE_PICK');
     s = dispatchAction(s, { type: 'PICK_REVIVE_PIECE', seat: 0, pieceKind: 'platoon' });
+    expect(s.pendingPrompt?.kind).toBe('REVIVE_NODE_PICK');
+    s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: nonFlagIds[1] });
     expect(s.players[0].fallenPieces).toEqual(['corps']);
+
+    // 6. When ALL 30 own-territory nodes are occupied, revival is completely blocked!
+    s.players[0].fallenPieces = ['commander'];
+    for (const n of TOPOLOGY.campNodesBySeat[0]) {
+      if (!s.board[n.id]) s.board[n.id] = { id: `fill_${n.id}`, owner: 0, kind: 'engineer', revealed: true };
+    }
+    expect(getReviveEligibleNodeIds(s.board, 0)).toEqual([]);
+    expect(getRevivablePieceKinds(s, 0)).toEqual([]);
+    const blockedPeach = makeCard('p_blocked', '桃', 'heart', 9);
+    s.players[0].mainHand = [blockedPeach];
+    expect(dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: blockedPeach.id })).toBe(s);
   });
 });
 
