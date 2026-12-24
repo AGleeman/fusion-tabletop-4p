@@ -11,14 +11,17 @@ import {
 import {
   canAttackWithChess,
   canBonusAttackWithChess,
+  canCardBeWuxie,
   getEffectiveHandLimit,
   getFlagRescueOptions,
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getScoutEligibleNodeIds,
   hasAnyEmptyLegalMove,
+  hasAwakened,
   hasGeneral,
   hasUnlimitedSha,
+  hasUsedLimited,
   hasZhangbaSha,
   isCardUsableAsSha,
   isGuicaiCard,
@@ -466,7 +469,10 @@ export function computeBotAction(state: GameState): GameAction | null {
           }
         }
         if (prompt.canWuxie) {
-          const wx = state.players[seat].mainHand.find((c) => c.name === '无懈可击');
+          const pSeat = state.players[seat];
+          const wx =
+            pSeat.mainHand.find((c) => c.name === '无懈可击') ??
+            pSeat.mainHand.find((c) => canCardBeWuxie(state, pSeat, c));
           if (wx) {
             return { type: 'RESPOND_TRICK_REVERSE', seat, wuxieCardId: wx.id };
           }
@@ -504,7 +510,9 @@ export function computeBotAction(state: GameState): GameAction | null {
 
     if (prompt.kind === 'SIMAYI_GUICAI') {
       const sm = state.players[prompt.simayiSeat];
-      const candidates = sm.mainHand.filter(isGuicaiCard);
+      const isBlack = (c: SgsCard) =>
+        c.suit === 'spade' || c.suit === 'club' || (c.suit === 'uno' && (c.unoColor === 'blue' || c.unoColor === 'green'));
+      const candidates = sm.mainHand.filter((c) => isGuicaiCard(c) && (prompt.modifierKind !== 'guidao' || isBlack(c)));
       const isFriendly = !isEnemy(prompt.simayiSeat, prompt.judgeTargetSeat);
       const isRed = (c: SgsCard) =>
         c.suit === 'heart' || c.suit === 'diamond' || (c.suit === 'uno' && (c.unoColor === 'red' || c.unoColor === 'yellow'));
@@ -527,6 +535,36 @@ export function computeBotAction(state: GameState): GameAction | null {
         else if (!isFriendly && !isHit) pick = candidates.find((c) => c.suit === 'spade' && c.rank >= 2 && c.rank <= 9);
       }
       return { type: 'RESPOND_GUICAI', seat: prompt.simayiSeat, cardId: pick?.id };
+    }
+
+    if (prompt.kind === 'GUANXING_PICK') {
+      const pool = [...prompt.cards];
+      const topCards: SgsCard[] = [];
+      const bottomCards: SgsCard[] = [];
+      const isSafeForDelay = (c: SgsCard, name: string) => {
+        if (name === '乐不思蜀') return c.suit === 'heart';
+        if (name === '兵粮寸断') return c.suit === 'club';
+        if (name === '闪电') return !(c.suit === 'spade' && c.rank >= 2 && c.rank <= 9);
+        return true;
+      };
+      for (const dt of prompt.pendingDelays) {
+        const idx = pool.findIndex((c) => isSafeForDelay(c, dt.name));
+        if (idx !== -1) topCards.push(pool.splice(idx, 1)[0]);
+      }
+      const ranked = [...pool].sort((a, b) => scoreCardForPick(b) - scoreCardForPick(a));
+      for (const c of ranked) {
+        if (scoreCardForPick(c) < 60 && bottomCards.length < 3 && topCards.length >= Math.max(1, prompt.pendingDelays.length)) {
+          bottomCards.push(c);
+        } else {
+          topCards.push(c);
+        }
+      }
+      return {
+        type: 'RESPOND_GUANXING',
+        seat: prompt.seat,
+        topCardIds: topCards.map((c) => c.id),
+        bottomCardIds: bottomCards.map((c) => c.id),
+      };
     }
 
     if (prompt.kind === 'TUXI_CHOICE') {
@@ -675,6 +713,85 @@ export function computeBotAction(state: GameState): GameAction | null {
         const sorted = [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b));
         return { type: 'USE_GENERAL_SKILL', seat, skill: 'rende', cardIds: [sorted[0].id, sorted[1].id] };
       }
+    }
+    const isRedC = (c: SgsCard) =>
+      c.suit === 'heart' || c.suit === 'diamond' || (c.suit === 'uno' && (c.unoColor === 'red' || c.unoColor === 'yellow'));
+    const isBlackC = (c: SgsCard) =>
+      c.suit === 'spade' || c.suit === 'club' || (c.suit === 'uno' && (c.unoColor === 'blue' || c.unoColor === 'green'));
+    const enemies = state.players.filter((x) => !x.eliminated && isEnemy(seat, x.seat));
+    const targetEnemy = enemies.find((x) => getTrickEligibleTargets(state.board, x.seat).length > 0) ?? enemies[0];
+    const hasEnemyOutside = Boolean(targetEnemy && getTrickEligibleTargets(state.board, targetEnemy.seat).length > 0);
+
+    if (hasGeneral(state, p, 'jiaxu') && !hasUsedLimited(p, 'luanwu') && !usedSkills.includes('luanwu') && hasEnemyOutside) {
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'luanwu' };
+    }
+    if (hasGeneral(state, p, 'zhonghui') && hasAwakened(p, 'zili') && !usedSkills.includes('paiyi') && (p.markerPiles?.['权']?.length ?? 0) > 0) {
+      const overEnemy = enemies.find((x) => x.mainHand.length + 2 > p.mainHand.length && getTrickEligibleTargets(state.board, x.seat).length > 0);
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'paiyi', targetSeat: overEnemy ? overEnemy.seat : seat };
+    }
+    if (hasGeneral(state, p, 'dengai') && hasAwakened(p, 'zaoxian') && !usedSkills.includes('jixi') && (p.markerPiles?.['田']?.length ?? 0) > 0 && targetEnemy) {
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'jixi', targetSeat: targetEnemy.seat };
+    }
+    if (hasGeneral(state, p, 'caoren') && !usedSkills.includes('jushou') && p.mainHand.length <= 6) {
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'jushou' };
+    }
+    if (hasGeneral(state, p, 'wolong') && !usedSkills.includes('huoji') && hasEnemyOutside) {
+      const rc = p.mainHand.find((c) => isRedC(c) && scoreCardForPick(c) < 88);
+      if (rc) return { type: 'USE_GENERAL_SKILL', seat, skill: 'huoji', cardIds: [rc.id], targetSeat: targetEnemy!.seat };
+    }
+    if (hasGeneral(state, p, 'pangtong') && !usedSkills.includes('lianhuan')) {
+      const cc = p.mainHand.find((c) => c.suit === 'club' && scoreCardForPick(c) < 80);
+      if (cc) return { type: 'USE_GENERAL_SKILL', seat, skill: 'lianhuan', cardIds: [cc.id], targetSeat: targetEnemy?.seat };
+    }
+    if (hasGeneral(state, p, 'dianwei') && !usedSkills.includes('qiangxi') && hasEnemyOutside) {
+      const drop = p.mainHand.find((c) => c.category === 'weapon' && p.equipment.weapon && scoreWeaponTier(c.name) <= scoreWeaponTier(p.equipment.weapon.name))
+        ?? (p.mainHand.length >= 4 ? [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b))[0] : undefined);
+      if (drop) return { type: 'USE_GENERAL_SKILL', seat, skill: 'qiangxi', cardIds: [drop.id], targetSeat: targetEnemy!.seat };
+    }
+    if (hasGeneral(state, p, 'taishici') && !usedSkills.includes('tianyi') && targetEnemy && targetEnemy.mainHand.length > 0) {
+      const high = p.mainHand.find((c) => c.rank >= 10 && c.category !== 'uno');
+      if (high) return { type: 'USE_GENERAL_SKILL', seat, skill: 'tianyi', cardIds: [high.id], targetSeat: targetEnemy.seat };
+    }
+    if (hasGeneral(state, p, 'xunyu') && !usedSkills.includes('quhu') && hasEnemyOutside && targetEnemy!.mainHand.length > 0) {
+      const high = p.mainHand.find((c) => c.rank >= 11 && c.category !== 'uno');
+      if (high) return { type: 'USE_GENERAL_SKILL', seat, skill: 'quhu', cardIds: [high.id], targetSeat: targetEnemy!.seat };
+    }
+    if (hasGeneral(state, p, 'yuanshao') && !usedSkills.includes('luanji') && hasEnemyOutside) {
+      let pair: [string, string] | null = null;
+      for (let i = 0; i < p.mainHand.length && !pair; i++) {
+        for (let j = i + 1; j < p.mainHand.length; j++) {
+          if (p.mainHand[i].suit === p.mainHand[j].suit && p.mainHand[i].suit !== 'joker' && scoreCardForPick(p.mainHand[i]) < 78 && scoreCardForPick(p.mainHand[j]) < 78) {
+            pair = [p.mainHand[i].id, p.mainHand[j].id];
+            break;
+          }
+        }
+      }
+      if (pair) return { type: 'USE_GENERAL_SKILL', seat, skill: 'luanji', cardIds: pair };
+    }
+    if (hasGeneral(state, p, 'yanliangwenchou') && !usedSkills.includes('shuangxiong') && p.shuangxiongColor && hasEnemyOutside) {
+      const needRed = p.shuangxiongColor === 'black';
+      const mc = p.mainHand.find((c) => (needRed ? isRedC(c) : isBlackC(c)) && scoreCardForPick(c) < 80);
+      if (mc) return { type: 'USE_GENERAL_SKILL', seat, skill: 'shuangxiong', cardIds: [mc.id], targetSeat: targetEnemy!.seat };
+    }
+    if (hasGeneral(state, p, 'xuhuang') && !usedSkills.includes('duanliang')) {
+      const dlTarget = enemies.find((x) => !x.delayTricks.some((d) => d.name === '兵粮寸断'));
+      const bc = p.mainHand.find((c) => isBlackC(c) && (c.category === 'basic' || c.category === 'weapon' || c.category === 'armor' || c.category === 'horse_plus' || c.category === 'horse_minus') && scoreCardForPick(c) < 80);
+      if (dlTarget && bc) return { type: 'USE_GENERAL_SKILL', seat, skill: 'duanliang', cardIds: [bc.id], targetSeat: dlTarget.seat };
+    }
+    if (hasGeneral(state, p, 'lusu') && !usedSkills.includes('dimeng')) {
+      const rich = enemies.find((x) => x.mainHand.length >= p.mainHand.length + 2);
+      if (rich) return { type: 'USE_GENERAL_SKILL', seat, skill: 'dimeng', targetSeat: rich.seat };
+    }
+    if (hasGeneral(state, p, 'zhanghe') && !usedSkills.includes('qiaobian') && p.delayTricks.length > 0 && p.mainHand.length >= 1) {
+      const worst = [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b))[0];
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'qiaobian', cardIds: [worst.id], targetSeat: targetEnemy?.seat };
+    }
+    if (hasGeneral(state, p, 'jiangwei') && !usedSkills.includes('tiaoxin') && targetEnemy && targetEnemy.mainHand.length > 0) {
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'tiaoxin', targetSeat: targetEnemy.seat };
+    }
+    if (hasGeneral(state, p, 'yuji') && !usedSkills.includes('guhuo') && p.mainHand.length >= 3) {
+      const worst = [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b))[0];
+      return { type: 'USE_GENERAL_SKILL', seat, skill: 'guhuo', cardIds: [worst.id], targetSeat: targetEnemy?.seat };
     }
   }
 

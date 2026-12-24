@@ -6,6 +6,7 @@ import { GENERALS } from '../engine/generals';
 import { SUIT_LABEL, formatTile } from '../engine/mahjong';
 import { rankLabel, suitSymbol } from '../engine/junzhengDeck';
 import { GeneralPortrait } from './GeneralPortrait';
+import { MarkerBar } from './MarkerBar';
 
 export interface InspectInfo {
   title: string;
@@ -196,6 +197,7 @@ export const PlayerPanels: React.FC<Props> = ({
                   {p.unoStack > 0 && <span className="uno-ok-badge">🎴叠×{p.unoStack}</span>}
                   {(p.caocaoBonusSha ?? 0) > 0 && <span className="next-turn-badge">👑蓄杀×{p.caocaoBonusSha}</span>}
                 </div>
+                <MarkerBar player={p} enableGenerals={state.enableGenerals} compact />
               </div>
             </div>
 

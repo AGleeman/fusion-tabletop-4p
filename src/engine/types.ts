@@ -179,9 +179,10 @@ export interface MahjongClaimOption {
   canPeng: boolean;
 }
 
-// ===== Generals (三国杀标准包) =====
+// ===== Generals (标准 + 风火林山 + 钟会 = 45将) =====
 export type GeneralId =
   | 'none'
+  // 标准 (12)
   | 'caocao'
   | 'simayi'
   | 'guojia'
@@ -193,14 +194,57 @@ export type GeneralId =
   | 'zhaoyun'
   | 'lumeng'
   | 'huangyueying'
-  | 'sunquan';
+  | 'sunquan'
+  // 风 (8)
+  | 'xiahouyuan'
+  | 'caoren'
+  | 'huangzhong'
+  | 'weiyan'
+  | 'xiaoqiao'
+  | 'zhoutai'
+  | 'zhangjiao'
+  | 'yuji'
+  // 火 (8)
+  | 'dianwei'
+  | 'xunyu'
+  | 'wolong'
+  | 'pangtong'
+  | 'taishici'
+  | 'yuanshao'
+  | 'yanliangwenchou'
+  | 'pangde'
+  // 林 (8)
+  | 'xuhuang'
+  | 'caopi'
+  | 'menghuo'
+  | 'zhurong'
+  | 'sunjian'
+  | 'lusu'
+  | 'dongzhuo'
+  | 'jiaxu'
+  // 山 (8)
+  | 'zhanghe'
+  | 'dengai'
+  | 'jiangwei'
+  | 'liushan'
+  | 'sunce'
+  | 'zhangzhaozhanghong'
+  | 'zuoci'
+  | 'caiwenji'
+  // 一将成名 (1)
+  | 'zhonghui';
+
+export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '将';
 
 export interface GeneralDef {
   id: GeneralId;
   name: string;
   kingdom: '魏' | '蜀' | '吴' | '群';
-  handLimit: number; // 主手牌上限（按武将原版体力上限：3 或 4）
+  pack: GeneralPack;
+  handLimit: number; // 主手牌上限（按武将原版体力上限×2）
   skillNames: string[];
+  limitedSkills?: string[];
+  awakeningSkills?: string[];
   summary: string;
 }
 
@@ -226,6 +270,15 @@ export interface PlayerState {
   pendingGeneralId?: GeneralId | null;
   pendingSecondaryGeneralId?: GeneralId | null;
   usedSkillsThisTurn?: string[];
+  markerPiles?: Record<string, SgsCard[]>;
+  usedLimitedSkills?: string[];
+  awakenedSkills?: string[];
+  zuociAvatarGeneralId?: GeneralId;
+  shuangxiongColor?: 'red' | 'black' | null;
+  jushouHandBonus?: number;
+  xingshangCountThisTurn?: number;
+  tianxiangUsedThisTurn?: boolean;
+  beigeUsedThisTurn?: boolean;
   handLimit: number; // 主手牌上限（3 或 4）
   fallenPieces: PieceKind[]; // 已阵亡非军旗棋子（供桃/桃园/仁德复活）
   chained: boolean;
@@ -491,12 +544,20 @@ export interface MissileTargetPrompt {
   remainingShots?: number;
 }
 
+export interface GuanxingPickPrompt {
+  kind: 'GUANXING_PICK';
+  seat: Seat;
+  cards: SgsCard[];
+  pendingDelays: SgsCard[];
+}
+
 export interface SimayiGuicaiPrompt {
   kind: 'SIMAYI_GUICAI';
   simayiSeat: Seat;
   judgeTargetSeat: Seat;
   trickName: '闪电' | '乐不思蜀' | '兵粮寸断' | '八卦阵';
   judgeCard: SgsCard;
+  modifierKind?: 'guicai' | 'guidao';
   delayCard?: SgsCard;
   remainingDelays?: SgsCard[];
   baguaContext?: {
@@ -548,6 +609,7 @@ export type PendingPrompt =
   | RevivePiecePickPrompt
   | ReviveNodePickPrompt
   | FlagDyingRescuePrompt
+  | GuanxingPickPrompt
   | SimayiGuicaiPrompt
   | TuxiChoicePrompt
   | DdzChainPrompt
@@ -749,7 +811,35 @@ export type GameAction =
   | { type: 'PICK_QILIN_HORSE'; seat: Seat; slot: 'horsePlus' | 'horseMinus' }
   | { type: 'RESPOND_SGS'; seat: Seat; cardId?: string; extraCardId?: string; useDdzStack?: boolean; accept: boolean }
   | { type: 'RESPOND_TRICK_REVERSE'; seat: Seat; reverseCardId?: string; wuxieCardId?: string }
-  | { type: 'USE_GENERAL_SKILL'; seat: Seat; skill: 'rende' | 'zhiheng' | 'tuxi'; cardIds?: string[]; targetSeat?: Seat; secondTargetSeat?: Seat }
+  | {
+      type: 'USE_GENERAL_SKILL';
+      seat: Seat;
+      skill:
+        | 'rende'
+        | 'zhiheng'
+        | 'tuxi'
+        | 'shensu'
+        | 'jushou'
+        | 'guhuo'
+        | 'qiangxi'
+        | 'quhu'
+        | 'huoji'
+        | 'lianhuan'
+        | 'tianyi'
+        | 'luanji'
+        | 'shuangxiong'
+        | 'duanliang'
+        | 'dimeng'
+        | 'luanwu'
+        | 'qiaobian'
+        | 'jixi'
+        | 'tiaoxin'
+        | 'paiyi';
+      cardIds?: string[];
+      targetSeat?: Seat;
+      secondTargetSeat?: Seat;
+    }
+  | { type: 'RESPOND_GUANXING'; seat: Seat; topCardIds: string[]; bottomCardIds: string[] }
   | { type: 'SET_GENERAL'; seat: Seat; generalId: GeneralId }
   | { type: 'QUEUE_GENERAL_SWAP'; seat: Seat; slot: 'primary' | 'secondary'; generalId: GeneralId }
   | { type: 'SET_DINGQUE'; seat: Seat; suit: MahjongSuit }

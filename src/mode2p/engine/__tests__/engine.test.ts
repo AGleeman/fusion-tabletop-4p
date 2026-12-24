@@ -18,14 +18,19 @@ import { canPlayAsUno, isUnoPlayableCard } from '../uno';
 import { checkHu, createMahjongWall, getTingTiles } from '../mahjong';
 import {
   canBonusAttackWithChess,
+  canCardBeWuxie,
   createInitialState,
   dispatchAction,
   getEffectiveHandLimit,
   getRemainingChessMoves,
   getRevivablePieceKinds,
+  hasAwakened,
+  hasEffectiveBagua,
   hasGeneral,
+  hasUsedLimited,
   isCardUsableAsSha,
 } from '../gameEngine';
+import { PLAYABLE_GENERAL_IDS } from '../generals';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
 
@@ -784,7 +789,8 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
       seed: 1001,
     });
     expect(s.formationMode).toBe(true);
-    expect(s.players[0].generalBench?.length).toBe(12);
+    expect(s.players[0].generalBench?.length).toBe(PLAYABLE_GENERAL_IDS.length);
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(45);
     expect(s.players[0].generalId).toBe('guanyu');
 
     // Queue swap to 张辽 mid-turn (even while paused!) — must NOT apply immediately
@@ -905,5 +911,276 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     }
     expect(actions).toBeGreaterThan(25);
     expect(s.turn).toBeGreaterThan(3);
+  });
+});
+
+describe('风火林山 + 钟会 + 太阳神5牌观星 + 限定/觉醒技 (2P)', () => {
+  const countAllCards = (st: ReturnType<typeof createInitialState>) => {
+    const ids: string[] = [];
+    const push = (c?: SgsCard | null) => { if (c) ids.push(c.id); };
+    st.mainDeck.forEach(push);
+    st.mainDiscard.forEach(push);
+    st.players.forEach((p) => {
+      p.mainHand.forEach(push);
+      p.delayTricks.forEach(push);
+      push(p.equipment.weapon);
+      push(p.equipment.armor);
+      push(p.equipment.horsePlus);
+      push(p.equipment.horseMinus);
+      Object.values(p.markerPiles ?? {}).forEach((pile) => pile.forEach(push));
+    });
+    if (st.pendingPrompt?.kind === 'GUANXING_PICK') {
+      st.pendingPrompt.cards.forEach(push);
+      st.pendingPrompt.pendingDelays.forEach(push);
+    }
+    return { total: ids.length, unique: new Set(ids).size };
+  };
+
+  it('triggers 太阳神 5-card 【观星】 before delay-trick judge, conserves deck, and puts chosen #1 card on top', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhugeliang',
+      seatGenerals: { 0: 'zhugeliang', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3001),
+      firstSeat: 1,
+      seed: 3001,
+    });
+    const before = countAllCards(s);
+    const le = s.mainDeck.pop()!;
+    s.players[0].delayTricks.push({ ...le, name: '乐不思蜀', category: 'delay' });
+    const safeHeart = makeCard('gx_safe_h', '桃', 'heart', 3);
+    s.mainDeck.push(safeHeart);
+    s.players[1].delayTricks = [];
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 1, tileId: s.players[1].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = s.pendingPrompt.options.find((o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(s.pendingPrompt?.kind).toBe('GUANXING_PICK');
+    if (s.pendingPrompt?.kind !== 'GUANXING_PICK') return;
+    expect(s.pendingPrompt.cards).toHaveLength(5);
+
+    const heartCard = s.pendingPrompt.cards.find((c) => c.id === 'gx_safe_h')!;
+    expect(heartCard).toBeDefined();
+    const rest = s.pendingPrompt.cards.filter((c) => c.id !== 'gx_safe_h');
+    const topIds = [heartCard.id, rest[0].id, rest[1].id];
+    const bottomIds = [rest[2].id, rest[3].id];
+
+    s = dispatchAction(s, {
+      type: 'RESPOND_GUANXING',
+      seat: 0,
+      topCardIds: topIds,
+      bottomCardIds: bottomIds,
+    });
+    expect(s.players[0].leBuSiShuActive).toBe(false);
+    expect(s.mainDeck[0].id).toBe(bottomIds[0]);
+    expect(s.mainDeck[1].id).toBe(bottomIds[1]);
+    const after = countAllCards(s);
+    expect(after.total).toBe(before.total + 1);
+    expect(after.unique).toBe(after.total);
+  });
+
+  it('tracks 钟会「权」marker pile (+handLimit), awakens 【自立】, and fires 【排异】', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhonghui',
+      seatGenerals: { 0: 'zhonghui', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3002),
+      firstSeat: 1,
+      seed: 3002,
+    });
+    const baseLimit = getEffectiveHandLimit(s.players[0]);
+    const pNodes = getTrickEligibleTargets(s.board, 0).slice(0, 3);
+    s.players[1].delayTricks = [];
+    for (let i = 0; i < 3; i++) {
+      s.players[0].markerPiles = s.players[0].markerPiles ?? {};
+      s.players[0].markerPiles['权'] = s.players[0].markerPiles['权'] ?? [];
+      const card = s.mainDeck.pop()!;
+      s.players[0].markerPiles['权'].push(card);
+    }
+    expect(pNodes.length).toBeGreaterThan(0);
+    expect(getEffectiveHandLimit(s.players[0])).toBe(baseLimit + 3);
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 1, tileId: s.players[1].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = s.pendingPrompt.options.find((o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(hasAwakened(s.players[0], 'zili')).toBe(true);
+    const beforeHand = s.players[0].mainHand.length;
+    const beforeQuan = s.players[0].markerPiles?.['权']?.length ?? 0;
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'paiyi', targetSeat: 0 });
+    expect(s.players[0].markerPiles?.['权']?.length ?? 0).toBe(beforeQuan - 1);
+    expect(s.players[0].mainHand.length).toBe(beforeHand + 2);
+  });
+
+  it('tracks 邓艾「田」marker pile, awakens 【凿险】, and enables 【急袭】', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'dengai',
+      seatGenerals: { 0: 'dengai', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3003),
+      firstSeat: 1,
+      seed: 3003,
+    });
+    s.players[0].markerPiles = { 田: [s.mainDeck.pop()!, s.mainDeck.pop()!, s.mainDeck.pop()!] };
+    s.players[1].delayTricks = [];
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 1, tileId: s.players[1].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = s.pendingPrompt.options.find((o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(hasAwakened(s.players[0], 'zaoxian')).toBe(true);
+    s.players[1].mainHand = [makeCard('da_e1', '杀', 'club', 7)];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'jixi', targetSeat: 1 });
+    expect(s.players[0].markerPiles?.['田']?.length ?? 0).toBe(2);
+    expect(s.players[0].usedSkillsThisTurn).toContain('jixi');
+  });
+
+  it('enforces once-per-game 限定技 for 庞统【涅槃】and 贾诩【乱武】', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'jiaxu',
+      seatGenerals: { 0: 'jiaxu', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3004),
+      firstSeat: 0,
+      seed: 3004,
+    });
+    s.players[1].mainHand = [];
+    expect(hasUsedLimited(s.players[0], 'luanwu')).toBe(false);
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'luanwu' });
+    expect(hasUsedLimited(s.players[0], 'luanwu')).toBe(true);
+    const again = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'luanwu' });
+    expect(again).toBe(s);
+
+    let p = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'pangtong',
+      seatGenerals: { 0: 'pangtong', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3005),
+      firstSeat: 1,
+      seed: 3005,
+    });
+    const flagId = Object.keys(p.board).find((id) => p.board[id]?.owner === 0 && p.board[id]?.kind === 'flag')!;
+    const flagNode = TOPOLOGY.nodes[flagId];
+    p.board[flagId]!.revealed = true;
+    const atkId = nodeId(flagNode.r - 1, flagNode.c);
+    p.board[atkId] = { id: 'pt_atk', owner: 1, kind: 'platoon', revealed: true };
+    p.players[0].mainHand = [];
+    p.players[0].extraBasicBonus = 0;
+    p.players[0].equipment.armor = null;
+    p.players[0].chained = true;
+    p.players[0].isBot = true;
+    p = dispatchAction(p, { type: 'MOVE_PIECE', seat: 1, fromId: atkId, toId: flagId });
+    expect(hasUsedLimited(p.players[0], 'niepan')).toBe(true);
+    expect(p.players[0].eliminated).toBe(false);
+    expect(p.players[0].chained).toBe(false);
+    expect(p.players[0].mainHand.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('verifies 风火林山代表技能: 卧龙【八阵/看破】、张角【鬼道】无重复牌、祝融免疫南蛮、左慈【化身】', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'wolong',
+      seatGenerals: { 0: 'wolong', 1: 'zhangjiao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3006),
+      firstSeat: 0,
+      seed: 3006,
+    });
+    s.players[0].equipment.armor = null;
+    expect(hasEffectiveBagua(s, s.players[0])).toBe(true);
+    expect(canCardBeWuxie(s, s.players[0], makeCard('wl_b', '杀', 'spade', 5))).toBe(true);
+    expect(canCardBeWuxie(s, s.players[0], makeCard('wl_r', '杀', 'heart', 5))).toBe(false);
+
+    const origJudge = makeCard('gd_orig', '闪', 'heart', 4);
+    const blackRepl = makeCard('gd_blk', '杀', 'spade', 9);
+    s.mainDiscard.push(origJudge);
+    s.players[1].mainHand = [blackRepl];
+    s.players[1].equipment.armor = null;
+    const beforeTotal = countAllCards(s).total;
+    s.pendingPrompt = {
+      kind: 'SIMAYI_GUICAI',
+      simayiSeat: 1,
+      modifierKind: 'guidao',
+      judgeTargetSeat: 0,
+      trickName: '乐不思蜀',
+      judgeCard: origJudge,
+      delayCard: makeCard('gd_le', '乐不思蜀', 'spade', 6, { category: 'delay' }),
+      remainingDelays: [],
+    };
+    const afterGuidao = dispatchAction(s, { type: 'RESPOND_GUICAI', seat: 1, cardId: blackRepl.id });
+    expect(afterGuidao.players[1].mainHand.some((c) => c.id === 'gd_orig')).toBe(true);
+    expect(afterGuidao.mainDiscard.filter((c) => c.id === 'gd_orig')).toHaveLength(0);
+    expect(afterGuidao.mainDiscard.some((c) => c.id === 'gd_blk')).toBe(true);
+    const counts = countAllCards(afterGuidao);
+    expect(counts.total).toBe(counts.unique);
+    // Exact conservation: delayCard was synthetic so +1 net card (origJudge moved Discard->Hand, blackRepl moved Hand->Discard)
+    expect(counts.total).toBe(beforeTotal + 1);
+
+    let zr = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'caocao',
+      seatGenerals: { 0: 'caocao', 1: 'zhurong' },
+      southFormation: generatePresetFormation(0, 'balanced', 3007),
+      firstSeat: 0,
+      seed: 3007,
+    });
+    const nm = makeCard('nm_t', '南蛮入侵', 'spade', 7, { category: 'trick' });
+    zr.players[0].mainHand = [nm];
+    zr.players[1].mainHand = [];
+    zr = dispatchAction(zr, { type: 'PLAY_SGS_CARD', seat: 0, cardId: nm.id });
+    expect(zr.pendingPrompt).toBeNull();
+
+    let zc = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zuoci',
+      seatGenerals: { 0: 'zuoci', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 3008),
+      firstSeat: 0,
+      seed: 3008,
+    });
+    expect(zc.players[0].zuociAvatarGeneralId).toBeDefined();
+    expect(zc.players[0].zuociAvatarGeneralId).not.toBe('zuoci');
+  });
+
+  it('runs 45-general Dual-General 排兵布阵 smart-AI stress simulation cleanly', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      benchMode: 'all12',
+      enemyAutoSwap: true,
+      playerGeneral: 'zhonghui',
+      seatGenerals: { 0: 'zhonghui', 1: 'zhangjiao' },
+      seatSecondaryGenerals: { 0: 'dengai', 1: 'wolong' },
+      southFormation: generatePresetFormation(0, 'balanced', 3009),
+      seatBots: [true, true],
+      firstSeat: 0,
+      seed: 3009,
+    });
+    let actions = 0;
+    const swapList = ['zhugeliang', 'jiaxu', 'pangtong', 'zuoci', 'huangzhong', 'lusu', 'caoren', 'yuanshao'] as const;
+    for (let i = 0; i < 220 && s.phase === 'playing'; i++) {
+      if (i % 25 === 10) {
+        s = dispatchAction(s, {
+          type: 'QUEUE_GENERAL_SWAP',
+          seat: 0,
+          slot: i % 50 === 10 ? 'primary' : 'secondary',
+          generalId: swapList[(i / 25) | 0],
+        });
+      }
+      const act = computeBotAction(s);
+      if (!act) break;
+      const next = dispatchAction(s, act);
+      expect(next).not.toBe(s);
+      s = next;
+      actions += 1;
+    }
+    expect(actions).toBeGreaterThan(25);
   });
 });

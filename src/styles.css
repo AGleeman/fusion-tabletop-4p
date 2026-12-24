@@ -4320,3 +4320,223 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== Marker Bar (权 / 田 / 创 / 限定技 / 觉醒技) ===== */
+.marker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  position: relative;
+}
+.marker-bar.compact {
+  gap: 3px;
+  margin-top: 3px;
+}
+.marker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+.marker-bar.compact .marker-chip {
+  font-size: 10px;
+  padding: 1px 5px;
+}
+.marker-chip.pile {
+  cursor: pointer;
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(120, 53, 15, 0.55);
+  color: #fde68a;
+}
+.marker-chip.pile.active,
+.marker-chip.pile:hover {
+  background: rgba(180, 83, 9, 0.8);
+}
+.marker-chip.limited.ready {
+  border-color: rgba(249, 115, 22, 0.7);
+  background: rgba(154, 52, 18, 0.55);
+  color: #fed7aa;
+}
+.marker-chip.limited.used {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.marker-chip.awakening.done {
+  border-color: rgba(52, 211, 153, 0.7);
+  background: rgba(6, 78, 59, 0.65);
+  color: #a7f3d0;
+}
+.marker-chip.awakening.pending {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(30, 58, 138, 0.45);
+  color: #bfdbfe;
+}
+.marker-chip.status.red {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+}
+.marker-chip.status.black {
+  border-color: rgba(148, 163, 184, 0.65);
+  color: #cbd5e1;
+}
+.marker-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 210px;
+  max-width: 300px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+.marker-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 6px;
+}
+.marker-popover-close {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 12px;
+}
+.marker-popover-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.marker-card-tag {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-weight: 700;
+}
+.marker-card-tag.red { color: #b91c1c; }
+.marker-card-tag.black { color: #0f172a; }
+
+/* ===== 太阳神 5-Card 【观星】 Panel ===== */
+.guanxing-panel {
+  max-width: 680px;
+  width: 94vw;
+}
+.guanxing-section {
+  margin-top: 10px;
+}
+.guanxing-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 6px;
+}
+.guanxing-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 92px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px dashed rgba(251, 191, 36, 0.45);
+}
+.guanxing-row.bottom {
+  border-color: rgba(148, 163, 184, 0.35);
+}
+.gx-empty {
+  color: #94a3b8;
+  font-size: 12px;
+  align-self: center;
+}
+.gx-card {
+  width: 104px;
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 6px 5px;
+  text-align: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+  border: 2px solid #cbd5e1;
+}
+.gx-card.red { color: #b91c1c; border-color: #fca5a5; }
+.gx-card.black { color: #0f172a; border-color: #94a3b8; }
+.gx-card-idx {
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+}
+.gx-card-face {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.gx-card-name {
+  font-size: 12px;
+  font-weight: 700;
+  margin: 2px 0 6px;
+}
+.gx-card-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+}
+.skill-btn.limited-skill {
+  border-color: #f97316;
+  background: rgba(154, 52, 18, 0.65);
+  color: #fed7aa;
+}
+
+/* ===== Expansion Pack Filter Pills & Badges ===== */
+.pack-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+.pack-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.55);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+.pack-pill.active {
+  background: #f59e0b;
+  border-color: #fbbf24;
+  color: #111827;
+}
+.pack-count-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-left: auto;
+}
+.pack-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: #fff;
+  margin-left: 3px;
+}

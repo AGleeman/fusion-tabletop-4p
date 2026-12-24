@@ -29,10 +29,14 @@ import {
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getValidEndTurnStatus,
+  hasAwakened,
+  hasGeneral,
+  hasUsedLimited,
   hasZhangbaSha,
   isCardUsableAsSha,
   isGuicaiCard,
 } from '../engine/gameEngine';
+import { MarkerBar } from './MarkerBar';
 import {
   getMobileNonFlagNodes,
   getNonFlagNodes,
@@ -135,6 +139,8 @@ export const ActionCockpit: React.FC<Props> = ({
   const [needColorPickerFor, setNeedColorPickerFor] = useState<string | null>(null);
   const [guanshiEquipSlots, setGuanshiEquipSlots] = useState<Array<'armor' | 'horsePlus' | 'horseMinus'>>([]);
   const [tuxiPickedCards, setTuxiPickedCards] = useState<Partial<Record<Seat, number>>>({});
+  const [gxTopIds, setGxTopIds] = useState<string[]>([]);
+  const [gxBottomIds, setGxBottomIds] = useState<string[]>([]);
   const [activeSkill, setActiveSkill] = useState<'longdan' | 'wusheng' | 'zhiheng' | 'rende' | 'zhangba' | 'ddz_sha' | null>(null);
   const [autoPickIdx, setAutoPickIdx] = useState(0);
   const [showJudgeToast, setShowJudgeToast] = useState(false);
@@ -154,6 +160,10 @@ export const ActionCockpit: React.FC<Props> = ({
   useEffect(() => {
     if (state.pendingPrompt?.kind === 'TUXI_CHOICE') {
       setTuxiPickedCards({});
+    }
+    if (state.pendingPrompt?.kind === 'GUANXING_PICK') {
+      setGxTopIds(state.pendingPrompt.cards.map((c) => c.id));
+      setGxBottomIds([]);
     }
   }, [state.pendingPrompt?.kind]);
 
@@ -329,6 +339,7 @@ export const ActionCockpit: React.FC<Props> = ({
   const isMyRevivePick = prompt?.kind === 'REVIVE_PIECE_PICK' && prompt.pickerSeat === mySeat;
   const isMyReviveNode = prompt?.kind === 'REVIVE_NODE_PICK' && prompt.pickerSeat === mySeat;
   const isMyGuicai = prompt?.kind === 'SIMAYI_GUICAI' && prompt.simayiSeat === mySeat;
+  const isMyGuanxing = prompt?.kind === 'GUANXING_PICK' && prompt.seat === mySeat;
   const isMyTuxi = prompt?.kind === 'TUXI_CHOICE' && prompt.seat === mySeat;
 
   const hasDuelTarget =
@@ -564,18 +575,21 @@ export const ActionCockpit: React.FC<Props> = ({
         );
       })()}
 
-      {/* 司马懿【鬼才】Judge Replace Prompt */}
+      {/* 司马懿【鬼才】 / 张角【鬼道】 Judge Replace Prompt */}
       {isMyGuicai && (() => {
-        const guicaiCards = me.mainHand.filter(isGuicaiCard);
+        const isGuidao = prompt.modifierKind === 'guidao';
+        const isBlackCard = (c: SgsCard) =>
+          c.suit === 'spade' || c.suit === 'club' || (c.suit === 'uno' && (c.unoColor === 'blue' || c.unoColor === 'green'));
+        const guicaiCards = me.mainHand.filter((c) => isGuicaiCard(c) && (!isGuidao || isBlackCard(c)));
         return (
           <div className="prompt-banner sgs guicai-banner">
             <div>
-              <strong>👑 司马懿【鬼才】改判：</strong>
+              <strong>{isGuidao ? '⚡ 张角【鬼道】改判：' : '👑 司马懿【鬼才】改判：'}</strong>
               {SEAT_SHORT[prompt.judgeTargetSeat]}军【{prompt.trickName}】翻出判定牌{' '}
               <strong className="judge-inline-card">
                 {suitSymbol(prompt.judgeCard.suit)}{rankLabel(prompt.judgeCard.rank)} {prompt.judgeCard.name}
               </strong>
-              （可用任意三国杀牌或扑克牌替换，共 {guicaiCards.length} 张可用）：
+              （{isGuidao ? `须选黑色牌替换并收回原判定牌` : `可用任意三国杀牌或扑克牌替换`}，共 {guicaiCards.length} 张可用）：
             </div>
             <div className="prompt-actions">
               {guicaiCards.map((c) => (
@@ -594,6 +608,112 @@ export const ActionCockpit: React.FC<Props> = ({
               >
                 不改判
               </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 太阳神三国杀 5-Card 【观星】 Modal */}
+      {isMyGuanxing && (() => {
+        const byId = new Map(prompt.cards.map((c) => [c.id, c]));
+        const moveToBottom = (id: string) => {
+          setGxTopIds((prev) => prev.filter((x) => x !== id));
+          setGxBottomIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+        };
+        const moveToTop = (id: string) => {
+          setGxBottomIds((prev) => prev.filter((x) => x !== id));
+          setGxTopIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+        };
+        const shiftTop = (idx: number, delta: -1 | 1) => {
+          setGxTopIds((prev) => {
+            const j = idx + delta;
+            if (j < 0 || j >= prev.length) return prev;
+            const next = [...prev];
+            [next[idx], next[j]] = [next[j], next[idx]];
+            return next;
+          });
+        };
+        const shiftBottom = (idx: number, delta: -1 | 1) => {
+          setGxBottomIds((prev) => {
+            const j = idx + delta;
+            if (j < 0 || j >= prev.length) return prev;
+            const next = [...prev];
+            [next[idx], next[j]] = [next[j], next[idx]];
+            return next;
+          });
+        };
+        const isRedS = (c: SgsCard) =>
+          c.suit === 'heart' || c.suit === 'diamond' || (c.suit === 'uno' && (c.unoColor === 'red' || c.unoColor === 'yellow'));
+        return (
+          <div className="modal-backdrop">
+            <div className="modal-card guanxing-panel">
+              <div className="modal-head">
+                <h2>🌟 诸葛亮【观星】（牌堆顶 {prompt.cards.length} 张）</h2>
+              </div>
+              <p className="dice-note">
+                参考太阳神三国杀规则：调整牌堆顶顺序（从左到右依次判定/摸取），点击箭头左右排序，点击 <strong>⬇置底 / ⬆置顶</strong> 分配到底部！
+                {prompt.pendingDelays.length > 0 && ` 当前判定区有：${prompt.pendingDelays.map((d) => `【${d.name}】`).join('、')}，最左侧第1张将率先用于判定。`}
+              </p>
+              <div className="guanxing-section">
+                <div className="guanxing-label">⬆ 牌堆顶（{gxTopIds.length} 张 · 左起先摸/先判）</div>
+                <div className="guanxing-row">
+                  {gxTopIds.length === 0 && <span className="gx-empty">（空 — 所有牌将置于牌堆底）</span>}
+                  {gxTopIds.map((id, idx) => {
+                    const c = byId.get(id);
+                    if (!c) return null;
+                    return (
+                      <div key={id} className={`gx-card ${isRedS(c) ? 'red' : 'black'}`}>
+                        <div className="gx-card-idx">顶#{idx + 1}</div>
+                        <div className="gx-card-face">{suitSymbol(c.suit)}{rankLabel(c.rank)}</div>
+                        <div className="gx-card-name">{c.name}</div>
+                        <div className="gx-card-actions">
+                          <button type="button" className="btn btn-xs" disabled={idx === 0} onClick={() => shiftTop(idx, -1)}>◀</button>
+                          <button type="button" className="btn btn-xs btn-gold" onClick={() => moveToBottom(id)}>⬇底</button>
+                          <button type="button" className="btn btn-xs" disabled={idx === gxTopIds.length - 1} onClick={() => shiftTop(idx, 1)}>▶</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="guanxing-section">
+                <div className="guanxing-label">⬇ 牌堆底（{gxBottomIds.length} 张）</div>
+                <div className="guanxing-row bottom">
+                  {gxBottomIds.length === 0 && <span className="gx-empty">（未置底任何牌）</span>}
+                  {gxBottomIds.map((id, idx) => {
+                    const c = byId.get(id);
+                    if (!c) return null;
+                    return (
+                      <div key={id} className={`gx-card ${isRedS(c) ? 'red' : 'black'}`}>
+                        <div className="gx-card-idx">底#{idx + 1}</div>
+                        <div className="gx-card-face">{suitSymbol(c.suit)}{rankLabel(c.rank)}</div>
+                        <div className="gx-card-name">{c.name}</div>
+                        <div className="gx-card-actions">
+                          <button type="button" className="btn btn-xs" disabled={idx === 0} onClick={() => shiftBottom(idx, -1)}>◀</button>
+                          <button type="button" className="btn btn-xs btn-primary" onClick={() => moveToTop(id)}>⬆顶</button>
+                          <button type="button" className="btn btn-xs" disabled={idx === gxBottomIds.length - 1} onClick={() => shiftBottom(idx, 1)}>▶</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="prompt-actions" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-gold"
+                  onClick={() => {
+                    onDispatch({
+                      type: 'RESPOND_GUANXING',
+                      seat: mySeat,
+                      topCardIds: gxTopIds,
+                      bottomCardIds: gxBottomIds,
+                    });
+                  }}
+                >
+                  ✨ 确认观星顺序
+                </button>
+              </div>
             </div>
           </div>
         );
@@ -1782,7 +1902,61 @@ export const ActionCockpit: React.FC<Props> = ({
                 {sn}
               </span>
             ))}
+          {/* 扩展包主动技能快捷按钮栏（主将/副将均可触发） */}
+          {(() => {
+            if (!state.enableGenerals) return null;
+            const usedArr = me.usedSkillsThisTurn ?? [];
+            const extraDefs: Array<{
+              gid: 'xiahouyuan' | 'caoren' | 'yuji' | 'dianwei' | 'xunyu' | 'wolong' | 'pangtong' | 'taishici' | 'yuanshao' | 'yanliangwenchou' | 'xuhuang' | 'lusu' | 'jiaxu' | 'zhanghe' | 'dengai' | 'jiangwei' | 'zhonghui';
+              skill: 'shensu' | 'jushou' | 'guhuo' | 'qiangxi' | 'quhu' | 'huoji' | 'lianhuan' | 'tianyi' | 'luanji' | 'shuangxiong' | 'duanliang' | 'dimeng' | 'luanwu' | 'qiaobian' | 'jixi' | 'tiaoxin' | 'paiyi';
+              label: string;
+              tip: string;
+              disabled?: boolean;
+            }> = [
+              { gid: 'xiahouyuan', skill: 'shensu', label: '神速', tip: '消耗本回合移动力发动1次无视防具的突击' },
+              { gid: 'caoren', skill: 'jushou', label: '据守', tip: '摸3张牌，本回合手牌上限+3' },
+              { gid: 'yuji', skill: 'guhuo', label: '蛊惑', tip: '弃1张手牌判定：红则打击敌棋，黑则摸2' },
+              { gid: 'dianwei', skill: 'qiangxi', label: '强袭', tip: '弃1张武器或手牌消灭1枚敌方前线棋子' },
+              { gid: 'xunyu', skill: 'quhu', label: '驱虎', tip: '与敌方拼点：赢则打击对方，输则反噬' },
+              { gid: 'wolong', skill: 'huoji', label: '火计', tip: '弃1张红色牌当【火攻】轰击敌方前线棋子' },
+              { gid: 'pangtong', skill: 'lianhuan', label: '连环', tip: '弃1张♣牌铁索连环敌方或重铸摸1' },
+              { gid: 'taishici', skill: 'tianyi', label: '天义', tip: '与敌拼点：胜出获+1进攻移动与+1免费杀' },
+              { gid: 'yuanshao', skill: 'luanji', label: '乱击', tip: '弃2张同花色牌当【万箭齐发】' },
+              { gid: 'yanliangwenchou', skill: 'shuangxiong', label: '双雄', tip: '弃1张与双雄判定异色牌当【决斗】', disabled: !me.shuangxiongColor },
+              { gid: 'xuhuang', skill: 'duanliang', label: '断粮', tip: '弃1张黑色基本/装备牌贴【兵粮寸断】' },
+              { gid: 'lusu', skill: 'dimeng', label: '缔盟', tip: '与敌方互换全部主手牌' },
+              { gid: 'jiaxu', skill: 'luanwu', label: '乱武(限定)', tip: '每局限1次：全敌方须弃【杀】否则失1棋子', disabled: hasUsedLimited(me, 'luanwu') },
+              { gid: 'zhanghe', skill: 'qiaobian', label: '巧变', tip: '弃1张牌转移延时锦囊或巧取敌牌' },
+              { gid: 'dengai', skill: 'jixi', label: '急袭', tip: '觉醒【凿险】后移1「田」当【顺手牵羊】', disabled: !hasAwakened(me, 'zaoxian') || (me.markerPiles?.['田']?.length ?? 0) === 0 },
+              { gid: 'jiangwei', skill: 'tiaoxin', label: '挑衅', tip: '迫使敌方弃1【杀】否则弃其1张手牌' },
+              { gid: 'zhonghui', skill: 'paiyi', label: '排异', tip: '觉醒【自立】后移1「权」令目标摸2牌', disabled: !hasAwakened(me, 'zili') || (me.markerPiles?.['权']?.length ?? 0) === 0 },
+            ];
+            return extraDefs
+              .filter((d) => hasGeneral(state, me, d.gid))
+              .map((d) => (
+                <button
+                  key={d.skill}
+                  type="button"
+                  className={`skill-btn ${d.skill === 'luanwu' ? 'limited-skill' : ''}`}
+                  disabled={!isMyMainTurn || me.leBuSiShuActive || usedArr.includes(d.skill) || Boolean(d.disabled)}
+                  title={d.tip}
+                  onClick={() => {
+                    onDispatch({
+                      type: 'USE_GENERAL_SKILL',
+                      seat: mySeat,
+                      skill: d.skill,
+                      cardIds: selectedCardIds.length > 0 ? selectedCardIds : undefined,
+                    });
+                    clearSelection();
+                  }}
+                >
+                  {d.label}
+                </button>
+              ));
+          })()}
         </div>
+
+        <MarkerBar player={me} enableGenerals={state.enableGenerals} />
 
         <div className="equip-zone">
           <div className="zone-header">⚔ 装备区（悬浮/点击查看）</div>

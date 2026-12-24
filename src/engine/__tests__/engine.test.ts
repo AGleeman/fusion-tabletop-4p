@@ -28,7 +28,9 @@ import {
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getValidEndTurnStatus,
+  hasAwakened,
   hasGeneral,
+  hasUsedLimited,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
@@ -1222,6 +1224,7 @@ describe('Unlimited 【杀】 Chess Moves & Bug Fixes', () => {
     let s = createInitialState({
       enableGenerals: true,
       playerGeneral: 'zhangfei',
+      seatGenerals: { 0: 'zhangfei', 1: 'caocao', 2: 'guanyu', 3: 'guojia' },
       southFormation: generatePresetFormation(0, 'balanced', 501),
       southDingque: 'wan',
       firstSeat: 0,
@@ -2394,6 +2397,63 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     // Run smart AI simulation with dual generals
     let steps = 0;
     for (let i = 0; i < 120 && s.phase === 'playing'; i++) {
+      const act = computeBotAction(s);
+      if (!act) break;
+      const next = dispatchAction(s, act);
+      expect(next).not.toBe(s);
+      s = next;
+      steps += 1;
+    }
+    expect(steps).toBeGreaterThan(20);
+  });
+});
+
+describe('风火林山 + 钟会 + 太阳神5牌观星 + 限定/觉醒技 (4P)', () => {
+  it('supports 5-card 【观星】 in 4P mode with exact top/bottom ordering', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'zhugeliang',
+      seatGenerals: { 0: 'zhugeliang', 1: 'caocao', 2: 'guanyu', 3: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 4001),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 4001,
+    });
+    expect(s.pendingPrompt?.kind).toBe('GUANXING_PICK');
+    if (s.pendingPrompt?.kind !== 'GUANXING_PICK') return;
+    expect(s.pendingPrompt.cards).toHaveLength(5);
+    const [c0, c1, c2, c3, c4] = s.pendingPrompt.cards;
+    s = dispatchAction(s, {
+      type: 'RESPOND_GUANXING',
+      seat: 0,
+      topCardIds: [c1.id, c0.id],
+      bottomCardIds: [c2.id, c3.id, c4.id],
+    });
+    expect(s.pendingPrompt).toBeNull();
+    expect(s.mainDeck[0].id).toBe(c2.id);
+    expect(s.mainDeck[2].id).toBe(c4.id);
+  });
+
+  it('supports 4P 钟会/邓艾 markers, awakening, and 贾诩【乱武】限定技', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'jiaxu',
+      dualGenerals: true,
+      seatGenerals: { 0: 'jiaxu', 1: 'zhonghui', 2: 'dengai', 3: 'zhangjiao' },
+      seatSecondaryGenerals: { 0: 'caocao', 1: 'wolong', 2: 'pangtong', 3: 'zuoci' },
+      southFormation: generatePresetFormation(0, 'balanced', 4002),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 4002,
+    });
+    expect(hasUsedLimited(s.players[0], 'luanwu')).toBe(false);
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'luanwu' });
+    expect(hasUsedLimited(s.players[0], 'luanwu')).toBe(true);
+    expect(hasAwakened(s.players[1], 'zili')).toBe(false);
+
+    // Run 4P multi-turn smart AI smoke test with 风火林山 generals
+    let steps = 0;
+    for (let i = 0; i < 140 && s.phase === 'playing'; i++) {
       const act = computeBotAction(s);
       if (!act) break;
       const next = dispatchAction(s, act);

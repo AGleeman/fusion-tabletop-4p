@@ -1,6 +1,6 @@
 import React from 'react';
 import { GeneralId } from '../engine/types';
-import { GENERALS } from '../engine/generals';
+import { GENERAL_PACK_COLOR, GENERALS } from '../engine/generals';
 
 interface Props {
   generalId: GeneralId;
@@ -146,14 +146,60 @@ function PortraitArt({ id }: { id: GeneralId }) {
           <path d="M31 40 Q36 48 41 40" fill="#7e22ce" />
         </g>
       );
-    default: // 白板统帅
+    default: {
+      const gdef = GENERALS[id];
+      const robe =
+        gdef.kingdom === '魏' ? '#1e3a8a' :
+        gdef.kingdom === '蜀' ? '#991b1b' :
+        gdef.kingdom === '吴' ? '#065f46' : '#581c87';
+      const isFemale = id === 'xiaoqiao' || id === 'zhurong' || id === 'caiwenji';
+      const isStrategist =
+        id === 'wolong' || id === 'pangtong' || id === 'xunyu' || id === 'jiaxu' ||
+        id === 'lusu' || id === 'zhangjiao' || id === 'yuji' || id === 'zuoci' || id === 'zhangzhaozhanghong' || id === 'zhonghui';
+      const isMonarch = id === 'yuanshao' || id === 'dongzhuo' || id === 'liushan' || id === 'caopi' || id === 'sunce' || id === 'menghuo';
+      const pAccent = GENERAL_PACK_COLOR[gdef.pack];
+      if (isFemale) {
+        return (
+          <g>
+            <path d="M18 62 C20 44, 52 44, 54 62 Z" fill={robe} stroke={pAccent} strokeWidth="1.6" />
+            <circle cx="36" cy="34" r="10" fill="#fde6d0" />
+            <path d="M24 33 Q24 16 36 16 Q48 16 48 33 Q42 22 36 22 Q30 22 24 33 Z" fill="#18181b" />
+            <circle cx="36" cy="17" r="3.4" fill={pAccent} />
+            <line x1="23" y1="20" x2="49" y2="17" stroke="#fde68a" strokeWidth="1.6" />
+          </g>
+        );
+      }
+      if (isMonarch) {
+        return (
+          <g>
+            <path d="M15 62 C18 44, 54 44, 57 62 Z" fill={robe} stroke="#fbbf24" strokeWidth="1.8" />
+            <circle cx="36" cy="34" r="10.8" fill="#f0d0b0" />
+            <path d="M23 26 H49 L45 15 H27 Z" fill="#18181b" stroke="#fbbf24" strokeWidth="1.5" />
+            <line x1="24" y1="21" x2="48" y2="21" stroke={pAccent} strokeWidth="1.8" />
+            <path d="M31 41 Q36 46 41 41" stroke="#3f3f46" strokeWidth="2" fill="none" />
+          </g>
+        );
+      }
+      if (isStrategist) {
+        return (
+          <g>
+            <path d="M17 62 C20 45, 52 45, 55 62 Z" fill={robe} stroke="#e2e8f0" strokeWidth="1.4" />
+            <circle cx="36" cy="34" r="10.2" fill="#f3d6b8" />
+            <path d="M24 27 Q36 13 48 27 Z" fill="#1e293b" stroke={pAccent} strokeWidth="1.4" />
+            <path d="M33 41 Q36 49 39 41" fill="#1e293b" />
+            <line x1="52" y1="30" x2="58" y2="54" stroke="#f8fafc" strokeWidth="2" />
+          </g>
+        );
+      }
       return (
         <g>
-          <path d="M18 62 C20 45, 52 45, 54 62 Z" fill="#57534e" stroke="#d8b263" strokeWidth="1.5" />
-          <circle cx="36" cy="34" r="10.5" fill="#e7c6a5" />
-          <path d="M25 29 Q36 15 47 29 Z" fill="#44403c" stroke="#d8b263" strokeWidth="1.2" />
+          <path d="M16 62 C18 44, 54 44, 56 62 Z" fill={robe} stroke={pAccent} strokeWidth="1.6" />
+          <circle cx="36" cy="34" r="10.6" fill="#ecc9a4" />
+          <path d="M24 28 Q36 14 48 28 L46 31 H26 Z" fill="#334155" stroke="#fbbf24" strokeWidth="1.4" />
+          <line x1="36" y1="12" x2="36" y2="20" stroke={pAccent} strokeWidth="2.4" />
         </g>
       );
+    }
   }
 }
 
@@ -190,6 +236,14 @@ export const GeneralPortrait: React.FC<Props> = ({
         <text x="11" y="15" textAnchor="middle" fontSize="11" fontWeight="900" fill="#1c1917">
           {def.kingdom}
         </text>
+        {def.pack !== '标准' && (
+          <>
+            <rect x="53" y="3" width="16" height="16" rx="3" fill={GENERAL_PACK_COLOR[def.pack]} fillOpacity="0.95" />
+            <text x="61" y="15" textAnchor="middle" fontSize="10" fontWeight="900" fill="#0f172a">
+              {def.pack}
+            </text>
+          </>
+        )}
       </svg>
     </div>
   );

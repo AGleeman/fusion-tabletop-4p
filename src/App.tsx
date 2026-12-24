@@ -107,6 +107,7 @@ const PROMPT_HINTS: Record<string, string> = {
   REVIVE_PIECE_PICK: '选择复活棋子',
   REVIVE_NODE_PICK: '选择复活位置',
   SIMAYI_GUICAI: '司马懿鬼才改判',
+  GUANXING_PICK: '诸葛亮观星调序',
   TUXI_CHOICE: '张辽突袭抽牌',
   GUANSHI_AXE: '贯石斧强命',
   CIXIONG_CHOICE: '雌雄双股剑',
@@ -152,6 +153,7 @@ function isWaitingForBot(state: GameState): boolean {
     if (p.kind === 'MAHJONG_GANG_DISCARD') return state.players[p.seat].isBot;
     if (p.kind === 'DISCARD_HAND') return state.players[p.seat].isBot;
     if (p.kind === 'SIMAYI_GUICAI') return state.players[p.simayiSeat].isBot;
+    if (p.kind === 'GUANXING_PICK') return state.players[p.seat].isBot;
     if (p.kind === 'TUXI_CHOICE') return state.players[p.seat].isBot;
     if (p.kind === 'MAHJONG_CLAIM') {
       const nextOpt = p.options.find((o) => !p.decidedSeats.includes(o.seat));

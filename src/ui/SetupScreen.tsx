@@ -14,7 +14,7 @@ import {
   nodeId,
   validateCampFormation,
 } from '../engine/boardTopology';
-import { GENERALS, PLAYABLE_GENERAL_IDS } from '../engine/generals';
+import { GENERAL_PACKS, GENERAL_PACK_COLOR, GeneralPackFilter, GENERALS, PLAYABLE_GENERAL_IDS } from '../engine/generals';
 import {
   ROOM_PRESET_LABELS,
   RoomLobbyState,
@@ -158,6 +158,7 @@ export const SetupScreen: React.FC<Props> = ({
   const [fmDualGenerals, setFmDualGenerals] = useState(true);
   const [fmBenchMode, setFmBenchMode] = useState<'all12' | 'split6'>('all12');
   const [fmEnemyAutoSwap, setFmEnemyAutoSwap] = useState(true);
+  const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
   const [seedCounter, setSeedCounter] = useState(1);
   const [formation, setFormation] = useState<Record<string, PieceKind>>(() =>
     generatePresetFormation(0, 'balanced', 2026)
@@ -354,7 +355,7 @@ export const SetupScreen: React.FC<Props> = ({
     return (
       <div className="setup-panel">
         <div className="panel-title-row">
-          <h3>可选规则：三国杀标准包武将</h3>
+          <h3>可选规则：三国杀武将扩展（标准+风火林山+钟会 · {PLAYABLE_GENERAL_IDS.length}将）</h3>
           {onToggle && (
             <label className="switch-label">
               <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
@@ -369,8 +370,23 @@ export const SetupScreen: React.FC<Props> = ({
                 👑 各席位武将不可重复；开局掷骰后还会自动分配完全互斥的武将池，确保绝对不会选重。
               </p>
             )}
+            <div className="pack-filter-row">
+              {GENERAL_PACKS.map((pk) => (
+                <button
+                  key={pk}
+                  type="button"
+                  className={`pack-pill ${packFilter === pk ? 'active' : ''}`}
+                  onClick={() => setPackFilter(pk)}
+                >
+                  {pk}
+                </button>
+              ))}
+              <span className="pack-count-hint">
+                共 {PLAYABLE_GENERAL_IDS.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将
+              </span>
+            </div>
             <div className="general-grid">
-              {PLAYABLE_GENERAL_IDS.map((gid) => {
+              {PLAYABLE_GENERAL_IDS.filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter).map((gid) => {
                 const g = GENERALS[gid];
                 const active = currentGeneral === gid;
                 const takenSeat = takenBySeat.get(gid);
@@ -389,6 +405,9 @@ export const SetupScreen: React.FC<Props> = ({
                         <div className="gen-top">
                           <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
                           <strong className="gen-name">{g.name}</strong>
+                          {g.pack !== '标准' && (
+                            <span className="pack-badge" style={{ background: GENERAL_PACK_COLOR[g.pack] }}>{g.pack}</span>
+                          )}
                           <span className="gen-hp">{disabled ? `已被${SEAT_SHORT[takenSeat!]}军选` : `上限${g.handLimit}`}</span>
                         </div>
                         <div className="gen-skills">{g.skillNames.join(' · ')}</div>
@@ -575,14 +594,14 @@ export const SetupScreen: React.FC<Props> = ({
                     className={`btn btn-sm ${fmBenchMode === 'all12' ? 'btn-primary' : ''}`}
                     onClick={() => setFmBenchMode('all12')}
                   >
-                    全 12 武将自由池（测试首选）
+                    全 {PLAYABLE_GENERAL_IDS.length} 武将自由池（标准+风火林山+钟会）
                   </button>
                   <button
                     type="button"
                     className={`btn btn-sm ${fmBenchMode === 'split6' ? 'btn-primary' : ''}`}
                     onClick={() => setFmBenchMode('split6')}
                   >
-                    双方随机各分 6 将
+                    双方随机平分武将池
                   </button>
                 </div>
                 <label className="switch-label" style={{ marginBottom: 10 }}>
@@ -600,8 +619,20 @@ export const SetupScreen: React.FC<Props> = ({
                     <span className="dq-tag">初始副将：{GENERALS[secondaryGeneral].name}</span>
                   )}
                 </div>
+                <div className="pack-filter-row">
+                  {GENERAL_PACKS.map((pk) => (
+                    <button
+                      key={`fm_pk_${pk}`}
+                      type="button"
+                      className={`pack-pill ${packFilter === pk ? 'active' : ''}`}
+                      onClick={() => setPackFilter(pk)}
+                    >
+                      {pk}
+                    </button>
+                  ))}
+                </div>
                 <div className="general-grid compact-gen-grid">
-                  {PLAYABLE_GENERAL_IDS.map((gid) => {
+                  {PLAYABLE_GENERAL_IDS.filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter).map((gid) => {
                     const g = GENERALS[gid];
                     const isP = playerGeneral === gid;
                     const isS = fmDualGenerals && secondaryGeneral === gid;

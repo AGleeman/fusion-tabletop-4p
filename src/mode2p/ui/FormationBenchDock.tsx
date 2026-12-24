@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { GameAction, GameState, GeneralId, SEAT_SHORT, Seat } from '../engine/types';
-import { GENERALS, PLAYABLE_GENERAL_IDS } from '../engine/generals';
+import { GENERAL_PACKS, GENERAL_PACK_COLOR, GeneralPackFilter, GENERALS, PLAYABLE_GENERAL_IDS } from '../engine/generals';
 import { GeneralPortrait } from './GeneralPortrait';
+import { MarkerBar } from '../../ui/MarkerBar';
 
 interface Props {
   state: GameState;
@@ -23,6 +24,7 @@ export const FormationBenchDock: React.FC<Props> = ({
   const [slot, setSlot] = useState<'primary' | 'secondary'>('primary');
   const [enemySlot, setEnemySlot] = useState<'primary' | 'secondary'>('primary');
   const [showEnemyTest, setShowEnemyTest] = useState(false);
+  const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
 
   const me = state.players[mySeat];
   const enemySeat: Seat = mySeat === 0 ? 1 : 0;
@@ -109,6 +111,7 @@ export const FormationBenchDock: React.FC<Props> = ({
             {pendingPrimary && (
               <div className="bench-pending-pill">⏳ 下回合切换为：{pendingPrimary.name}（{pendingPrimary.skillNames.join('·')}）</div>
             )}
+            <MarkerBar player={me} enableGenerals={state.enableGenerals} compact />
           </div>
         </div>
 
@@ -159,9 +162,26 @@ export const FormationBenchDock: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Expansion Pack Filter Tabs */}
+      <div className="pack-filter-row">
+        {GENERAL_PACKS.map((pk) => (
+          <button
+            key={pk}
+            type="button"
+            className={`pack-pill ${packFilter === pk ? 'active' : ''}`}
+            onClick={() => setPackFilter(pk)}
+          >
+            {pk}
+          </button>
+        ))}
+        <span className="pack-count-hint">共 {myBench.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将</span>
+      </div>
+
       {/* Player's General Bench Grid */}
       <div className="bench-grid">
-        {myBench.map((gid) => {
+        {myBench
+          .filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter)
+          .map((gid) => {
           const g = GENERALS[gid];
           const isPrimary = me.generalId === gid;
           const isSecondary = Boolean(state.dualGenerals && me.secondaryGeneralId === gid);
@@ -186,6 +206,9 @@ export const FormationBenchDock: React.FC<Props> = ({
               <div className="bench-card-meta">
                 <div className="bench-card-name">
                   <strong>{g.name}</strong>
+                  {g.pack !== '标准' && (
+                    <span className="pack-badge" style={{ background: GENERAL_PACK_COLOR[g.pack] }}>{g.pack}</span>
+                  )}
                   <span className="bench-card-limit">上{g.handLimit}</span>
                 </div>
                 <div className="bench-card-skills">{g.skillNames.join(' · ')}</div>
