@@ -1075,6 +1075,19 @@ function revealRandomEnemyPiece(state: GameState, seat: Seat, targetSeat?: Seat)
   return true;
 }
 
+function grantUnoClearStackIfCleared(state: GameState, seat: Seat, playedUnoCard: boolean): void {
+  if (!playedUnoCard) return;
+  const player = state.players[seat];
+  if (!player || player.eliminated) return;
+  if (player.mainHand.some((c) => c.category === 'uno')) return;
+  player.unoStack += 1;
+  addLog(
+    state,
+    'uno',
+    `🎴✨ ${SEAT_SHORT[seat]}军打完手上所有 UNO 牌！额外获得 +1【UNO叠层】（当前 ×${player.unoStack}，手牌上限+1且可当 🍑桃/🍶酒）！`
+  );
+}
+
 function checkZeroCardUnoBurst(state: GameState, seat: Seat): void {
   const player = state.players[seat];
   if (player.eliminated || player.mainHand.length > 0) return;
@@ -3669,6 +3682,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           );
           emitEffect(state, 'uno_reverse', action.seat, sourceSeat, `${SEAT_SHORT[action.seat]}军 ⇄反转${trickCard.name} ➔ ${SEAT_SHORT[sourceSeat]}军`);
           executeSingleTargetTrick(state, sourceSeat, originalTargetSeat ?? targetSeat, trickCard, true, { sourceNodeId, targetNodeId });
+          grantUnoClearStackIfCleared(state, action.seat, true);
           checkZeroCardUnoBurst(state, action.seat);
           return state;
         }
@@ -3714,6 +3728,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         removeCardFromHand(p, c.id);
         state.mainDiscard.push(c);
       }
+      grantUnoClearStackIfCleared(state, action.seat, selected.some((c) => c.category === 'uno'));
       state.turnFlags.playedCardsCount += selected.length;
       addLog(state, 'ddz', `🃏 ${SEAT_SHORT[action.seat]}军按斗地主打出【${combo.label}】！`);
       state.lastPlayedInfo = `${SEAT_SHORT[action.seat]}军打出斗地主【${combo.label}】`;
@@ -3977,6 +3992,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             canWuxie: true,
             isUnoSkip: true,
           };
+          grantUnoClearStackIfCleared(state, action.seat, card.category === 'uno');
           checkZeroCardUnoBurst(state, action.seat);
           return state;
         }
@@ -3995,6 +4011,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             canWuxie: true,
             isUnoSkip: true,
           };
+          grantUnoClearStackIfCleared(state, action.seat, card.category === 'uno');
           checkZeroCardUnoBurst(state, action.seat);
           return state;
         }
@@ -4008,6 +4025,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         addLog(state, 'uno', `➕ 【UNO+4王牌】${SEAT_SHORT[action.seat]}军变色为 ${UNO_COLOR_LABEL[newColor]} 并为自己摸 4 张主牌！`);
       }
 
+      grantUnoClearStackIfCleared(state, action.seat, card.category === 'uno');
       checkZeroCardUnoBurst(state, action.seat);
       return state;
     }

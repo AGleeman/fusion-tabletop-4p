@@ -2157,4 +2157,59 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.players[0].isBot).toBe(false);
     expect(s.players[0].isManaged).toBe(false);
   });
+
+  it('grants +1 unoStack when clearing the last UNO card from hand (and ignores non-UNO cards)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 901),
+      southDingque: 'tong',
+      firstSeat: 0,
+      seed: 901,
+    });
+    s.turnPhase = 'action';
+    s.unoTopCard = makeCard('u_top', '红 5', 'heart', 5, { category: 'uno', unoColor: 'red', unoNumber: 5 });
+    s.unoActiveColor = 'red';
+    const u1 = makeCard('u_1', '红 6', 'heart', 6, { category: 'uno', unoColor: 'red', unoNumber: 6 });
+    const u2 = makeCard('u_2', '红 7', 'heart', 7, { category: 'uno', unoColor: 'red', unoNumber: 7 });
+    const sgsNum = makeCard('s_n', '杀', 'heart', 7, { category: 'basic', unoColor: 'red' });
+    s.players[0].mainHand = [u1, u2, sgsNum];
+    s.players[0].unoStack = 0;
+
+    // Playing first UNO card leaves u2 -> no stack yet
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: u1.id });
+    expect(s.players[0].unoStack).toBe(0);
+
+    // Playing non-UNO card leaves u2 -> no stack yet
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: sgsNum.id });
+    expect(s.players[0].unoStack).toBe(0);
+
+    // Playing the last UNO card -> +1 unoStack!
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: u2.id });
+    expect(s.players[0].unoStack).toBe(1);
+
+    // Playing a non-UNO number card with 0 UNO cards in hand must NOT farm extra stacks
+    const sgsOnly = makeCard('s_only', '闪', 'heart', 7, { category: 'basic', unoColor: 'red' });
+    s.players[0].mainHand = [sgsOnly];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: sgsOnly.id });
+    expect(s.players[0].unoStack).toBe(1);
+
+    // Clearing last UNO card via +2 when drawn cards contain NO UNO card -> +1 unoStack
+    s.mainDeck.push(
+      makeCard('d_a', '杀', 'club', 8, { category: 'basic' }),
+      makeCard('d_b', '闪', 'diamond', 2, { category: 'basic' })
+    );
+    const uPlus2 = makeCard('u_p2', '红 +2', 'heart', 0, { category: 'uno', unoColor: 'red', unoAction: 'draw2' });
+    s.players[0].mainHand = [uPlus2];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: uPlus2.id });
+    expect(s.players[0].unoStack).toBe(2);
+
+    // Clearing last UNO card via +2 when a drawn card IS a UNO card -> must NOT grant stack yet
+    const uDrawn = makeCard('u_dr', '蓝 3', 'spade', 3, { category: 'uno', unoColor: 'blue', unoNumber: 3 });
+    s.mainDeck.push(makeCard('d_c', '桃', 'heart', 3, { category: 'basic' }), uDrawn);
+    const uPlus2b = makeCard('u_p2b', '红 +2', 'heart', 0, { category: 'uno', unoColor: 'red', unoAction: 'draw2' });
+    s.players[0].mainHand = [uPlus2b];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: uPlus2b.id });
+    expect(s.players[0].unoStack).toBe(2);
+  });
 });

@@ -566,4 +566,41 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.players[1].isBot).toBe(false);
     expect(s.players[1].isManaged).toBe(false);
   });
+
+  it('grants +1 unoStack when clearing the last UNO card from hand (and ignores non-UNO cards)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 992),
+      firstSeat: 0,
+      seed: 992,
+    });
+    s.turnPhase = 'action';
+    s.unoTopCard = makeCard('u2p_top', '红 5', 'heart', 5, { category: 'uno', unoColor: 'red', unoNumber: 5 });
+    s.unoActiveColor = 'red';
+    const u1 = makeCard('u2p_1', '红 6', 'heart', 6, { category: 'uno', unoColor: 'red', unoNumber: 6 });
+    const u2 = makeCard('u2p_2', '红 7', 'heart', 7, { category: 'uno', unoColor: 'red', unoNumber: 7 });
+    const sgsNum = makeCard('s2p_n', '杀', 'heart', 7, { category: 'basic', unoColor: 'red' });
+    s.players[0].mainHand = [u1, u2, sgsNum];
+    s.players[0].unoStack = 0;
+
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: u1.id });
+    expect(s.players[0].unoStack).toBe(0);
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: sgsNum.id });
+    expect(s.players[0].unoStack).toBe(0);
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: u2.id });
+    expect(s.players[0].unoStack).toBe(1);
+
+    // Non-UNO card when already 0 UNO cards does not add stack
+    const sgsOnly = makeCard('s2p_only', '闪', 'heart', 7, { category: 'basic', unoColor: 'red' });
+    s.players[0].mainHand = [sgsOnly];
+    s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 0, cardId: sgsOnly.id });
+    expect(s.players[0].unoStack).toBe(1);
+
+    // DDZ combo clearing the last UNO 2-9 card also grants +1 unoStack
+    const uDdz = makeCard('u2p_d', '蓝 8', 'spade', 8, { category: 'uno', unoColor: 'blue', unoNumber: 8 });
+    s.players[0].mainHand = [uDdz];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: [uDdz.id] });
+    expect(s.players[0].unoStack).toBe(2);
+  });
 });
