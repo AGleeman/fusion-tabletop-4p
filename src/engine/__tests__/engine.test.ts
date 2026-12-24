@@ -356,11 +356,11 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     expect(dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 0, cardId: snipeSha.id, targetSeat: 1 })).toBe(s);
     expect(s.players[0].extraBasicBonus).toBe(1);
 
-    // Optional CONVERT_BONUS_TO_MOQIE: grants 1 extra draw-1-discard-1 Mahjong moqie!
+    // Optional CONVERT_BONUS_TO_MOQIE: STRICT discard-first -> then draw 1 (keeps 14-tile hand so Hu stays valid!)
     const mjBefore = s.players[0].mahjongHand.length;
     s = dispatchAction(s, { type: 'CONVERT_BONUS_TO_MOQIE', seat: 0 });
     expect(s.pendingPrompt?.kind).toBe('MAHJONG_MOQIE_DISCARD');
-    expect(s.players[0].mahjongHand.length).toBe(mjBefore + 1);
+    expect(s.players[0].mahjongHand.length).toBe(mjBefore); // MUST NOT draw before discarding!
     s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: s.players[0].mahjongHand[0].id });
     if (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
       for (const opt of s.pendingPrompt.options) {
@@ -368,6 +368,34 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
       }
     }
     expect(s.players[0].mahjongHand.length).toBe(mjBefore);
+
+    // Verify discard-first -> draw winning tile -> immediate 自摸胡 works cleanly at 14 tiles!
+    s.players[0].extraBasicBonus = 1;
+    s.players[0].dingque = 'tong';
+    s.players[0].mahjongMelds = [];
+    s.players[0].mahjongHand = [
+      makeTile('mq1', 'wan', 1), makeTile('mq2', 'wan', 2), makeTile('mq3', 'wan', 3),
+      makeTile('mq4', 'wan', 4), makeTile('mq5', 'wan', 5), makeTile('mq6', 'wan', 6),
+      makeTile('mq7', 'tiao', 1), makeTile('mq8', 'tiao', 2), makeTile('mq9', 'tiao', 3),
+      makeTile('mq10', 'tiao', 5), makeTile('mq11', 'tiao', 5), makeTile('mq12', 'tiao', 5),
+      makeTile('mq13', 'wan', 9), makeTile('mq_drop', 'tong', 7),
+    ];
+    s.mahjongWall.push(makeTile('mq_win', 'wan', 9));
+    s.pendingPrompt = null;
+    s.turnPhase = 'action';
+    s = dispatchAction(s, { type: 'USE_DDZ_STACK', seat: 0, effect: 'moqie' });
+    expect(s.pendingPrompt?.kind).toBe('MAHJONG_MOQIE_DISCARD');
+    expect(s.players[0].mahjongHand.length).toBe(14);
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: 'mq_drop' });
+    if (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      for (const opt of s.pendingPrompt.options) {
+        s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: opt.seat, decision: 'pass' });
+      }
+    }
+    expect(s.players[0].mahjongHand.length).toBe(14);
+    const huBefore = s.players[0].huCount;
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.players[0].huCount).toBe(huBefore + 1);
   });
 
   it('verifies batch linkages: 4+ fan double missile, 杠+2 cards, 无懈可击 vs tricks & UNO skip, horse ±1 only <师长, 排雷+2', () => {

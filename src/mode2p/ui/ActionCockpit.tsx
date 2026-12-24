@@ -646,9 +646,9 @@ export const ActionCockpit: React.FC<Props> = ({
           <button
             className="btn btn-xs"
             onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: mySeat, effect: 'moqie' })}
-            title="消耗 1 层进行额外麻将摸切（摸1打1，可自摸胡）"
+            title="消耗 1 层进行额外麻将换牌（先打 1 张再摸 1 张，保持 11 张可自摸胡！）"
           >
-            🀄 麻将摸切 (-1)
+            🀄 换牌摸切 (-1)
           </button>
         </div>
       )}
@@ -885,7 +885,7 @@ export const ActionCockpit: React.FC<Props> = ({
 
       {isMyMoqieDiscard && (
         <div className="prompt-banner mj">
-          <strong>🀄 额外麻将摸切（摸一打一）：已摸入 1 张新牌，请点击下方 1 张麻将牌打出！</strong>
+          <strong>🀄 额外麻将换牌（先打后摸）：请先点击下方 1 张麻将牌打出，随后立即摸入 1 张新牌（保持可自摸胡张数）！</strong>
           {selfMj.canZimoHu && (
             <button
               className="btn btn-sm btn-danger"

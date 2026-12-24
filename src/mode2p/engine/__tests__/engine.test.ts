@@ -340,4 +340,36 @@ describe('2P Phase 1 Mechanics: 司马懿【鬼才】, UNO Hand Limit & Draw-Pha
     s.players[0].unoStack = 2;
     expect(getEffectiveHandLimit(s.players[0])).toBe(6);
   });
+
+  it('executes DDZ moqie as discard-first then draw-1 so 11-tile Hu succeeds', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 903),
+      firstSeat: 0,
+      seed: 903,
+    });
+    s.players[0].extraBasicBonus = 1;
+    s.players[0].mahjongMelds = [];
+    s.players[0].mahjongHand = [
+      makeTile('m1', 'wan', 1), makeTile('m2', 'wan', 2), makeTile('m3', 'wan', 3),
+      makeTile('m4', 'wan', 5), makeTile('m5', 'wan', 5), makeTile('m6', 'wan', 5),
+      makeTile('m7', 'tiao', 2), makeTile('m8', 'tiao', 3), makeTile('m9', 'tiao', 4),
+      makeTile('m10', 'tiao', 8), makeTile('m_drop', 'wan', 9),
+    ];
+    s.mahjongWall.push(makeTile('m_win', 'tiao', 8));
+    s = dispatchAction(s, { type: 'USE_DDZ_STACK', seat: 0, effect: 'moqie' });
+    expect(s.pendingPrompt?.kind).toBe('MAHJONG_MOQIE_DISCARD');
+    expect(s.players[0].mahjongHand.length).toBe(11); // Does NOT draw before discarding!
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: 'm_drop' });
+    if (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      for (const opt of s.pendingPrompt.options) {
+        s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: opt.seat, decision: 'pass' });
+      }
+    }
+    expect(s.players[0].mahjongHand.length).toBe(11);
+    const huBefore = s.players[0].huCount;
+    s = dispatchAction(s, { type: 'SELF_MAHJONG_ACTION', seat: 0, action: 'zimo_hu' });
+    expect(s.players[0].huCount).toBe(huBefore + 1);
+  });
 });

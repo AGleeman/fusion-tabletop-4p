@@ -3614,21 +3614,17 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
-    // ----- 5b. Convert 1 Dou Dizhu stack into 额外麻将摸切 (strict 摸一打一!) -----
+    // ----- 5b. Convert 1 Dou Dizhu stack into 额外麻将换牌 (先打后摸，保持 14 张可自摸胡!) -----
     case 'CONVERT_BONUS_TO_MOQIE': {
       if (state.pendingPrompt || state.turnPhase !== 'action' || action.seat !== state.currentSeat) return prevState;
       const p = state.players[action.seat];
-      if (p.leBuSiShuActive || p.extraBasicBonus <= 0) return prevState;
+      if (p.leBuSiShuActive || p.extraBasicBonus <= 0 || p.mahjongHand.length === 0) return prevState;
       p.extraBasicBonus -= 1;
-      const drawn = drawMahjongTile(state, action.seat);
-      if (drawn) {
-        addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军消耗 1 层【斗地主叠层】转为【额外麻将摸切】：摸入 1 张新牌（摸一打一，可自摸胡发导弹！）`);
-        state.pendingPrompt = {
-          kind: 'MAHJONG_MOQIE_DISCARD',
-          seat: action.seat,
-          drawnTileId: drawn.id,
-        };
-      }
+      addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军消耗 1 层【斗地主叠层】进行【额外麻将换牌】：请先打出 1 张麻将，随后摸入 1 张新牌（可自摸胡！）`);
+      state.pendingPrompt = {
+        kind: 'MAHJONG_MOQIE_DISCARD',
+        seat: action.seat,
+      };
       return state;
     }
 
@@ -3671,16 +3667,13 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       if (action.effect === 'moqie') {
+        if (p.mahjongHand.length === 0) return prevState;
         p.extraBasicBonus -= 1;
-        const drawn = drawMahjongTile(state, action.seat);
-        if (drawn) {
-          addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军消耗 1 层【斗地主叠层】进行【额外麻将摸切】：摸入 1 张新牌（摸一打一，可自摸胡！）`);
-          state.pendingPrompt = {
-            kind: 'MAHJONG_MOQIE_DISCARD',
-            seat: action.seat,
-            drawnTileId: drawn.id,
-          };
-        }
+        addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军消耗 1 层【斗地主叠层】进行【额外麻将换牌】：请先打出 1 张麻将，随后摸入 1 张新牌（可自摸胡！）`);
+        state.pendingPrompt = {
+          kind: 'MAHJONG_MOQIE_DISCARD',
+          seat: action.seat,
+        };
         return state;
       }
 
@@ -3882,7 +3875,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         const tile = removeTileFromHand(p, action.tileId);
         if (!tile) return prevState;
         state.pendingPrompt = null;
-        addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军完成额外麻将摸切，打出 ${formatTile(tile)}（摸一打一）`);
+        drawMahjongTile(state, action.seat);
+        addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军完成额外麻将换牌：先打出 ${formatTile(tile)}，随后摸入 1 张新牌！`);
         handleMahjongDiscarded(state, action.seat, tile);
         maybeCompleteEndMahjongPhase(state);
         return state;

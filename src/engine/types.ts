@@ -419,7 +419,7 @@ export interface FlagDyingRescuePrompt {
 export interface MahjongMoqieDiscardPrompt {
   kind: 'MAHJONG_MOQIE_DISCARD';
   seat: Seat;
-  drawnTileId: string;
+  drawnTileId?: string;
 }
 
 export interface MahjongClaimPrompt {
