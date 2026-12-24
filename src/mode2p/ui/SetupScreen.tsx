@@ -29,6 +29,7 @@ interface Props {
   onToggleOfficeMode: () => void;
   onStart: (config: GameConfig) => void;
   onExitToUnifiedLobby?: () => void;
+  initialModeTab?: 'solo' | 'lobby';
   // Multiplayer / Room Lobby bindings
   lobbyState: RoomLobbyState | null;
   myLobbySeat: Seat | null;
@@ -68,6 +69,7 @@ export const SetupScreen: React.FC<Props> = ({
   onToggleOfficeMode,
   onStart,
   onExitToUnifiedLobby,
+  initialModeTab,
   lobbyState,
   myLobbySeat,
   netRole,
@@ -89,7 +91,9 @@ export const SetupScreen: React.FC<Props> = ({
   onUpdateMyLobbySetup,
   onStartLobbyGame,
 }) => {
-  const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(initialRoomCode ? 'lobby' : 'solo');
+  const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(
+    initialModeTab ?? (initialRoomCode ? 'lobby' : 'solo')
+  );
   const [enableGenerals, setEnableGenerals] = useState(true);
   const [playerGeneral, setPlayerGeneral] = useState<GeneralId>('zhangfei');
   const [seedCounter, setSeedCounter] = useState(1);
@@ -121,6 +125,10 @@ export const SetupScreen: React.FC<Props> = ({
   useEffect(() => {
     try { localStorage.setItem('ft_nickname', nickname); } catch { /* ignore */ }
   }, [nickname]);
+
+  useEffect(() => {
+    if (lobbyState) setModeTab('lobby');
+  }, [lobbyState]);
 
   useEffect(() => {
     if (modeTab === 'lobby') onEnterLobbyTab();

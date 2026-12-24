@@ -129,7 +129,7 @@ export const SetupScreen: React.FC<Props> = ({
   });
   const [roomName, setRoomName] = useState('欢聚五合一开黑房');
   const [isPublic, setIsPublic] = useState(true);
-  const [createPreset, setCreatePreset] = useState<UnifiedCreatePresetKey>('4p:2h2ai_coop');
+  const [createPreset, setCreatePreset] = useState<UnifiedCreatePresetKey>('2p:2h');
   const [joinCode, setJoinCode] = useState(initialRoomCode);
   const [copiedTip, setCopiedTip] = useState(false);
 
@@ -411,6 +411,23 @@ export const SetupScreen: React.FC<Props> = ({
               🌐 房间大厅 &amp; 建房
             </button>
             <button
+              className="mode-tab mode-tab-pvp"
+              onClick={() =>
+                onLaunch2P({
+                  mode: 'create',
+                  opts: {
+                    nickname: nickname.trim() || '房主',
+                    roomName: '玩家对玩家 1v1 约战房',
+                    isPublic,
+                    preset: '2h',
+                    enableGenerals,
+                  },
+                })
+              }
+            >
+              🤝 玩家对玩家 1v1（快速建房）
+            </button>
+            <button
               className="mode-tab"
               onClick={() => onLaunch2P({ mode: 'solo' })}
             >
@@ -486,26 +503,43 @@ export const SetupScreen: React.FC<Props> = ({
                       placeholder="输入房间标题"
                     />
                   </label>
-                  <label>
-                    <span>模式 &amp; 人机组合（全 7 种）</span>
-                    <select
-                      className="lobby-input"
-                      value={createPreset}
-                      onChange={(e) => setCreatePreset(e.target.value as UnifiedCreatePresetKey)}
-                    >
-                      <optgroup label="1v1 双人极速（60格 · 72张无定缺麻将）">
-                        <option value="2p:2h">2人联机 1v1（邀请 1 位好友）</option>
-                        <option value="2p:1h1ai">1人 vs 1AI（单人挑战）</option>
-                      </optgroup>
-                      <optgroup label="2v2 四人标准（129格四角 · 108张血流麻将）">
-                        {PRESET_ORDER.map((pk) => (
-                          <option key={pk} value={`4p:${pk}`}>
-                            {ROOM_PRESET_LABELS[pk].label}（{ROOM_PRESET_LABELS[pk].desc}）
-                          </option>
-                        ))}
-                      </optgroup>
-                    </select>
-                  </label>
+                </div>
+                <div className="create-preset-groups">
+                  <div className="cpg-row">
+                    <span className="cpg-label">1v1 极速（60格 · 72张无定缺）</span>
+                    <div className="preset-row">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${createPreset === '2p:2h' ? 'btn-primary' : ''}`}
+                        onClick={() => setCreatePreset('2p:2h')}
+                      >
+                        🤝 玩家对玩家 1v1
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${createPreset === '2p:1h1ai' ? 'btn-primary' : ''}`}
+                        onClick={() => setCreatePreset('2p:1h1ai')}
+                      >
+                        ⚡ 1人 vs 1AI
+                      </button>
+                    </div>
+                  </div>
+                  <div className="cpg-row">
+                    <span className="cpg-label">2v2 四人（129格 · 108张血流）</span>
+                    <div className="preset-row">
+                      {PRESET_ORDER.map((pk) => (
+                        <button
+                          key={pk}
+                          type="button"
+                          className={`btn btn-sm ${createPreset === `4p:${pk}` ? 'btn-primary' : ''}`}
+                          onClick={() => setCreatePreset(`4p:${pk}`)}
+                          title={ROOM_PRESET_LABELS[pk].desc}
+                        >
+                          {ROOM_PRESET_LABELS[pk].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
                 <div className="create-room-foot">
                   <label className="switch-label">

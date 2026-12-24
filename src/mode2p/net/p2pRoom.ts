@@ -13,7 +13,7 @@ export type RoomPresetKey = '1h1ai' | '2h';
 
 export const ROOM_PRESET_LABELS: Record<RoomPresetKey, { label: string; desc: string }> = {
   '1h1ai': { label: '1人 vs 1AI', desc: '单人挑战 AI 统帅' },
-  '2h': { label: '2人联机 1v1', desc: '邀请 1 位好友正面对决' },
+  '2h': { label: '玩家对玩家 1v1', desc: '2人联机正面对决' },
 };
 
 export interface RoomSeatSlot {

@@ -2163,7 +2163,7 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
 }
 .lobby-form-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin: 8px 0;
 }
@@ -2436,3 +2436,34 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
 @media (max-width: 640px) {
   .lzq-svg-2p { max-width: 100%; height: auto; }
 }
+
+/* ===== Always-visible 7-Mode Create Room Pills ===== */
+.mode-tab-pvp {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  background: rgba(14, 165, 233, 0.2);
+}
+.office-mode .mode-tab-pvp {
+  border-color: #64748b;
+  color: #0f172a;
+  background: #e2e8f0;
+}
+.create-preset-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 6px;
+}
+.cpg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.cpg-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde68a;
+  min-width: 168px;
+}
+.office-mode .cpg-label { color: #334155; }

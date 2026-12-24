@@ -726,6 +726,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
           officeMode={officeMode}
           onToggleOfficeMode={onToggleOfficeMode}
           onStart={handleStartSolo}
+          initialModeTab={launch.mode === 'solo' ? 'solo' : 'lobby'}
           onExitToUnifiedLobby={() => { handleLeaveRoom(); onExitToUnifiedLobby(); }}
           lobbyState={lobbyState}
           myLobbySeat={myLobbySeat}
