@@ -3203,7 +3203,7 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
   }
 }
 
-/* ===== 1-Hour Live Room Retention Chip ===== */
+/* ===== 1-Hour Live Room Retention Chip & Top-Right Mahjong Draw Counter ===== */
 .live-ttl-chip {
   font-size: 11px;
   font-weight: 700;
@@ -3213,6 +3213,22 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
   border: 1px solid rgba(52, 211, 153, 0.55);
   color: #a7f3d0;
   white-space: nowrap;
+}
+.mj-draw-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mj-draw-chip.low-wall {
+  background: rgba(220, 38, 38, 0.25);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fecaca;
 }
 
 /* ===== Mobile Touch Ergonomics & Responsive Layout Polish ===== */
@@ -3282,6 +3298,12 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
     white-space: nowrap;
     min-height: 32px;
     padding: 4px 9px;
+  }
+  .top-controls .mj-draw-chip {
+    order: -1;
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 3px 8px;
   }
 
   /* Bigger board & edge-to-edge play area */

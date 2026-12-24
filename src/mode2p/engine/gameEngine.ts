@@ -58,6 +58,7 @@ import {
   formatTileKey,
   getDiscardClaims,
   getSelfActions,
+  MAHJONG_INITIAL_HAND_SIZE,
   sortMahjongHand,
   SUIT_LABEL,
   tileKey,
@@ -286,6 +287,11 @@ function getPickEligibleNodes(
   return getTrickEligibleTargets(state.board, targetSeat);
 }
 
+interface DamageSourceMeta {
+  cards?: SgsCard[];
+  isCardlessSha?: boolean;
+}
+
 function startOrQueueOutsidePicks(
   state: GameState,
   picks: OutsidePickItem[],
@@ -323,6 +329,8 @@ function startOrQueueOutsidePicks(
     reason: first.reason,
     element: first.element,
     allowChain: false,
+    damageCards: first.damageCards,
+    isCardlessSha: first.isCardlessSha,
     nextPicks: rest.length > 0 ? rest : undefined,
     resumeSgsPrompt,
     afterPicksContinueTurnStart,
@@ -335,7 +343,8 @@ function collectChainPicks(
   triggeredOwner: Seat,
   pickerSeat: Seat,
   element: 'fire' | 'thunder',
-  reason: string
+  reason: string,
+  damageSource?: DamageSourceMeta
 ): OutsidePickItem[] {
   const target = state.players[triggeredOwner];
   if (!target.chained) return [];
@@ -356,6 +365,8 @@ function collectChainPicks(
         count,
         reason,
         element,
+        damageCards: damageSource?.cards,
+        isCardlessSha: damageSource?.isCardlessSha,
       });
     } else {
       addLog(state, 'chess', `🏰 ${SEAT_SHORT[other.seat]}军前线营外无目标（行营与后两排受保护），免疫本次【${reason}】！`);
@@ -368,7 +379,8 @@ function triggerFangtianSweep(
   state: GameState,
   attackerSeat: Seat,
   primaryTargetSeat: Seat,
-  element?: 'fire' | 'thunder'
+  element?: 'fire' | 'thunder',
+  damageSource?: DamageSourceMeta
 ): void {
   if (state.phase === 'ended' || state.pendingPrompt?.kind === 'FLAG_DYING_RESCUE') return;
   const other = state.players[primaryTargetSeat];
@@ -394,6 +406,8 @@ function triggerFangtianSweep(
     count: other.equipment.armor?.name === '白银狮子' && sweepCount > 1 ? 1 : sweepCount,
     reason: '方天画戟横扫',
     element,
+    damageCards: damageSource?.cards,
+    isCardlessSha: damageSource?.isCardlessSha,
   };
   if (getPickEligibleNodes(state, attackerSeat, other.seat).length === 0) {
     addLog(state, 'chess', `🏰 ${SEAT_SHORT[other.seat]}军前线营外无目标（行营与后两排受保护），免疫本次【方天画戟横扫】！`);
@@ -411,7 +425,7 @@ function triggerFangtianSweep(
       item,
     ];
   } else {
-    inflictPieceLoss(state, other.seat, attackerSeat, item.count, element, true, '方天画戟横扫', true);
+    inflictPieceLoss(state, other.seat, attackerSeat, item.count, element, true, '方天画戟横扫', true, damageSource);
   }
 }
 
@@ -485,7 +499,8 @@ function triggerQinglongChase(state: GameState, attackerSeat: Seat): void {
 export function canUseShaThisTurn(state: GameState, seat: Seat): boolean {
   const p = state.players[seat];
   if (seat === state.currentSeat && p.leBuSiShuActive) return false;
-  if (state.turnFlags.playedShaCount < 1 || p.extraBasicBonus >= 1) return true;
+  const caocaoExtra = seat === state.currentSeat ? (state.turnFlags.caocaoExtraFreeSha ?? 0) : 0;
+  if (state.turnFlags.playedShaCount < 1 || caocaoExtra > 0 || p.extraBasicBonus >= 1) return true;
   if (hasUnlimitedSha(state, seat)) return true;
   return false;
 }
@@ -500,19 +515,22 @@ export function hasAnyEmptyLegalMove(state: GameState, seat: Seat): boolean {
   return false;
 }
 
-/** True when seat can attack with chess: 1 free 【杀】/turn, 1+ Dou Dizhu stack, or real 【杀】 card / 丈八蛇矛! */
+/** True when seat can attack with chess: 1 free 【杀】/turn, 曹操【奸雄】extra 杀, 1+ Dou Dizhu stack, or real 【杀】 card / 丈八蛇矛! */
 export function canAttackWithChess(state: GameState, seat: Seat): boolean {
   const p = state.players[seat];
   if (seat === state.currentSeat && p.leBuSiShuActive) return false;
+  const caocaoExtra = seat === state.currentSeat ? (state.turnFlags.caocaoExtraFreeSha ?? 0) : 0;
   if (state.turnFlags.playedShaCount === 0 && getRemainingChessMoves(state, seat) > 0) return true;
-  if (p.extraBasicBonus >= 1) return true;
+  if (caocaoExtra > 0 || p.extraBasicBonus >= 1) return true;
   return canUseShaThisTurn(state, seat) && (getShaCardsInHand(state, seat).length > 0 || hasZhangbaSha(state, seat));
 }
 
-/** Attack-only bonus moves ONLY granted to 张飞【咆哮】/【诸葛连弩】 when holding playable 【杀】 cards! */
+/** Attack-only bonus moves granted to 张飞【咆哮】/【诸葛连弩】 (when holding playable 【杀】) or 曹操【奸雄】 extra 杀! */
 export function canBonusAttackWithChess(state: GameState, seat: Seat): boolean {
   const p = state.players[seat];
   if (seat === state.currentSeat && p.leBuSiShuActive) return false;
+  const caocaoExtra = seat === state.currentSeat ? (state.turnFlags.caocaoExtraFreeSha ?? 0) : 0;
+  if (caocaoExtra > 0) return true;
   if (!canAttackWithChess(state, seat)) return false;
   return p.extraBasicBonus > 0 || (hasUnlimitedSha(state, seat) && getAvailableShaCount(state, seat) > 0);
 }
@@ -550,23 +568,65 @@ function drawMainCards(state: GameState, seat: Seat, count: number): SgsCard[] {
   return drawn;
 }
 
-function drawMahjongTile(state: GameState, seat: Seat): MahjongTile | null {
-  if (state.mahjongWall.length === 0) {
-    const pool: MahjongTile[] = [];
-    for (const p of state.players) {
-      pool.push(...p.mahjongRiver);
-      p.mahjongRiver = [];
-    }
-    if (pool.length === 0) return null;
-    shuffleInPlace(pool, state);
-    state.mahjongWall = pool;
-    addLog(state, 'mahjong', '麻将牌墙摸空，已回收河牌重新洗牌！');
+function resetMahjongRoundOnWallEmpty(state: GameState, drawingSeat: Seat): void {
+  state.mahjongRound = (state.mahjongRound ?? 1) + 1;
+  state.mahjongDrawCount = 0;
+  state.mahjongDiscardCount = 0;
+  state.mahjongWall = createMahjongWall();
+  shuffleInPlace(state.mahjongWall, state);
+  for (const pl of state.players) {
+    pl.mahjongHand = [];
+    pl.mahjongMelds = [];
+    pl.mahjongRiver = [];
+    pl.huTiles = [];
+    pl.lastDrawnMahjongTileId = null;
+    pl.hasHu = false;
   }
+  for (const pl of state.players) {
+    if (pl.eliminated) continue;
+    for (let i = 0; i < MAHJONG_INITIAL_HAND_SIZE; i++) {
+      const t = state.mahjongWall.pop();
+      if (!t) break;
+      pl.mahjongHand.push(t);
+    }
+    // 2P fast mode keeps dingque: null (no dingque!)
+    pl.mahjongHand = sortMahjongHand(pl.mahjongHand, pl.dingque);
+  }
+  // Parity guard: if another player drew the last wall tile mid-turn (e.g. ming_gang), keep currentSeat at handSize + 1
+  if (
+    state.turn > 0 &&
+    !state.turnFlags.discardedMahjong &&
+    drawingSeat !== state.currentSeat &&
+    !state.players[state.currentSeat].eliminated &&
+    state.mahjongWall.length > 0
+  ) {
+    const extra = state.mahjongWall.pop()!;
+    const curPl = state.players[state.currentSeat];
+    curPl.mahjongHand.push(extra);
+    curPl.lastDrawnMahjongTileId = extra.id;
+    curPl.mahjongHand = sortMahjongHand(curPl.mahjongHand, curPl.dingque);
+  }
+  state.turnFlags.gangKaiPending = false;
+  addLog(
+    state,
+    'mahjong',
+    `🀄 麻将牌墙已摸空，本局流局！进入第 ${state.mahjongRound} 局：全员重新发牌（每人 ${MAHJONG_INITIAL_HAND_SIZE} 张），摸牌计数已重置！`
+  );
+}
+
+function drawMahjongTile(state: GameState, seat: Seat, countAsDraw = true): MahjongTile | null {
+  if (state.mahjongWall.length === 0) {
+    resetMahjongRoundOnWallEmpty(state, seat);
+  }
+  if (state.mahjongWall.length === 0) return null;
   const tile = state.mahjongWall.pop()!;
   const p = state.players[seat];
   p.mahjongHand.push(tile);
   p.lastDrawnMahjongTileId = tile.id;
   p.mahjongHand = sortMahjongHand(p.mahjongHand, p.dingque);
+  if (countAsDraw) {
+    state.mahjongDrawCount = (state.mahjongDrawCount ?? 0) + 1;
+  }
   return tile;
 }
 
@@ -602,7 +662,13 @@ function checkVictory(state: GameState): void {
   }
 }
 
-function handlePieceKilled(state: GameState, owner: Seat, kind: PieceKind, killerSeat?: Seat): void {
+function handlePieceKilled(
+  state: GameState,
+  owner: Seat,
+  kind: PieceKind,
+  killerSeat?: Seat,
+  damageSource?: DamageSourceMeta
+): void {
   const p = state.players[owner];
   if (kind !== 'flag') {
     p.fallenPieces.push(kind);
@@ -610,8 +676,32 @@ function handlePieceKilled(state: GameState, owner: Seat, kind: PieceKind, kille
     // Optional general death skills (NO HP!)
     if (state.enableGenerals && !p.eliminated) {
       if (p.generalId === 'caocao') {
-        drawMainCards(state, owner, 1);
-        addLog(state, 'general', `👑 ${SEAT_SHORT[owner]}军·曹操【奸雄】阵亡棋子摸 1 张主牌`);
+        if (damageSource?.cards && damageSource.cards.length > 0) {
+          const taken: SgsCard[] = [];
+          for (const card of damageSource.cards) {
+            const idx = state.mainDiscard.findIndex((c) => c.id === card.id);
+            if (idx !== -1) {
+              const [removed] = state.mainDiscard.splice(idx, 1);
+              p.mainHand.push(removed);
+              taken.push(removed);
+            }
+          }
+          if (taken.length > 0) {
+            syncUnoCalledFlag(p);
+            addLog(
+              state,
+              'general',
+              `👑 ${SEAT_SHORT[owner]}军·曹操【奸雄】获得造成伤害的牌：${taken.map(formatCardShort).join('、')}！`
+            );
+          }
+        } else if (damageSource?.isCardlessSha) {
+          p.caocaoBonusSha = (p.caocaoBonusSha ?? 0) + 1;
+          addLog(
+            state,
+            'general',
+            `👑 ${SEAT_SHORT[owner]}军·曹操【奸雄】受无牌之【杀】受损：到己方回合可额外出 1 张【杀】（当前蓄杀 ×${p.caocaoBonusSha}）！`
+          );
+        }
       } else if (p.generalId === 'guojia') {
         drawMainCards(state, owner, 2);
         addLog(state, 'general', `👑 ${SEAT_SHORT[owner]}军·郭嘉【遗计】阵亡棋子摸 2 张主牌！`);
@@ -798,6 +888,8 @@ function startFlagDyingRescue(
     resumeMissileQueue?: Seat[];
     resumeMissileReason?: string;
     resumeChain?: DdzChainState;
+    damageCards?: SgsCard[];
+    isCardlessSha?: boolean;
   }
 ): boolean {
   const flagPiece = state.board[opts.flagNodeId];
@@ -822,6 +914,8 @@ function startFlagDyingRescue(
     resumeMissileQueue: opts.resumeMissileQueue,
     resumeMissileReason: opts.resumeMissileReason,
     resumeChain: opts.resumeChain,
+    damageCards: opts.damageCards,
+    isCardlessSha: opts.isCardlessSha,
   };
   addLog(
     state,
@@ -863,7 +957,8 @@ function inflictPieceLoss(
   element?: 'fire' | 'thunder',
   allowChain = true,
   reason = '锦囊打击',
-  campProtected = true
+  campProtected = true,
+  damageSource?: DamageSourceMeta
 ): void {
   const target = state.players[targetSeat];
   if (target.eliminated || rawCount <= 0) return;
@@ -898,7 +993,7 @@ function inflictPieceLoss(
       if (flagId && state.board[flagId]) {
         if (state.board[flagId]!.revealed) {
           state.board[flagId] = null;
-          handlePieceKilled(state, targetSeat, 'flag', sourceSeat);
+          handlePieceKilled(state, targetSeat, 'flag', sourceSeat, damageSource);
         } else {
           state.board[flagId]!.revealed = true;
           target.flagRevealed = true;
@@ -922,7 +1017,7 @@ function inflictPieceLoss(
       'sgs',
       `💥 ${reason}：${SEAT_SHORT[targetSeat]}军损失【${PIECE_META[piece!.kind].label}】`
     );
-    handlePieceKilled(state, targetSeat, piece!.kind, sourceSeat);
+    handlePieceKilled(state, targetSeat, piece!.kind, sourceSeat, damageSource);
   }
 
   // 铁索连环传导属性伤害（行营免疫）
@@ -934,7 +1029,7 @@ function inflictPieceLoss(
     );
     for (const other of others) {
       other.chained = false;
-      inflictPieceLoss(state, other.seat, sourceSeat, 1, element, false, '铁索连环传导', true);
+      inflictPieceLoss(state, other.seat, sourceSeat, 1, element, false, '铁索连环传导', true, damageSource);
     }
   }
 }
@@ -946,7 +1041,8 @@ function destroySpecificPiece(
   reason: string,
   element?: 'fire' | 'thunder',
   allowChain = true,
-  skipAutoTengjia = false
+  skipAutoTengjia = false,
+  damageSource?: DamageSourceMeta
 ): boolean {
   const piece = state.board[nodeId];
   if (!piece || piece.kind === 'flag') return false;
@@ -963,10 +1059,10 @@ function destroySpecificPiece(
     timestamp: Date.now(),
   };
   addLog(state, 'sgs', `💥 ${reason}：${SEAT_SHORT[owner]}军损失【${PIECE_META[kind].label}】`);
-  handlePieceKilled(state, owner, kind, sourceSeat);
+  handlePieceKilled(state, owner, kind, sourceSeat, damageSource);
 
   if (!skipAutoTengjia && element === 'fire' && !target.eliminated && target.equipment.armor?.name === '藤甲') {
-    inflictPieceLoss(state, owner, sourceSeat, 1, 'fire', false, `${reason}引燃藤甲`, true);
+    inflictPieceLoss(state, owner, sourceSeat, 1, 'fire', false, `${reason}引燃藤甲`, true, damageSource);
   }
   if (allowChain && element && !target.eliminated && target.chained) {
     target.chained = false;
@@ -974,7 +1070,7 @@ function destroySpecificPiece(
     const others = state.players.filter((p) => p.seat !== owner && !p.eliminated && p.chained);
     for (const other of others) {
       other.chained = false;
-      inflictPieceLoss(state, other.seat, sourceSeat, 1, element, false, '铁索连环传导', true);
+      inflictPieceLoss(state, other.seat, sourceSeat, 1, element, false, '铁索连环传导', true, damageSource);
     }
   }
   return true;
@@ -984,7 +1080,8 @@ function executeInPlaceChessClash(
   state: GameState,
   atkNodeId: string,
   defNodeId: string,
-  atkSeat: Seat
+  atkSeat: Seat,
+  damageSource?: DamageSourceMeta
 ): void {
   const attacker = state.board[atkNodeId];
   const defender = state.board[defNodeId];
@@ -1018,7 +1115,7 @@ function executeInPlaceChessClash(
 
   if (outcome.result === 'attacker_wins' || outcome.result === 'flag_captured') {
     state.board[defNodeId] = null;
-    handlePieceKilled(state, defender.owner, defender.kind, atkSeat);
+    handlePieceKilled(state, defender.owner, defender.kind, atkSeat, damageSource);
     if (defender.kind === 'mine' && state.phase !== 'ended') {
       drawMainCards(state, atkSeat, 2);
       addLog(state, 'chess', `🎁 排雷缴获物资！${SEAT_SHORT[atkSeat]}军摸 2 张主牌！`);
@@ -1048,7 +1145,7 @@ function executeInPlaceChessClash(
     state.board[atkNodeId] = null;
     state.board[defNodeId] = null;
     handlePieceKilled(state, atkSeat, attacker.kind, defender.owner);
-    handlePieceKilled(state, defender.owner, defender.kind, atkSeat);
+    handlePieceKilled(state, defender.owner, defender.kind, atkSeat, damageSource);
   }
 }
 
@@ -1174,11 +1271,11 @@ function resolveDelayTrickJudge(
           : (state.players.find((x) => !x.eliminated && isEnemy(x.seat, cur))?.seat ?? cur);
       const lightningPicks: OutsidePickItem[] = [];
       if (getTrickEligibleTargets(state.board, cur).length > 0) {
-        lightningPicks.push({ pickerSeat, targetSeat: cur, count: hitCount, reason: '闪电劈中', element: 'thunder' });
+        lightningPicks.push({ pickerSeat, targetSeat: cur, count: hitCount, reason: '闪电劈中', element: 'thunder', damageCards: [dt] });
       } else {
         addLog(state, 'chess', `🏰 ${SEAT_SHORT[cur]}军前线营外无目标（行营与后两排受保护），免疫本次【闪电劈中】！`);
       }
-      lightningPicks.push(...collectChainPicks(state, cur, pickerSeat, 'thunder', '铁索连环传导'));
+      lightningPicks.push(...collectChainPicks(state, cur, pickerSeat, 'thunder', '铁索连环传导', { cards: [dt] }));
       const opened = startOrQueueOutsidePicks(state, lightningPicks, undefined, { seat: cur, remainingDelays });
       if (opened) return;
     } else {
@@ -1292,17 +1389,23 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
   state.turnPhase = 'action';
   state.turn += 1;
   const p = state.players[cur];
+  const caocaoExtra = p.caocaoBonusSha ?? 0;
+  p.caocaoBonusSha = 0;
   state.turnFlags = {
     movedPiece: false,
     baseMovesUsed: 0,
     extraMovesRemaining: p.extraChessBonus,
     discardedMahjong: false,
     playedShaCount: 0,
+    caocaoExtraFreeSha: caocaoExtra,
     usedWineThisTurn: false,
     playedCardsCount: 0,
     usedZhangFeiUnblock: false,
     gangKaiPending: false,
   };
+  if (caocaoExtra > 0) {
+    addLog(state, 'general', `👑 ${SEAT_SHORT[cur]}军·曹操【奸雄】生效：本回合可额外出 ${caocaoExtra} 张【杀】进攻！`);
+  }
   p.extraChessBonus = 0;
   p.usedSkillThisTurn = false;
   p.usedKillThisTurn = false;
@@ -1394,6 +1497,7 @@ export function createInitialState(config: GameConfig): GameState {
         usedKillThisTurn: false,
         extraBasicBonus: 0,
         extraChessBonus: 0,
+        caocaoBonusSha: 0,
         leBuSiShuActive: false,
         bingLiangActive: false,
         missileHits: 0,
@@ -1412,12 +1516,15 @@ export function createInitialState(config: GameConfig): GameState {
     openingGeneralSession: null,
     mahjongWall: createMahjongWall(),
     mahjongDiscardCount: 0,
+    mahjongDrawCount: 0,
+    mahjongRound: 1,
     turnFlags: {
       movedPiece: false,
       baseMovesUsed: 0,
       extraMovesRemaining: 0,
       discardedMahjong: false,
       playedShaCount: 0,
+      caocaoExtraFreeSha: 0,
       usedWineThisTurn: false,
       playedCardsCount: 0,
       usedZhangFeiUnblock: false,
@@ -1466,11 +1573,11 @@ export function createInitialState(config: GameConfig): GameState {
   shuffleInPlace(state.mainDeck, state);
   shuffleInPlace(state.mahjongWall, state);
 
-  // 2P Fast Mahjong: 72 tiles (wan + tiao), 10-tile starting hand, NO dingque!
+  // 2P Fast Mahjong: 48 tiles (wan + tiao ranks 1-6), 7-tile starting hand, NO dingque!
   for (const s of [0, 1] as Seat[]) {
     drawMainCards(state, s, 8);
-    for (let i = 0; i < 10; i++) {
-      drawMahjongTile(state, s);
+    for (let i = 0; i < MAHJONG_INITIAL_HAND_SIZE; i++) {
+      drawMahjongTile(state, s, false);
     }
     state.players[s].dingque = config.southDingque === undefined ? null : (s === 0 ? config.southDingque : null);
     state.players[s].mahjongHand = sortMahjongHand(state.players[s].mahjongHand, state.players[s].dingque);
@@ -1672,6 +1779,7 @@ function executeSingleTargetTrick(
       cardName: '决斗',
       damage: 1,
       onResolve: 'duel_hit',
+      damageCards: [card],
       duelTurnSeat: victimSeat,
       duelOtherSeat: casterSeat,
       duelSourceNodeId,
@@ -1704,6 +1812,7 @@ function executeSingleTargetTrick(
         targetSeat: victimSeat,
         targetNodeId: victimNodeId,
         reversed,
+        sourceCard: card,
       };
       return;
     }
@@ -1719,6 +1828,7 @@ function executeSingleTargetTrick(
       targetSeat: victimSeat,
       targetNodeId: victimNodeId,
       shownCard,
+      sourceCard: card,
     };
     return;
   }
@@ -1869,6 +1979,7 @@ function resolveWinningDdzChain(state: GameState, chain: DdzChainState): void {
           targetSeat: 'any_enemy',
           count: 1,
           reason: combo.label,
+          damageCards: combo.cards,
         },
       ]);
       addLog(state, 'ddz', `🎯 ${SEAT_SHORT[winner]}军打出【${combo.label}】，请点选消灭任意敌方 1 枚前线营外棋子（行营与后两排受保护）！`);
@@ -1982,6 +2093,7 @@ function executeGroupOrSelfTrick(state: GameState, sourceSeat: Seat, card: SgsCa
         cardName: card.name,
         damage: 1,
         onResolve: 'damage',
+        damageCards: [card],
         remainingTargets: rest,
       };
     }
@@ -2172,7 +2284,8 @@ function executeChessCombat(
   wineBoost: boolean,
   gudingKill: boolean,
   element?: 'fire' | 'thunder',
-  drawOnHit = false
+  drawOnHit = false,
+  damageSource?: DamageSourceMeta
 ): void {
   const attacker = state.board[fromId];
   const defender = state.board[toId];
@@ -2225,6 +2338,8 @@ function executeChessCombat(
         flagNodeId: toId,
         sourceType: 'chess_attack',
         attackerNodeId: fromId,
+        damageCards: damageSource?.cards,
+        isCardlessSha: damageSource?.isCardlessSha,
       })
     ) {
       return;
@@ -2236,7 +2351,7 @@ function executeChessCombat(
     state.board[toId] = attacker;
     const defOwner = defender.owner;
     const defKind = defender.kind;
-    handlePieceKilled(state, defOwner, defKind, attackerSeat);
+    handlePieceKilled(state, defOwner, defKind, attackerSeat, damageSource);
 
     // Item 6: UNO green club【杀】draw 1 on hit
     if (drawOnHit && state.phase !== 'ended') {
@@ -2264,12 +2379,14 @@ function executeChessCombat(
             count: 1,
             reason: '火杀引燃藤甲',
             element: 'fire',
+            damageCards: damageSource?.cards,
+            isCardlessSha: damageSource?.isCardlessSha,
           });
         } else {
           addLog(state, 'chess', `🏰 ${SEAT_SHORT[defOwner]}军前线营外无目标（行营与后两排受保护），免疫本次【火杀引燃藤甲】！`);
         }
       }
-      elemPicks.push(...collectChainPicks(state, defOwner, attackerSeat, element, '属性杀连环传导'));
+      elemPicks.push(...collectChainPicks(state, defOwner, attackerSeat, element, '属性杀连环传导', damageSource));
       if (elemPicks.length > 0) {
         startOrQueueOutsidePicks(state, elemPicks);
       }
@@ -2296,7 +2413,7 @@ function executeChessCombat(
   } else {
     state.board[toId] = null;
     handlePieceKilled(state, attacker.owner, attacker.kind, defender.owner);
-    handlePieceKilled(state, defender.owner, defender.kind, attacker.owner);
+    handlePieceKilled(state, defender.owner, defender.kind, attacker.owner, damageSource);
   }
 }
 
@@ -2477,6 +2594,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       let zhangbaUsedCards: SgsCard[] | null = null;
       let usedVirtualSha = false;
       let usedFreeSha = false;
+      let usedCaocaoExtraSha = false;
 
       if (!p.leBuSiShuActive) {
         if (action.useDdzStack && p.extraBasicBonus >= 1) {
@@ -2527,6 +2645,19 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           zhangbaUsedCards = [c1, c2];
           chosenSha = makeZhangbaVirtualSha(c1, c2);
         }
+        if (!chosenSha && (state.turnFlags.caocaoExtraFreeSha ?? 0) > 0) {
+          usedFreeSha = true;
+          usedCaocaoExtraSha = true;
+          chosenSha = {
+            id: 'caocao_jianxiong_sha',
+            name: '杀',
+            suit: 'joker',
+            rank: 0,
+            category: 'basic',
+            unoColor: 'wild',
+            description: '曹操【奸雄】额外无牌之杀',
+          };
+        }
         if (!chosenSha && p.extraBasicBonus >= 1) {
           usedVirtualSha = true;
           chosenSha = {
@@ -2556,8 +2687,11 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         return state;
       }
 
-      // Consume 【杀】 card (or Free 【杀】 / 2 cards via 丈八蛇矛 / 1 Dou Dizhu stack!) & mark quota
-      if (usedFreeSha) {
+      // Consume 【杀】 card (or Free 【杀】 / 曹操【奸雄】额外杀 / 2 cards via 丈八蛇矛 / 1 Dou Dizhu stack!) & mark quota
+      if (usedCaocaoExtraSha) {
+        state.turnFlags.caocaoExtraFreeSha = Math.max(0, (state.turnFlags.caocaoExtraFreeSha ?? 0) - 1);
+        addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·曹操【奸雄】发动额外无牌之【杀】发起军棋吃子（剩余额外杀 ×${state.turnFlags.caocaoExtraFreeSha}）！`);
+      } else if (usedFreeSha) {
         addLog(state, 'chess', `⚔ ${SEAT_SHORT[action.seat]}军使用本回合免费【杀】发起军棋吃子！`);
       } else if (usedVirtualSha) {
         p.extraBasicBonus -= 1;
@@ -2573,18 +2707,34 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           `🔱 ${SEAT_SHORT[action.seat]}军【丈八蛇矛】合牌：${formatCardShort(zhangbaUsedCards[0])} + ${formatCardShort(zhangbaUsedCards[1])} 当作【杀】使用！`
         );
         const isFreeUnlimited = hasUnlimitedSha(state, action.seat);
-        if ((!hasMoveQuota || state.turnFlags.playedShaCount >= 1) && !isFreeUnlimited && p.extraBasicBonus > 0) {
-          p.extraBasicBonus -= 1;
+        if ((!hasMoveQuota || state.turnFlags.playedShaCount >= 1) && !isFreeUnlimited) {
+          if ((state.turnFlags.caocaoExtraFreeSha ?? 0) > 0) {
+            state.turnFlags.caocaoExtraFreeSha! -= 1;
+            addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·曹操【奸雄】消耗 1 次额外出【杀】额度！`);
+          } else if (p.extraBasicBonus > 0) {
+            p.extraBasicBonus -= 1;
+          }
         }
       } else {
         removeCardFromHand(p, chosenSha.id);
         state.mainDiscard.push(chosenSha);
         const isFreeUnlimited = hasUnlimitedSha(state, action.seat);
-        if ((!hasMoveQuota || state.turnFlags.playedShaCount >= 1) && !isFreeUnlimited && p.extraBasicBonus > 0) {
-          p.extraBasicBonus -= 1;
-          addLog(state, 'ddz', `✨ ${SEAT_SHORT[action.seat]}军消耗【额外基本牌】额度出【杀】！`);
+        if ((!hasMoveQuota || state.turnFlags.playedShaCount >= 1) && !isFreeUnlimited) {
+          if ((state.turnFlags.caocaoExtraFreeSha ?? 0) > 0) {
+            state.turnFlags.caocaoExtraFreeSha! -= 1;
+            addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·曹操【奸雄】消耗 1 次额外出【杀】额度！`);
+          } else if (p.extraBasicBonus > 0) {
+            p.extraBasicBonus -= 1;
+            addLog(state, 'ddz', `✨ ${SEAT_SHORT[action.seat]}军消耗【额外基本牌】额度出【杀】！`);
+          }
         }
       }
+      const shaDamageSource: DamageSourceMeta =
+        usedFreeSha || usedVirtualSha
+          ? { isCardlessSha: true }
+          : zhangbaUsedCards
+            ? { cards: zhangbaUsedCards }
+            : { cards: [chosenSha] };
       if (!hasMoveQuota && hasUnlimitedSha(state, action.seat) && !usedVirtualSha) {
         addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军凭【${p.equipment.weapon?.name === '诸葛连弩' ? '诸葛连弩' : '咆哮'}】出【杀】获得 +1 进攻移动力！`);
       }
@@ -2617,14 +2767,14 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (!ignoreArmor && target.equipment.armor?.name === '藤甲' && !element) {
         retreatAttacker(state, action.fromId, retreatId);
         addLog(state, 'sgs', `🛡 ${SEAT_SHORT[targetSeat]}军【藤甲】格挡普通【杀】，进攻方退回前一格！`);
-        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
         checkZeroCardUnoBurst(state, action.seat);
         return state;
       }
       if (!ignoreArmor && target.equipment.armor?.name === '仁王盾' && !element && (chosenSha.suit === 'spade' || chosenSha.suit === 'club')) {
         retreatAttacker(state, action.fromId, retreatId);
         addLog(state, 'sgs', `🛡 ${SEAT_SHORT[targetSeat]}军【仁王盾】格挡黑色【杀】，进攻方退回前一格！`);
-        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
         checkZeroCardUnoBurst(state, action.seat);
         return state;
       }
@@ -2647,8 +2797,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         state.turnFlags.usedZhangFeiUnblock = true;
         addLog(state, 'general', `👑 张飞【咆哮】首张【杀】不可被【闪】响应！`);
         emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}咆哮${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
-        executeChessCombat(state, action.fromId, action.toId, action.seat, wineBoost, gudingKill, element, unoMod.drawOnHit);
-        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+        executeChessCombat(state, action.fromId, action.toId, action.seat, wineBoost, gudingKill, element, unoMod.drawOnHit, shaDamageSource);
+        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
         checkZeroCardUnoBurst(state, action.seat);
         return state;
       }
@@ -2677,6 +2827,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
                 element,
                 drawOnHit: unoMod.drawOnHit,
                 shaCard: chosenSha,
+                damageCards: shaDamageSource.cards,
+                isCardlessSha: shaDamageSource.isCardlessSha,
                 triggerFangtian,
                 deferCixiongToHuman,
               },
@@ -2702,15 +2854,17 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
                 element,
                 drawOnHit: unoMod.drawOnHit,
                 cardName: chosenSha.name,
+                damageCards: shaDamageSource.cards,
+                isCardlessSha: shaDamageSource.isCardlessSha,
               };
               addLog(state, 'sgs', `🪓 ${SEAT_SHORT[action.seat]}军【贯石斧】可弃 2 张牌强行命中！`);
-              if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+              if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
               return state;
             }
             retreatAttacker(state, action.fromId, retreatId);
             addLog(state, 'sgs', `☯ ${SEAT_SHORT[targetSeat]}军【八卦阵】判定成功，进攻方退回前一格！`);
             triggerQinglongChase(state, action.seat);
-            if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+            if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
             checkZeroCardUnoBurst(state, action.seat);
             return state;
           }
@@ -2727,8 +2881,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (!hasShan && target.isBot) {
         addLog(state, 'sgs', `⚔ ${SEAT_SHORT[action.seat]}军出 ${formatCardShort(chosenSha)}${unoMod.tag} 突袭 ${SEAT_SHORT[targetSeat]}军（无【闪】可避）！`);
         emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
-        executeChessCombat(state, action.fromId, action.toId, action.seat, wineBoost, gudingKill, element, unoMod.drawOnHit);
-        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+        executeChessCombat(state, action.fromId, action.toId, action.seat, wineBoost, gudingKill, element, unoMod.drawOnHit, shaDamageSource);
+        if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
         checkZeroCardUnoBurst(state, action.seat);
         return state;
       }
@@ -2752,11 +2906,13 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         gudingBoost: gudingKill,
         drawOnHit: unoMod.drawOnHit,
         shaCard: chosenSha,
+        damageCards: shaDamageSource.cards,
+        isCardlessSha: shaDamageSource.isCardlessSha,
       };
       state.pendingPrompt = deferCixiongToHuman
         ? { kind: 'CIXIONG_CHOICE', attackerSeat: action.seat, targetSeat, resumePrompt: sgsResp }
         : sgsResp;
-      if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element);
+      if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
       checkZeroCardUnoBurst(state, action.seat);
       return state;
     }
@@ -3042,9 +3198,12 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const isZhaoyun = state.enableGenerals && target.generalId === 'zhaoyun';
 
       let countered = false;
+      let playedResponseCards: SgsCard[] | undefined;
+      let playedResponseCardlessSha = false;
       if (!action.accept && action.useDdzStack && target.extraBasicBonus >= 1 && (prompt.reason === 'sha' || prompt.reason === 'shan')) {
         target.extraBasicBonus -= 1;
         countered = true;
+        if (prompt.reason === 'sha') playedResponseCardlessSha = true;
         addLog(
           state,
           'ddz',
@@ -3065,6 +3224,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             removeCardFromHand(target, c2.id);
             state.mainDiscard.push(c1, c2);
             countered = true;
+            playedResponseCards = [c1, c2];
             addLog(state, 'sgs', `🔱 ${SEAT_SHORT[action.seat]}军【丈八蛇矛】弃置 ${formatCardShort(c1)} + ${formatCardShort(c2)} 当【杀】响应 ${prompt.cardName}！`);
           }
         } else {
@@ -3077,6 +3237,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
               target.mainHand.splice(idx, 1);
               state.mainDiscard.push(c);
               countered = true;
+              if (validSha) playedResponseCards = [c];
               addLog(state, 'sgs', `${SEAT_SHORT[action.seat]}军打出 ${formatCardShort(c)} 响应 ${prompt.cardName}`);
             }
           }
@@ -3102,6 +3263,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
               element: prompt.element,
               drawOnHit: Boolean(prompt.drawOnHit),
               cardName: prompt.cardName,
+              damageCards: prompt.damageCards,
+              isCardlessSha: prompt.isCardlessSha,
             };
             addLog(state, 'sgs', `🪓 ${SEAT_SHORT[prompt.sourceSeat]}军【贯石斧】触发：可弃置 2 张牌强行命中！`);
             return state;
@@ -3120,7 +3283,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             Boolean(prompt.wineBoost),
             Boolean(prompt.gudingBoost ?? prompt.gudingKill),
             prompt.element,
-            Boolean(prompt.drawOnHit)
+            Boolean(prompt.drawOnHit),
+            { cards: prompt.damageCards, isCardlessSha: prompt.isCardlessSha }
           );
         }
         if (prompt.postPicks && prompt.postPicks.length > 0 && state.phase !== 'ended') {
@@ -3163,9 +3327,9 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           loserNodeId
         );
         if (loserNodeId && state.board[loserNodeId]) {
-          destroySpecificPiece(state, loserNodeId, prompt.sourceSeat, '决斗斩杀');
+          destroySpecificPiece(state, loserNodeId, prompt.sourceSeat, '决斗斩杀', undefined, true, false, { cards: prompt.damageCards });
         } else {
-          inflictPieceLoss(state, prompt.targetSeat, prompt.sourceSeat, 1, undefined, false, '决斗斩杀', true);
+          inflictPieceLoss(state, prompt.targetSeat, prompt.sourceSeat, 1, undefined, false, '决斗斩杀', true, { cards: prompt.damageCards });
         }
         state.pendingPrompt = null;
         return state;
@@ -3227,6 +3391,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
                   jiedaoCasterSeat: casterSeat,
                   jiedaoAttackerNodeId: atkNode,
                   jiedaoDefenderNodeId: defNode,
+                  damageCards: playedResponseCards,
+                  isCardlessSha: playedResponseCardlessSha,
                 },
               };
               return state;
@@ -3241,7 +3407,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           }
         }
         if (!defHasShan && defPlayer.isBot) {
-          executeInPlaceChessClash(state, atkNode, defNode, action.seat);
+          executeInPlaceChessClash(state, atkNode, defNode, action.seat, {
+            cards: playedResponseCards,
+            isCardlessSha: playedResponseCardlessSha,
+          });
           return state;
         }
         state.pendingPrompt = {
@@ -3252,6 +3421,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           cardName: '借刀杀人',
           damage: 1,
           onResolve: 'jiedao_clash_shan',
+          damageCards: playedResponseCards,
+          isCardlessSha: playedResponseCardlessSha,
           jiedaoCasterSeat: casterSeat,
           jiedaoAttackerNodeId: atkNode,
           jiedaoDefenderNodeId: defNode,
@@ -3274,7 +3445,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           );
           addLog(state, 'chess', `💨 ${SEAT_SHORT[action.seat]}军出【闪】躲开【借刀杀人】对碰！`);
         } else if (prompt.jiedaoAttackerNodeId && prompt.jiedaoDefenderNodeId) {
-          executeInPlaceChessClash(state, prompt.jiedaoAttackerNodeId, prompt.jiedaoDefenderNodeId, prompt.sourceSeat);
+          executeInPlaceChessClash(state, prompt.jiedaoAttackerNodeId, prompt.jiedaoDefenderNodeId, prompt.sourceSeat, {
+            cards: prompt.damageCards,
+            isCardlessSha: prompt.isCardlessSha,
+          });
         }
         return state;
       }
@@ -3309,12 +3483,16 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             targetSeat: prompt.targetSeat,
             remainingCount: 1,
             reason: prompt.cardName,
+            damageCards: prompt.damageCards,
             resumeSgsPrompt: nextResumePrompt,
           };
           return state;
         }
 
-        inflictPieceLoss(state, prompt.targetSeat, prompt.sourceSeat, prompt.damage, prompt.element, true, prompt.cardName, true);
+        inflictPieceLoss(state, prompt.targetSeat, prompt.sourceSeat, prompt.damage, prompt.element, true, prompt.cardName, true, {
+          cards: prompt.damageCards,
+          isCardlessSha: prompt.isCardlessSha,
+        });
         if (prompt.cardName.startsWith('额外')) {
           triggerQilinBow(state, prompt.sourceSeat, prompt.targetSeat);
         }
@@ -3337,6 +3515,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           drawOnHit: Boolean(prompt.drawOnHit),
           damage: prompt.damage,
           cardName: prompt.cardName,
+          damageCards: prompt.damageCards,
+          isCardlessSha: prompt.isCardlessSha,
         };
         addLog(state, 'sgs', `🪓 ${SEAT_SHORT[prompt.sourceSeat]}军【贯石斧】触发：可弃置 2 张牌强行命中！`);
         return state;
@@ -3382,10 +3562,14 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
               Boolean(prompt.wineBoost),
               Boolean(prompt.gudingBoost),
               prompt.element,
-              Boolean(prompt.drawOnHit)
+              Boolean(prompt.drawOnHit),
+              { cards: prompt.damageCards, isCardlessSha: prompt.isCardlessSha }
             );
           } else {
-            inflictPieceLoss(state, prompt.targetSeat, action.seat, prompt.damage ?? 1, prompt.element, true, `贯石斧·${prompt.cardName}`, true);
+            inflictPieceLoss(state, prompt.targetSeat, action.seat, prompt.damage ?? 1, prompt.element, true, `贯石斧·${prompt.cardName}`, true, {
+              cards: prompt.damageCards,
+              isCardlessSha: prompt.isCardlessSha,
+            });
             triggerQilinBow(state, action.seat, prompt.targetSeat);
             if (prompt.drawOnHit && state.phase !== 'ended') {
               drawMainCards(state, action.seat, 1);
@@ -3467,7 +3651,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         prompt.reason,
         prompt.element,
         Boolean(prompt.allowChain),
-        true
+        true,
+        { cards: prompt.damageCards, isCardlessSha: prompt.isCardlessSha }
       );
 
       const left = prompt.remainingCount - 1;
@@ -3518,6 +3703,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         targetSeat: prompt.targetSeat,
         targetNodeId: prompt.targetNodeId,
         shownCard,
+        sourceCard: prompt.sourceCard,
       };
       return state;
     }
@@ -3556,7 +3742,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         prompt.targetNodeId
       );
       addLog(state, 'sgs', `🔥 ${SEAT_SHORT[action.seat]}军弃置 ${formatCardShort(disc)} 点燃【火攻】！`);
-      destroySpecificPiece(state, prompt.targetNodeId, action.seat, '火攻烈焰', 'fire', false, true);
+      const hgDamageSource: DamageSourceMeta | undefined = prompt.sourceCard
+        ? { cards: [prompt.sourceCard] }
+        : undefined;
+      destroySpecificPiece(state, prompt.targetNodeId, action.seat, '火攻烈焰', 'fire', false, true, hgDamageSource);
 
       // C: 目标穿藤甲 -> 额外点选 1 枚前线营外棋子；铁索连环 -> 逐一由进攻方点选传导目标！
       const hgPicks: OutsidePickItem[] = [];
@@ -3573,9 +3762,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           count: 1,
           reason: '火攻·藤甲引燃',
           element: 'fire',
+          damageCards: prompt.sourceCard ? [prompt.sourceCard] : undefined,
         });
       }
-      hgPicks.push(...collectChainPicks(state, prompt.targetSeat, action.seat, 'fire', '铁索连环传导'));
+      hgPicks.push(...collectChainPicks(state, prompt.targetSeat, action.seat, 'fire', '铁索连环传导', hgDamageSource));
       if (hgPicks.length > 0) {
         startOrQueueOutsidePicks(state, hgPicks);
       }
@@ -4242,6 +4432,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (action.save) {
         let usedWine = false;
         let label = '桃';
+        let savedCard: SgsCard | undefined;
         if (action.useDdzStack && responder.extraBasicBonus >= 1) {
           responder.extraBasicBonus -= 1;
           label = '斗地主叠层·桃';
@@ -4259,6 +4450,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           } else {
             return prevState; // Teammate STRICTLY cannot use 【酒】 to rescue dying flag!
           }
+          savedCard = c;
           removeCardFromHand(responder, c.id);
           state.mainDiscard.push(c);
         } else {
@@ -4283,7 +4475,13 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             prompt.flagNodeId,
             prompt.attackerNodeId
           );
-          handlePieceKilled(state, atk.owner, atk.kind, prompt.dyingSeat);
+          handlePieceKilled(
+            state,
+            atk.owner,
+            atk.kind,
+            prompt.dyingSeat,
+            savedCard ? { cards: [savedCard] } : undefined
+          );
         } else {
           addLog(
             state,
@@ -4311,12 +4509,18 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         state.board[prompt.attackerNodeId] = null;
         state.board[prompt.flagNodeId] = atk;
         addLog(state, 'chess', `🚩 无人救援！${SEAT_SHORT[prompt.killerSeat]}军夺取 ${SEAT_SHORT[prompt.dyingSeat]}军军旗！`);
-        handlePieceKilled(state, prompt.dyingSeat, 'flag', prompt.killerSeat);
+        handlePieceKilled(state, prompt.dyingSeat, 'flag', prompt.killerSeat, {
+          cards: prompt.damageCards,
+          isCardlessSha: prompt.isCardlessSha,
+        });
       } else {
         state.board[prompt.flagNodeId] = null;
         state.players[prompt.killerSeat].missileHits += 1;
         addLog(state, 'missile', `🚩 无人救援！${SEAT_SHORT[prompt.killerSeat]}军导弹摧毁 ${SEAT_SHORT[prompt.dyingSeat]}军军旗！`);
-        handlePieceKilled(state, prompt.dyingSeat, 'flag', prompt.killerSeat);
+        handlePieceKilled(state, prompt.dyingSeat, 'flag', prompt.killerSeat, {
+          cards: prompt.damageCards,
+          isCardlessSha: prompt.isCardlessSha,
+        });
       }
       resumeAfterFlagPrompt(state, prompt);
       return state;
@@ -4582,7 +4786,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             defPlayer.extraBasicBonus >= 1 ||
             defPlayer.mainHand.some((c) => c.name === '闪' || (isZyDef && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')));
           if (!defHasShan && defPlayer.isBot) {
-            executeInPlaceChessClash(state, bc.jiedaoAttackerNodeId, bc.jiedaoDefenderNodeId, atkSeat);
+            executeInPlaceChessClash(state, bc.jiedaoAttackerNodeId, bc.jiedaoDefenderNodeId, atkSeat, {
+              cards: bc.damageCards,
+              isCardlessSha: bc.isCardlessSha,
+            });
             return state;
           }
           state.pendingPrompt = {
@@ -4593,6 +4800,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             cardName: '借刀杀人',
             damage: 1,
             onResolve: 'jiedao_clash_shan',
+            damageCards: bc.damageCards,
+            isCardlessSha: bc.isCardlessSha,
             jiedaoCasterSeat: bc.jiedaoCasterSeat,
             jiedaoAttackerNodeId: bc.jiedaoAttackerNodeId,
             jiedaoDefenderNodeId: bc.jiedaoDefenderNodeId,
@@ -4620,13 +4829,15 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
               element: bc.element,
               drawOnHit: bc.drawOnHit,
               cardName: bc.shaCard?.name ?? '杀',
+              damageCards: bc.damageCards,
+              isCardlessSha: bc.isCardlessSha,
             };
-            if (bc.triggerFangtian) triggerFangtianSweep(state, atkSeat, defSeat, bc.element);
+            if (bc.triggerFangtian) triggerFangtianSweep(state, atkSeat, defSeat, bc.element, { cards: bc.damageCards, isCardlessSha: bc.isCardlessSha });
             return state;
           }
           retreatAttacker(state, fromId, retreatId);
           triggerQinglongChase(state, atkSeat);
-          if (bc.triggerFangtian) triggerFangtianSweep(state, atkSeat, defSeat, bc.element);
+          if (bc.triggerFangtian) triggerFangtianSweep(state, atkSeat, defSeat, bc.element, { cards: bc.damageCards, isCardlessSha: bc.isCardlessSha });
           checkZeroCardUnoBurst(state, atkSeat);
           return state;
         }
@@ -4636,8 +4847,11 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           defPlayer.extraBasicBonus >= 1 ||
           defPlayer.mainHand.some((c) => c.name === '闪' || (isZy && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')));
         if (!hasShan && defPlayer.isBot) {
-          executeChessCombat(state, fromId, toId, atkSeat, Boolean(bc.wineBoost), Boolean(bc.gudingKill), bc.element, bc.drawOnHit);
-          if (bc.triggerFangtian) triggerFangtianSweep(state, atkSeat, defSeat, bc.element);
+          executeChessCombat(state, fromId, toId, atkSeat, Boolean(bc.wineBoost), Boolean(bc.gudingKill), bc.element, bc.drawOnHit, {
+            cards: bc.damageCards,
+            isCardlessSha: bc.isCardlessSha,
+          });
+          if (bc.triggerFangtian) triggerFangtianSweep(state, atkSeat, defSeat, bc.element, { cards: bc.damageCards, isCardlessSha: bc.isCardlessSha });
           checkZeroCardUnoBurst(state, atkSeat);
           return state;
         }
@@ -4657,6 +4871,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           gudingBoost: bc.gudingKill,
           drawOnHit: bc.drawOnHit,
           shaCard: bc.shaCard,
+          damageCards: bc.damageCards,
+          isCardlessSha: bc.isCardlessSha,
         };
         if (bc.deferCixiongToHuman) {
           state.pendingPrompt = { kind: 'CIXIONG_CHOICE', attackerSeat: atkSeat, targetSeat: defSeat, resumePrompt: sgsResp };

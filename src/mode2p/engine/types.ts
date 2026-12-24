@@ -240,6 +240,7 @@ export interface PlayerState {
   usedKillThisTurn: boolean;
   extraBasicBonus: number;
   extraChessBonus: number;
+  caocaoBonusSha?: number;
   leBuSiShuActive: boolean;
   bingLiangActive: boolean;
   missileHits: number;
@@ -252,6 +253,8 @@ export interface OutsidePickItem {
   count: number;
   reason: string;
   element?: 'fire' | 'thunder';
+  damageCards?: SgsCard[];
+  isCardlessSha?: boolean;
 }
 
 export interface SgsResponsePrompt {
@@ -272,6 +275,8 @@ export interface SgsResponsePrompt {
   gudingBoost?: boolean;
   drawOnHit?: boolean;
   shaCard?: SgsCard;
+  damageCards?: SgsCard[];
+  isCardlessSha?: boolean;
   duelTurnSeat?: Seat;
   duelOtherSeat?: Seat;
   duelSourceNodeId?: string;
@@ -309,6 +314,8 @@ export interface PickOutsidePiecePrompt {
   reason: string;
   element?: 'fire' | 'thunder';
   allowChain?: boolean;
+  damageCards?: SgsCard[];
+  isCardlessSha?: boolean;
   nextPicks?: OutsidePickItem[];
   resumeSgsPrompt?: SgsResponsePrompt;
   afterPicksContinueTurnStart?: { seat: Seat; remainingDelays: SgsCard[] };
@@ -320,6 +327,7 @@ export interface HuoGongShowPrompt {
   targetSeat: Seat;
   targetNodeId: string;
   reversed?: boolean;
+  sourceCard?: SgsCard;
 }
 
 export interface HuoGongPrompt {
@@ -328,6 +336,7 @@ export interface HuoGongPrompt {
   targetSeat: Seat;
   targetNodeId: string;
   shownCard: SgsCard;
+  sourceCard?: SgsCard;
 }
 
 export interface ScoutPiecePickPrompt {
@@ -368,6 +377,8 @@ export interface GuanshiAxePrompt {
   drawOnHit?: boolean;
   damage?: number;
   cardName: string;
+  damageCards?: SgsCard[];
+  isCardlessSha?: boolean;
 }
 
 export interface CixiongChoicePrompt {
@@ -410,6 +421,8 @@ export interface FlagDyingRescuePrompt {
   resumeMissileQueue?: Seat[];
   resumeMissileReason?: string;
   resumeChain?: DdzChainState;
+  damageCards?: SgsCard[];
+  isCardlessSha?: boolean;
 }
 
 export interface DdzChainState {
@@ -488,6 +501,8 @@ export interface SimayiGuicaiPrompt {
     element?: 'fire' | 'thunder';
     drawOnHit?: boolean;
     shaCard?: SgsCard;
+    damageCards?: SgsCard[];
+    isCardlessSha?: boolean;
     triggerFangtian?: boolean;
     deferCixiongToHuman?: boolean;
     jiedaoCasterSeat?: Seat;
@@ -535,6 +550,7 @@ export interface TurnFlags {
   extraMovesRemaining: number;
   discardedMahjong: boolean;
   playedShaCount: number;
+  caocaoExtraFreeSha?: number;
   usedWineThisTurn: boolean;
   playedCardsCount: number;
   usedZhangFeiUnblock: boolean;
@@ -659,6 +675,8 @@ export interface GameState {
   openingGeneralSession?: OpeningGeneralSession | null;
   mahjongWall: MahjongTile[];
   mahjongDiscardCount: number;
+  mahjongDrawCount: number;
+  mahjongRound: number;
   turnFlags: TurnFlags;
   pendingPrompt: PendingPrompt | null;
   lastPlayedInfo: string;

@@ -481,6 +481,16 @@ export const ActionCockpit: React.FC<Props> = ({
               🎴 UNO叠层 ×{me.unoStack} (+{me.unoStack}上限)
             </span>
           )}
+          {isMyMainTurn && (state.turnFlags.caocaoExtraFreeSha ?? 0) > 0 && (
+            <span className="next-turn-badge" title="曹操【奸雄】受无牌之杀受损，本回合可额外出杀进攻！">
+              👑 奸雄额外杀 ×{state.turnFlags.caocaoExtraFreeSha}
+            </span>
+          )}
+          {(me.caocaoBonusSha ?? 0) > 0 && (
+            <span className="next-turn-badge" title="曹操【奸雄】蓄杀：到己方回合时可额外出杀进攻！">
+              👑 奸雄蓄杀 ×{me.caocaoBonusSha}（下回合生效）
+            </span>
+          )}
           {me.engineerBuffRounds > 0 && (
             <span className="buff-badge">✈️ 全体步兵工兵化 ({me.engineerBuffRounds}回)</span>
           )}
@@ -2014,7 +2024,7 @@ export const ActionCockpit: React.FC<Props> = ({
               {me.dingque ? (
                 <span className="dq-tag">缺{SUIT_LABEL[me.dingque]}</span>
               ) : (
-                <span className="dq-tag">72张·无定缺</span>
+                <span className="dq-tag">48张·7张起手</span>
               )}
               {me.huCount > 0 && <span className="hu-badge">已胡×{me.huCount} ({me.totalFan}番)</span>}
               {me.huTiles && me.huTiles.length > 0 && (

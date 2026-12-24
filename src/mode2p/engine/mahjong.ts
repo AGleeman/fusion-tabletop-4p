@@ -1,7 +1,9 @@
 import { HuResult, MahjongMeld, MahjongSuit, MahjongTile, PlayerState } from './types';
 
-// 2P Fast Mahjong: only 万 (wan) + 条 (tiao) = 72 tiles total, NO 定缺!
+// 2P Fast Mahjong: only 万 (wan) + 条 (tiao) ranks 1-6 = 48 tiles total, 7-tile starting hand (8 to Hu), NO 定缺!
 export const MAHJONG_SUITS: MahjongSuit[] = ['wan', 'tiao'];
+export const MAHJONG_VALUES = [1, 2, 3, 4, 5, 6] as const;
+export const MAHJONG_INITIAL_HAND_SIZE = 7;
 
 export const SUIT_LABEL: Record<MahjongSuit, string> = {
   wan: '万',
@@ -20,12 +22,12 @@ export function formatTileKey(key: string): string {
   return `${val}${SUIT_LABEL[suit as MahjongSuit] || suit}`;
 }
 
-/** 72 tiles: 2 suits (wan, tiao) × 9 ranks × 4 copies */
+/** 48 tiles: 2 suits (wan, tiao) × 6 ranks (1-6) × 4 copies */
 export function createMahjongWall(): MahjongTile[] {
   const wall: MahjongTile[] = [];
   let seq = 1;
   for (const suit of MAHJONG_SUITS) {
-    for (let value = 1; value <= 9; value++) {
+    for (const value of MAHJONG_VALUES) {
       for (let copy = 0; copy < 4; copy++) {
         wall.push({
           id: `mj_${suit}_${value}_${seq++}`,
@@ -261,7 +263,7 @@ export function getTingTiles(
   const tings: string[] = [];
   for (const suit of MAHJONG_SUITS) {
     if (dingque && suit === dingque) continue;
-    for (let value = 1; value <= 9; value++) {
+    for (const value of MAHJONG_VALUES) {
       const dummy: MahjongTile = { id: '__test__', suit, value: value as MahjongTile['value'] };
       if (checkHu([...hand, dummy], melds, dingque).canHu) {
         tings.push(tileKey(suit, value));

@@ -174,6 +174,7 @@ export const PlayerPanels: React.FC<Props> = ({
                   {p.flagRevealed && !p.eliminated && <span className="flag-badge">🚩明旗</span>}
                   {p.mainHand.length === 1 && p.unoCalled && <span className="uno-ok-badge">UNO!</span>}
                   {p.unoStack > 0 && <span className="uno-ok-badge">🎴叠×{p.unoStack}</span>}
+                  {(p.caocaoBonusSha ?? 0) > 0 && <span className="next-turn-badge">👑蓄杀×{p.caocaoBonusSha}</span>}
                 </div>
               </div>
             </div>

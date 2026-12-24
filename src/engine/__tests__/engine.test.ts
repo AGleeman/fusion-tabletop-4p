@@ -20,6 +20,7 @@ import { canPlayAsUno, isUnoPlayableCard } from '../uno';
 import { checkHu, createMahjongWall } from '../mahjong';
 import {
   canAttackWithChess,
+  canBonusAttackWithChess,
   canUseShaThisTurn,
   createInitialState,
   dispatchAction,
@@ -2239,5 +2240,128 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.pausedBy?.seat).toBe(2);
     s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 3, paused: false });
     expect(s.pausedBy).toBeNull();
+  });
+
+  it('triggers 流局 full re-deal and resets mahjongDrawCount when wall is exhausted (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 906),
+      southDingque: 'tong',
+      firstSeat: 0,
+      seed: 906,
+    });
+    expect(s.mahjongRound).toBe(1);
+    s.players[0].mahjongMelds = [{ type: 'peng', tiles: [makeTile('mp1', 'wan', 1), makeTile('mp2', 'wan', 1), makeTile('mp3', 'wan', 1)] }];
+    s.players[0].mahjongRiver = [makeTile('mr1', 'wan', 2)];
+    s.players[0].huTiles = [makeTile('mh1', 'wan', 3)];
+    s.players[0].hasHu = true;
+    s.players[0].huCount = 1;
+    s.mahjongWall = [];
+    s.mahjongDrawCount = 55;
+
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s.players[0].mainHand = [];
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: s.players[0].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const seat = s.pendingPrompt.options.find((o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat, decision: 'pass' });
+    }
+    expect(s.mahjongRound).toBe(2);
+    expect(s.mahjongDrawCount).toBe(1);
+    expect(s.mahjongWall.length).toBe(108 - 13 * 4 - 1);
+    expect(s.players[1].mahjongHand.length).toBe(14);
+    expect(s.players[0].mahjongHand.length).toBe(13);
+    expect(s.players[2].mahjongHand.length).toBe(13);
+    expect(s.players[3].mahjongHand.length).toBe(13);
+    expect(s.players[0].mahjongMelds).toEqual([]);
+    expect(s.players[0].mahjongRiver).toEqual([]);
+    expect(s.players[0].huTiles).toEqual([]);
+    expect(s.players[0].hasHu).toBe(false);
+    expect(s.players[0].huCount).toBe(1);
+  });
+
+  it('implements 曹操【奸雄】: takes damaging card (南蛮/杀) and gains extra 杀 on cardless free 杀 (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'caocao',
+      seatGenerals: { 0: 'caocao', 1: 'guanyu', 2: 'liubei', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 907),
+      southDingque: 'wan',
+      firstSeat: 1,
+      seed: 907,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    s.players[0].mainHand = [];
+    s.players[2].mainHand = [];
+    s.players[3].mainHand = [];
+    s.players[0].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+
+    // 1. 南蛮入侵 physical card captured by Cao Cao
+    const nanman = makeCard('nm_cc', '南蛮入侵', 'spade', 7, { category: 'trick' });
+    s.players[1].mainHand = [nanman];
+    s = dispatchAction(s, { type: 'PLAY_SGS_CARD', seat: 1, cardId: nanman.id });
+    while (s.pendingPrompt && (s.pendingPrompt.kind === 'SGS_RESPONSE' || s.pendingPrompt.kind === 'PICK_OUTSIDE_PIECE')) {
+      if (s.pendingPrompt.kind === 'SGS_RESPONSE') {
+        s = dispatchAction(s, { type: 'RESPOND_SGS', seat: s.pendingPrompt.targetSeat, accept: true });
+      } else {
+        const tSeat = s.pendingPrompt.targetSeat === 'any_enemy' ? 0 : s.pendingPrompt.targetSeat;
+        const targetNode = getTrickEligibleTargets(s.board, tSeat)[0];
+        s = dispatchAction(s, { type: 'PICK_OUTSIDE_PIECE', seat: s.pendingPrompt.pickerSeat, targetNodeId: targetNode });
+      }
+    }
+    expect(s.players[0].mainHand.some((c) => c.id === 'nm_cc')).toBe(true);
+    expect(s.mainDiscard.some((c) => c.id === 'nm_cc')).toBe(false);
+
+    // 2. Cardless free 杀 -> caocaoBonusSha increments and activates on Cao Cao's turn
+    const sNode = TOPOLOGY.nodeList.find(
+      (n) =>
+        n.ownerSeat === 0 &&
+        n.kind !== 'camp' &&
+        n.kind !== 'hq' &&
+        TOPOLOGY.roadAdj[n.id].some((nb) => TOPOLOGY.nodes[nb].kind !== 'camp' && TOPOLOGY.nodes[nb].ownerSeat !== 0)
+    )!;
+    const adjFrom = TOPOLOGY.roadAdj[sNode.id].find(
+      (nb) => TOPOLOGY.nodes[nb].kind !== 'camp' && TOPOLOGY.nodes[nb].ownerSeat !== 0
+    )!;
+    s.currentSeat = 1;
+    s.players[1].isBot = false;
+    s.players[1].mainHand = [];
+    s.turnPhase = 'action';
+    s.turnFlags.playedShaCount = 0;
+    s.turnFlags.baseMovesUsed = 0;
+    s.turnFlags.movedPiece = false;
+    s.pendingPrompt = null;
+    s.board[adjFrom] = { id: 'e_cmd_cc', owner: 1, kind: 'commander', revealed: true };
+    s.board[sNode.id] = { id: 's_eng_cc', owner: 0, kind: 'engineer', revealed: true };
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 1, fromId: adjFrom, toId: sNode.id });
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 0, accept: true });
+    }
+    expect(s.players[0].caocaoBonusSha).toBe(1);
+
+    // Advance from seat 1 -> seat 2 -> seat 3 -> seat 0 (Cao Cao)
+    for (let step = 0; step < 3; step++) {
+      const cur = s.currentSeat;
+      s.players[cur].mainHand = [];
+      s.turnFlags.movedPiece = true;
+      s.turnPhase = 'end_mahjong';
+      s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: cur, tileId: s.players[cur].mahjongHand[0].id });
+      while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+        const claimSeat = s.pendingPrompt.options.find(
+          (o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat)
+        )!.seat;
+        s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: claimSeat, decision: 'pass' });
+      }
+      if (s.pendingPrompt?.kind === 'SIMAYI_GUICAI') {
+        s = dispatchAction(s, { type: 'RESPOND_GUICAI', seat: s.pendingPrompt.simayiSeat });
+      }
+    }
+    expect(s.currentSeat).toBe(0);
+    expect(s.turnFlags.caocaoExtraFreeSha).toBe(1);
+    expect(s.players[0].caocaoBonusSha).toBe(0);
+    expect(canBonusAttackWithChess(s, 0)).toBe(true);
   });
 });

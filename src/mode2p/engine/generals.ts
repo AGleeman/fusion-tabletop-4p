@@ -15,7 +15,7 @@ export const GENERALS: Record<GeneralId, GeneralDef> = {
     kingdom: '魏',
     handLimit: 8,
     skillNames: ['奸雄'],
-    summary: '每阵亡 1 枚己方棋子，摸 1 张主牌。',
+    summary: '己方棋子受牌造成伤害阵亡时，获得造成伤害的牌；若受无牌之【杀】造成伤害，则到己方回合可额外出 1 张【杀】进攻。',
   },
   simayi: {
     id: 'simayi',

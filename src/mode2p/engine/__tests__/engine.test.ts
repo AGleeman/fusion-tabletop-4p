@@ -15,8 +15,9 @@ import {
 import { createMainDeck } from '../junzhengDeck';
 import { analyzeCombo } from '../doudizhu';
 import { canPlayAsUno, isUnoPlayableCard } from '../uno';
-import { checkHu, createMahjongWall } from '../mahjong';
+import { checkHu, createMahjongWall, getTingTiles } from '../mahjong';
 import {
+  canBonusAttackWithChess,
   createInitialState,
   dispatchAction,
   getEffectiveHandLimit,
@@ -93,12 +94,13 @@ describe('2P Luzhanqi 12×5 Board Topology', () => {
 });
 
 describe('2P Fusion Engine Core Mechanics', () => {
-  it('ships exact 376 main cards and 72 fast mahjong tiles (wan+tiao only), UNO 2-9 only as poker', () => {
+  it('ships exact 376 main cards and 48 fast mahjong tiles (wan+tiao ranks 1-6), UNO 2-9 only as poker', () => {
     const deck = createMainDeck();
     expect(deck.length).toBe(376);
     const wall = createMahjongWall();
-    expect(wall.length).toBe(72);
+    expect(wall.length).toBe(48);
     expect(wall.some((t) => t.suit === 'tong')).toBe(false);
+    expect(wall.every((t) => t.value >= 1 && t.value <= 6)).toBe(true);
     const topRed5 = deck.find((c) => c.unoNumber === 5 && c.unoColor === 'red')!;
     expect(isUnoPlayableCard(makeCard('bad_j', '杀', 'heart', 11))).toBe(false);
     expect(canPlayAsUno(makeCard('ok_7', '火杀', 'heart', 7), topRed5, 'red')).toBe(true);
@@ -107,7 +109,7 @@ describe('2P Fusion Engine Core Mechanics', () => {
     expect(analyzeCombo([u7, pk7])?.type).toBe('pair');
   });
 
-  it('deals 10 Mahjong tiles with no dingque and allows fast 11-tile Hu (3 melds + 1 pair)', () => {
+  it('deals 7 Mahjong tiles with no dingque and allows fast 8-tile & 5-tile Hu', () => {
     const s = createInitialState({
       enableGenerals: false,
       playerGeneral: 'none',
@@ -116,19 +118,33 @@ describe('2P Fusion Engine Core Mechanics', () => {
       deferFirstTurn: true,
       seed: 777,
     });
-    expect(s.players[0].mahjongHand.length).toBe(10);
-    expect(s.players[1].mahjongHand.length).toBe(10);
+    expect(s.players[0].mahjongHand.length).toBe(7);
+    expect(s.players[1].mahjongHand.length).toBe(7);
     expect(s.players[0].dingque).toBeNull();
     expect(s.players[1].dingque).toBeNull();
+    expect(s.mahjongDrawCount).toBe(0);
+    expect(s.mahjongRound).toBe(1);
+    expect(s.mahjongWall.length).toBe(48 - 14);
 
-    // 11-tile mixed wan+tiao hand (no dingque!) wins cleanly!
-    const fastHuHand: MahjongTile[] = [
+    // 8-tile mixed wan+tiao hand (2 melds + 1 pair, no dingque!) wins cleanly!
+    const fast8HuHand: MahjongTile[] = [
       makeTile('w1', 'wan', 1), makeTile('w2', 'wan', 2), makeTile('w3', 'wan', 3),
-      makeTile('w4', 'wan', 5), makeTile('w5', 'wan', 5), makeTile('w6', 'wan', 5),
       makeTile('t1', 'tiao', 2), makeTile('t2', 'tiao', 3), makeTile('t3', 'tiao', 4),
-      makeTile('t4', 'tiao', 8), makeTile('t5', 'tiao', 8),
+      makeTile('t4', 'tiao', 6), makeTile('t5', 'tiao', 6),
     ];
-    expect(checkHu(fastHuHand, [], null).canHu).toBe(true);
+    expect(checkHu(fast8HuHand, [], null).canHu).toBe(true);
+
+    // 5-tile post-碰 hand also wins cleanly!
+    const fast5HuHand: MahjongTile[] = [
+      makeTile('p1', 'wan', 4), makeTile('p2', 'wan', 5), makeTile('p3', 'wan', 6),
+      makeTile('p4', 'tiao', 2), makeTile('p5', 'tiao', 2),
+    ];
+    expect(checkHu(fast5HuHand, [{ type: 'peng', tiles: [makeTile('m1', 'tiao', 5), makeTile('m2', 'tiao', 5), makeTile('m3', 'tiao', 5)] }], null).canHu).toBe(true);
+
+    // getTingTiles only returns ranks 1..6 in 2P fast mode
+    const ting = getTingTiles(fast8HuHand.slice(0, 7), [], null);
+    expect(ting).toContain('tiao_6');
+    expect(ting.every((k) => Number(k.split('_')[1]) <= 6)).toBe(true);
   });
 
   it('requires manual DISCARD_HAND selection, supports UNO stack, REVIVE_PIECE_PICK & FLAG_DYING_RESCUE', () => {
@@ -625,5 +641,129 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.pausedBy?.seat).toBe(1);
     s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: false });
     expect(s.pausedBy).toBeNull();
+  });
+
+  it('triggers 流局 full re-deal and resets mahjongDrawCount when wall is exhausted (2P)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 996),
+      firstSeat: 0,
+      seed: 996,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    s.players[0].mahjongMelds = [{ type: 'peng', tiles: [makeTile('mp1', 'wan', 1), makeTile('mp2', 'wan', 1), makeTile('mp3', 'wan', 1)] }];
+    s.players[0].mahjongRiver = [makeTile('mr1', 'wan', 2)];
+    s.players[0].huTiles = [makeTile('mh1', 'wan', 3)];
+    s.players[0].hasHu = true;
+    s.players[0].huCount = 2;
+    s.mahjongWall = [];
+    s.mahjongDrawCount = 34;
+
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s.players[0].mainHand = [];
+    const discTile = s.players[0].mahjongHand[0];
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: discTile.id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const seat = s.pendingPrompt.options.find((o) => !s.pendingPrompt!.kind || !('decidedSeats' in s.pendingPrompt!) || !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat, decision: 'pass' });
+    }
+    expect(s.mahjongRound).toBe(2);
+    expect(s.mahjongDrawCount).toBe(1);
+    expect(s.mahjongWall.length).toBe(48 - 7 * 2 - 1);
+    expect(s.players[1].mahjongHand.length).toBe(8);
+    expect(s.players[0].mahjongHand.length).toBe(7);
+    expect(s.players[0].mahjongMelds).toEqual([]);
+    expect(s.players[0].mahjongRiver).toEqual([]);
+    expect(s.players[0].huTiles).toEqual([]);
+    expect(s.players[0].hasHu).toBe(false);
+    expect(s.players[0].huCount).toBe(2);
+  });
+
+  it('implements 曹操【奸雄】: takes damaging card, and cardless free 杀 grants extra 杀 on Cao Cao turn (2P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'caocao',
+      seatGenerals: { 0: 'caocao', 1: 'zhangfei' },
+      southFormation: generatePresetFormation(0, 'balanced', 997),
+      firstSeat: 1,
+      seed: 997,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    s.players[0].mainHand = [];
+
+    // 1. Physical card damage (火杀) -> Cao Cao captures exact card from discard!
+    const atkNode = nodeId(5, 0);
+    const defNode = nodeId(6, 0);
+    const defNode2 = nodeId(6, 2);
+    const atkNode2 = nodeId(5, 2);
+    s.board[atkNode] = { id: 'n_atk1', owner: 1, kind: 'commander', revealed: true };
+    s.board[defNode] = { id: 's_def1', owner: 0, kind: 'engineer', revealed: true };
+    s.board[atkNode2] = { id: 'n_atk2', owner: 1, kind: 'corps', revealed: true };
+    s.board[defNode2] = { id: 's_def2', owner: 0, kind: 'company', revealed: true };
+    const fireSha = makeCard('test_fire_sha', '火杀', 'heart', 7, { element: 'fire' });
+    s.players[1].mainHand = [fireSha];
+    s.players[1].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+    s.players[0].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 1, fromId: atkNode, toId: defNode, shaCardId: fireSha.id });
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 0, accept: true });
+    }
+    expect(s.players[0].mainHand.some((c) => c.id === 'test_fire_sha')).toBe(true);
+    expect(s.mainDiscard.some((c) => c.id === 'test_fire_sha')).toBe(false);
+    expect(s.players[0].caocaoBonusSha ?? 0).toBe(0);
+
+    // 2. Cardless free 杀 -> grants Cao Cao +1 caocaoBonusSha -> activates on his turn!
+    s.players[1].mainHand = [];
+    s.turnFlags.playedShaCount = 0;
+    s.turnFlags.baseMovesUsed = 0;
+    s.turnFlags.movedPiece = false;
+    s.board[defNode2] = { id: 's_def2', owner: 0, kind: 'company', revealed: true };
+    s.board[atkNode2] = { id: 'n_atk2', owner: 1, kind: 'corps', revealed: true };
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 1, fromId: atkNode2, toId: defNode2 });
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 0, accept: true });
+    }
+    expect(s.players[0].caocaoBonusSha).toBe(1);
+
+    // Advance to Cao Cao's turn -> caocaoExtraFreeSha === 1 allows 2 attacks in one turn!
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 1, tileId: s.players[1].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const seat = s.pendingPrompt.options.find((o) => !('decidedSeats' in s.pendingPrompt!) || !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat, decision: 'pass' });
+    }
+    expect(s.currentSeat).toBe(0);
+    expect(s.turnFlags.caocaoExtraFreeSha).toBe(1);
+    expect(s.players[0].caocaoBonusSha).toBe(0);
+
+    s.board[nodeId(6, 4)] = { id: 's_c1', owner: 0, kind: 'commander', revealed: true };
+    s.board[nodeId(5, 4)] = { id: 'n_e1', owner: 1, kind: 'engineer', revealed: true };
+    s.board[nodeId(6, 2)] = { id: 's_c2', owner: 0, kind: 'corps', revealed: true };
+    s.board[nodeId(5, 2)] = { id: 'n_e2', owner: 1, kind: 'platoon', revealed: true };
+    s.players[0].mainHand = [];
+    s.players[1].mainHand = [];
+    s.players[0].leBuSiShuActive = false;
+    s.pendingPrompt = null;
+    s.turnPhase = 'action';
+    // 1st attack uses regular free 杀
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId: nodeId(6, 4), toId: nodeId(5, 4) });
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 1, accept: true });
+    }
+    expect(s.board[nodeId(5, 4)]?.id).toBe('s_c1');
+    expect(canBonusAttackWithChess(s, 0)).toBe(true);
+    // 2nd attack uses Cao Cao's extra cardless 杀!
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId: nodeId(6, 2), toId: nodeId(5, 2) });
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 1, accept: true });
+    }
+    expect(s.board[nodeId(5, 2)]?.id).toBe('s_c2');
+    expect(s.turnFlags.caocaoExtraFreeSha).toBe(0);
   });
 });

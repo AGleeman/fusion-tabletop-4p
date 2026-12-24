@@ -26,10 +26,11 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
             </ul>
           </section>
           <section>
-            <h3>2. 极速麻将（72 张，无定缺！）</h3>
+            <h3>2. 极速麻将（48 张，7 张起手，无定缺！）</h3>
             <ul>
-              <li>仅保留 <strong>万 + 条（共 72 张，无筒子、无需定缺）</strong>，起手 <strong>10 张牌</strong>，11 张即可胡牌（3 副面子 + 1 对将）！</li>
-              <li>节奏大幅加快，仍采用血流规则与回合结束必打 1 张麻将，胡牌发射 1~2 枚导弹。</li>
+              <li>仅保留 <strong>万 1–6 + 条 1–6（共 48 张，无筒子、无需定缺）</strong>，起手 <strong>7 张牌</strong>，8 张即可胡牌（2 副面子 + 1 对将）！</li>
+              <li>牌墙摸空后触发 <strong>流局重开</strong>：全员重新洗牌发牌，右上角 <strong>摸牌计数自动重置</strong>（保留累计胡牌番数与战绩）。</li>
+              <li>仍采用血流规则与回合结束必打 1 张麻将，胡牌发射 1~2 枚导弹。</li>
             </ul>
           </section>
           <section>

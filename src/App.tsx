@@ -1948,6 +1948,12 @@ export const App: React.FC = () => {
               >
                 返回大厅
               </button>
+              <span
+                className={`mj-draw-chip ${gameState.mahjongWall.length <= 6 ? 'low-wall' : ''}`}
+                title={`麻将第 ${gameState.mahjongRound ?? 1} 局：本局已摸 ${gameState.mahjongDrawCount ?? 0} 张，牌墙剩余 ${gameState.mahjongWall.length} 张；牌墙摸空将流局重新发牌并重置计数`}
+              >
+                🀄 {(gameState.mahjongRound ?? 1) > 1 ? `第${gameState.mahjongRound}局·` : ''}已摸 {gameState.mahjongDrawCount ?? 0} · 余 {gameState.mahjongWall.length}
+              </span>
             </div>
           </header>
 
@@ -2040,7 +2046,8 @@ export const App: React.FC = () => {
               <div className="log-head">
                 <strong>战局实况</strong>
                 <span className="deck-counts">
-                  主牌 {gameState.mainDeck.length} · 麻将墙 {gameState.mahjongWall.length}
+                  主牌 {gameState.mainDeck.length} · 麻将已摸 {gameState.mahjongDrawCount ?? 0} / 余 {gameState.mahjongWall.length}
+                  {(gameState.mahjongRound ?? 1) > 1 ? ` · 第${gameState.mahjongRound}局` : ''}
                 </span>
                 <button
                   className="btn btn-xs mobile-log-close"

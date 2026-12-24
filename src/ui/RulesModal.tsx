@@ -40,7 +40,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
             <h3>3. 四人斗地主 &amp; 四川血流麻将</h3>
             <ul>
               <li><strong>飞机</strong>：全体步兵获得空降工兵 BUFF（2回合）；<strong>炸弹/王炸</strong>：倍率 ×2 + 空袭敌子；<strong>无人能接</strong>：同时获 +1 额外移动与 +1 斗地主叠层（可当 杀/闪/酒/桃/麻将摸切）。</li>
-              <li><strong>四川血流麻将（108 张）</strong>：开局定缺，回合结束必打 1 张；每次胡牌发射 <strong>1~2 枚导弹</strong>；碰完先打 1 张手牌；明/暗/补杠补摸 1 张（支持杠上开花 ×2番）+ 2 张主牌。</li>
+              <li><strong>四川血流麻将（108 张）</strong>：开局定缺，回合结束必打 1 张；每次胡牌发射 <strong>1~2 枚导弹</strong>；碰完先打 1 张手牌；明/暗/补杠补摸 1 张（支持杠上开花 ×2番）+ 2 张主牌；<strong>牌墙摸空后触发流局，全员重新摸牌并重置右上角摸牌计数</strong>。</li>
             </ul>
           </section>
 

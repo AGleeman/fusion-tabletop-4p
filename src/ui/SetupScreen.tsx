@@ -613,7 +613,7 @@ export const SetupScreen: React.FC<Props> = ({
                 </div>
                 <div className="create-preset-groups">
                   <div className="cpg-row">
-                    <span className="cpg-label">1v1 极速（60格 · 72张无定缺）</span>
+                    <span className="cpg-label">1v1 极速（60格 · 48张极速麻将）</span>
                     <div className="preset-row">
                       <button
                         type="button"

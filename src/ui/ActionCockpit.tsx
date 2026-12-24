@@ -481,6 +481,16 @@ export const ActionCockpit: React.FC<Props> = ({
               🎴 UNO叠层 ×{me.unoStack} (+{me.unoStack}上限)
             </span>
           )}
+          {isMyMainTurn && (state.turnFlags.caocaoExtraFreeSha ?? 0) > 0 && (
+            <span className="next-turn-badge" title="曹操【奸雄】受无牌之杀受损，本回合可额外出杀进攻！">
+              👑 奸雄额外杀 ×{state.turnFlags.caocaoExtraFreeSha}
+            </span>
+          )}
+          {(me.caocaoBonusSha ?? 0) > 0 && (
+            <span className="next-turn-badge" title="曹操【奸雄】蓄杀：到己方回合时可额外出杀进攻！">
+              👑 奸雄蓄杀 ×{me.caocaoBonusSha}（下回合生效）
+            </span>
+          )}
           {me.engineerBuffRounds > 0 && (
             <span className="buff-badge">✈️ 全体步兵工兵化 ({me.engineerBuffRounds}回)</span>
           )}

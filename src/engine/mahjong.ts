@@ -1,6 +1,7 @@
 import { HuResult, MahjongMeld, MahjongSuit, MahjongTile, PlayerState } from './types';
 
 export const MAHJONG_SUITS: MahjongSuit[] = ['wan', 'tiao', 'tong'];
+export const MAHJONG_INITIAL_HAND_SIZE = 13;
 
 export const SUIT_LABEL: Record<MahjongSuit, string> = {
   wan: '万',
