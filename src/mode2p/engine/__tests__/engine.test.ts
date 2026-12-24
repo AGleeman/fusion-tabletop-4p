@@ -1183,4 +1183,33 @@ describe('风火林山 + 钟会 + 太阳神5牌观星 + 限定/觉醒技 (2P)', 
     }
     expect(actions).toBeGreaterThan(25);
   });
+
+  it('maps 4P 17x17 South formation coordinates onto 2P 12x5 board in 排兵布阵模式 so all 25 South pieces render', () => {
+    const native2P = generatePresetFormation(0, 'balanced', 3010);
+    const fake4PSouth: Record<string, (typeof native2P)[string]> = {};
+    let flag4P = '';
+    for (const [id, kind] of Object.entries(native2P)) {
+      const [r, c] = id.split(',').map(Number);
+      const id4P = `${r + 5},${c + 6}`;
+      fake4PSouth[id4P] = kind;
+      if (kind === 'flag') flag4P = id;
+    }
+    const s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      playerGeneral: 'guanyu',
+      southFormation: fake4PSouth,
+      seatBots: [true, true],
+      firstSeat: 0,
+      seed: 3010,
+    });
+    expect(getSeatPieceCount(s.board, 0)).toBe(25);
+    expect(getSeatPieceCount(s.board, 1)).toBe(25);
+    // Exact local flag position preserved!
+    expect(s.board[flag4P]?.owner).toBe(0);
+    expect(s.board[flag4P]?.kind).toBe('flag');
+    // No stray 4P coordinate keys leaked into board!
+    expect(Object.keys(s.board).every((id) => Boolean(TOPOLOGY.nodes[id]))).toBe(true);
+  });
 });

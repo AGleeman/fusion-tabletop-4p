@@ -353,6 +353,39 @@ export function generatePresetFormation(
   return place;
 }
 
+/**
+ * Normalizes a South camp formation for the 2P 12×5 board (rows 6..11, cols 0..4).
+ * Accepts either native 2P coordinates or 4P 17×17 South camp coordinates (rows 11..16, cols 6..10),
+ * falling back to a balanced preset if incomplete so South never spawns with missing pieces.
+ */
+export function normalizeSouthFormationFor2P(
+  formation: Record<string, PieceKind>,
+  seed = 12345
+): Record<string, PieceKind> {
+  const nativeValid = Object.keys(formation).filter((id) => TOPOLOGY.nodes[id]?.owner === 0);
+  if (nativeValid.length === FULL_PIECE_LIST.length) {
+    return formation;
+  }
+
+  const converted: Record<string, PieceKind> = {};
+  for (const [id, kind] of Object.entries(formation)) {
+    const [rStr, cStr] = id.split(',');
+    const r = Number(rStr);
+    const c = Number(cStr);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
+    if (r >= 11 && r <= 16 && c >= 6 && c <= 10) {
+      const mapped = nodeId(r - 5, c - 6);
+      if (TOPOLOGY.nodes[mapped]?.owner === 0) {
+        converted[mapped] = kind;
+      }
+    }
+  }
+  if (Object.keys(converted).length === FULL_PIECE_LIST.length) {
+    return converted;
+  }
+  return generatePresetFormation(0, 'balanced', seed);
+}
+
 export function createInitialBoard(
   southFormation: Record<string, PieceKind>,
   seed = 12345
@@ -363,11 +396,13 @@ export function createInitialBoard(
   let pieceSeq = 1;
   const applyFormation = (seat: Seat, formation: Record<string, PieceKind>) => {
     for (const [id, kind] of Object.entries(formation)) {
+      if (!TOPOLOGY.nodes[id]) continue;
       board[id] = { id: `p_${seat}_${pieceSeq++}`, owner: seat, kind, revealed: false };
     }
   };
 
-  applyFormation(0, southFormation);
+  const safeSouth = normalizeSouthFormationFor2P(southFormation, seed);
+  applyFormation(0, safeSouth);
   applyFormation(1, generatePresetFormation(1, 'random', seed + 202));
   return board;
 }

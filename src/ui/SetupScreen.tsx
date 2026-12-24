@@ -681,21 +681,26 @@ export const SetupScreen: React.FC<Props> = ({
                 <button
                   className="btn btn-gold btn-lg"
                   disabled={!validation.valid}
-                  onClick={() =>
+                  onClick={() => {
+                    const formation2P: Record<string, PieceKind> = {};
+                    for (const [id, kind] of Object.entries(formation)) {
+                      const [r, c] = id.split(',').map(Number);
+                      formation2P[`${r - 5},${c - 6}`] = kind;
+                    }
                     onLaunch2P({
                       mode: 'formation_solo',
                       opts: {
                         dualGenerals: fmDualGenerals,
                         benchMode: fmBenchMode,
                         enemyAutoSwap: fmEnemyAutoSwap,
-                        formation,
+                        formation: formation2P,
                         initialPrimary: playerGeneral,
                         initialSecondary: secondaryGeneral === playerGeneral
                           ? (PLAYABLE_GENERAL_IDS.find((id) => id !== playerGeneral) ?? 'caocao')
                           : secondaryGeneral,
                       },
-                    })
-                  }
+                    });
+                  }}
                 >
                   ▶ 开始单人排兵布阵
                 </button>
