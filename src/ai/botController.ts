@@ -11,11 +11,14 @@ import {
 import {
   canAttackWithChess,
   canBonusAttackWithChess,
+  getEffectiveHandLimit,
   getFlagRescueOptions,
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getScoutEligibleNodeIds,
   hasAnyEmptyLegalMove,
+  hasGeneral,
+  hasUnlimitedSha,
   hasZhangbaSha,
   isCardUsableAsSha,
   isGuicaiCard,
@@ -32,6 +35,21 @@ function pickWorstMahjongTile(state: GameState, seat: Seat): MahjongTile | null 
   if (dqTiles.length > 0) return dqTiles[0];
 
   if (p.hasHu) return p.mahjongHand[p.mahjongHand.length - 1];
+
+  // Smart Tenpai-preserving discard: choose the tile whose removal maximizes听牌 outs!
+  if (p.mahjongHand.length % 3 === 2) {
+    let bestTile: MahjongTile | null = null;
+    let bestWaits = 0;
+    for (let i = 0; i < p.mahjongHand.length; i++) {
+      const rem = [...p.mahjongHand.slice(0, i), ...p.mahjongHand.slice(i + 1)];
+      const waits = getTingTiles(rem, p.mahjongMelds, p.dingque).length;
+      if (waits > bestWaits) {
+        bestWaits = waits;
+        bestTile = p.mahjongHand[i];
+      }
+    }
+    if (bestTile && bestWaits > 0) return bestTile;
+  }
 
   let worst = p.mahjongHand[0];
   let worstScore = Infinity;
@@ -137,6 +155,92 @@ function pickBestChessMove(state: GameState, seat: Seat): { fromId: string; toId
     }
   }
   return best ? { fromId: best.fromId, toId: best.toId } : null;
+}
+
+function scoreWeaponTier(name: string): number {
+  switch (name) {
+    case '诸葛连弩': return 100;
+    case '青釭剑': return 92;
+    case '古锭刀': return 86;
+    case '青龙偃月刀': return 82;
+    case '贯石斧': return 80;
+    case '朱雀羽扇': return 78;
+    case '寒冰剑': return 76;
+    case '丈八蛇矛': return 72;
+    case '方天画戟': return 68;
+    case '麒麟弓': return 62;
+    case '雌雄双股剑': return 58;
+    default: return 40;
+  }
+}
+
+function scoreArmorTier(name: string): number {
+  switch (name) {
+    case '八卦阵': return 96;
+    case '藤甲': return 82;
+    case '仁王盾': return 76;
+    case '白银狮子': return 70;
+    default: return 40;
+  }
+}
+
+const REVIVE_PRIORITY: Record<string, number> = {
+  commander: 100,
+  corps: 90,
+  bomb: 88,
+  division: 80,
+  brigade: 70,
+  regiment: 60,
+  mine: 55,
+  engineer: 52,
+  battalion: 40,
+  company: 30,
+  platoon: 20,
+};
+
+function pickBestShaForAttack(
+  state: GameState,
+  seat: Seat,
+  targetSeat: Seat
+): { shaCardId?: string; shaCardIds?: [string, string] } {
+  const p = state.players[seat];
+  const target = state.players[targetSeat];
+  const needCard =
+    state.turnFlags.playedShaCount >= 1 ||
+    getRemainingChessMoves(state, seat) <= 0 ||
+    hasUnlimitedSha(state, seat);
+  if (!needCard) return {};
+
+  const shaCards = p.mainHand.filter((c) => isCardUsableAsSha(state, seat, c));
+  const ignoreArmor = p.equipment.weapon?.name === '青釭剑' || state.unoActiveColor === 'yellow';
+  const targetHasTengjia = !ignoreArmor && target.equipment.armor?.name === '藤甲';
+  const targetHasRenwang = !ignoreArmor && target.equipment.armor?.name === '仁王盾';
+
+  const scoreSha = (c: SgsCard): number => {
+    const isFire = c.element === 'fire' || (c.suit === 'heart' && state.unoActiveColor === 'red') || p.equipment.weapon?.name === '朱雀羽扇';
+    const isThunder = c.element === 'thunder' || (c.suit === 'spade' && state.unoActiveColor === 'blue');
+    const isBlack = c.suit === 'spade' || c.suit === 'club';
+    if (targetHasTengjia) {
+      if (isFire) return 120;
+      if (!isThunder) return -50;
+    }
+    if (targetHasRenwang && isBlack && !isFire && !isThunder) return -50;
+    if (target.chained && (isFire || isThunder)) return 110;
+    if (isFire || isThunder) return 90;
+    return 60;
+  };
+
+  if (shaCards.length > 0) {
+    const ranked = [...shaCards].sort((a, b) => scoreSha(b) - scoreSha(a));
+    if (scoreSha(ranked[0]) > 0) {
+      return { shaCardId: ranked[0].id };
+    }
+  }
+  if (hasZhangbaSha(state, seat) && !targetHasTengjia) {
+    const sorted = [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b));
+    return { shaCardIds: [sorted[0].id, sorted[1].id] };
+  }
+  return {};
 }
 
 function scoreCardForPick(card: SgsCard): number {
@@ -442,10 +546,13 @@ export function computeBotAction(state: GameState): GameAction | null {
     }
 
     if (prompt.kind === 'REVIVE_PIECE_PICK') {
+      const sorted = [...prompt.options].sort(
+        (a, b) => (REVIVE_PRIORITY[b] ?? 0) - (REVIVE_PRIORITY[a] ?? 0)
+      );
       return {
         type: 'PICK_REVIVE_PIECE',
         seat: prompt.pickerSeat,
-        pieceKind: prompt.options[0],
+        pieceKind: sorted[0],
       };
     }
 
@@ -464,7 +571,7 @@ export function computeBotAction(state: GameState): GameAction | null {
     if (prompt.kind === 'SGS_RESPONSE') {
       const seat = prompt.targetSeat;
       const p = state.players[seat];
-      const isZhaoyun = state.enableGenerals && p.generalId === 'zhaoyun';
+      const isZhaoyun = hasGeneral(state, p, 'zhaoyun');
       const match = p.mainHand.find((c) => {
         if (prompt.reason === 'shan') {
           return c.name === '闪' || (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀'));
@@ -495,18 +602,22 @@ export function computeBotAction(state: GameState): GameAction | null {
   const seat = state.currentSeat;
   const p = state.players[seat];
 
-  // End-phase mandatory Mahjong discard (any skill cannot skip!)
+  // End-phase mandatory Mahjong discard (check 自摸胡 first!)
   if (state.turnPhase === 'end_mahjong') {
+    const endMj = getSelfActions(p, state.turnFlags.gangKaiPending);
+    if (endMj.canZimoHu) {
+      return { type: 'SELF_MAHJONG_ACTION', seat, action: 'zimo_hu' };
+    }
     const tile = pickWorstMahjongTile(state, seat);
     if (tile) return { type: 'DISCARD_MAHJONG', seat, tileId: tile.id };
     return null;
   }
 
-  if (p.mainHand.length === 1 && !p.unoCalled && state.rngState % 100 < 85) {
+  if (p.mainHand.length === 1 && !p.unoCalled && state.rngState % 100 < 95) {
     return { type: 'CALL_UNO', seat };
   }
 
-  // Self-draw Mahjong Hu / An-Gang
+  // Self-draw Mahjong Hu / An-Gang / Bu-Gang
   const selfMj = getSelfActions(p, state.turnFlags.gangKaiPending);
   if (selfMj.canZimoHu) {
     return { type: 'SELF_MAHJONG_ACTION', seat, action: 'zimo_hu' };
@@ -514,31 +625,62 @@ export function computeBotAction(state: GameState): GameAction | null {
   if (selfMj.anGangKeys.length > 0) {
     return { type: 'SELF_MAHJONG_ACTION', seat, action: 'an_gang', tileKey: selfMj.anGangKeys[0] };
   }
+  if (selfMj.buGangKeys.length > 0) {
+    return { type: 'SELF_MAHJONG_ACTION', seat, action: 'bu_gang', tileKey: selfMj.buGangKeys[0] };
+  }
 
-  // Mandatory军棋 move or 张飞/连弩 bonus attack move!
+  // Mandatory军棋 move or 张飞/连弩/曹操 bonus attack move!
   if (getRemainingChessMoves(state, seat) > 0 || canBonusAttackWithChess(state, seat)) {
     const move = pickBestChessMove(state, seat);
     if (move && (getRemainingChessMoves(state, seat) > 0 || Boolean(state.board[move.toId]))) {
+      const targetPiece = state.board[move.toId];
       if (
         !p.leBuSiShuActive &&
         !p.wineActive &&
         !state.turnFlags.usedWineThisTurn &&
-        state.board[move.toId] &&
+        targetPiece &&
         canAttackWithChess(state, seat)
       ) {
-        const wine = p.mainHand.find((c) => c.name === '酒');
-        if (wine) return { type: 'PLAY_SGS_CARD', seat, cardId: wine.id };
         const atkPiece = state.board[move.fromId];
-        if (p.unoStack > 0 && atkPiece && PIECE_META[atkPiece.kind].infantry && PIECE_META[atkPiece.kind].rank < 7) {
-          return { type: 'USE_UNO_STACK', seat, effect: 'wine' };
+        if (atkPiece && PIECE_META[atkPiece.kind].infantry && PIECE_META[atkPiece.kind].rank < 7) {
+          const wine = p.mainHand.find((c) => c.name === '酒');
+          if (wine) return { type: 'PLAY_SGS_CARD', seat, cardId: wine.id };
+          if (p.unoStack > 0) return { type: 'USE_UNO_STACK', seat, effect: 'wine' };
+          if (p.extraBasicBonus >= 2) return { type: 'USE_DDZ_STACK', seat, effect: 'wine' };
         }
+      }
+      if (targetPiece) {
+        const shaChoice = pickBestShaForAttack(state, seat, targetPiece.owner);
+        return { type: 'MOVE_PIECE', seat, fromId: move.fromId, toId: move.toId, ...shaChoice };
       }
       return { type: 'MOVE_PIECE', seat, fromId: move.fromId, toId: move.toId };
     }
   }
 
-  // Play helpful cards (capped for brisk pace; 杀 is strictly executed via MOVE_PIECE!)
-  if (!p.leBuSiShuActive && state.turnFlags.playedCardsCount < 6) {
+  // Active General Skills (孙权【制衡】 / 刘备【仁德】)
+  const usedSkills = p.usedSkillsThisTurn ?? (p.usedSkillThisTurn ? ['zhiheng', 'rende'] : []);
+  if (!p.leBuSiShuActive && state.enableGenerals) {
+    if (hasGeneral(state, p, 'sunquan') && !usedSkills.includes('zhiheng') && p.mainHand.length > 0) {
+      const weak = p.mainHand.filter((c) => {
+        if (c.category === 'weapon' && p.equipment.weapon && scoreWeaponTier(c.name) <= scoreWeaponTier(p.equipment.weapon.name)) return true;
+        if (c.category === 'armor' && p.equipment.armor && scoreArmorTier(c.name) <= scoreArmorTier(p.equipment.armor.name)) return true;
+        return scoreCardForPick(c) < 62;
+      });
+      if (weak.length > 0) {
+        return { type: 'USE_GENERAL_SKILL', seat, skill: 'zhiheng', cardIds: weak.map((c) => c.id) };
+      }
+    }
+    const allySkill = state.players.find((x) => !x.eliminated && !isEnemy(seat, x.seat) && x.seat !== seat);
+    if (hasGeneral(state, p, 'liubei') && allySkill && !usedSkills.includes('rende') && p.mainHand.length >= 2) {
+      if (getRevivablePieceKinds(state, seat).length > 0 || getRevivablePieceKinds(state, allySkill.seat).length > 0 || p.mainHand.length > getEffectiveHandLimit(p)) {
+        const sorted = [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b));
+        return { type: 'USE_GENERAL_SKILL', seat, skill: 'rende', cardIds: [sorted[0].id, sorted[1].id] };
+      }
+    }
+  }
+
+  // Play helpful cards (raised cap to 10; 杀 is strictly executed via MOVE_PIECE!)
+  if (!p.leBuSiShuActive && state.turnFlags.playedCardsCount < 10) {
 
     const combo = findBestProactiveCombo(p.mainHand);
     if (combo) {
@@ -567,12 +709,25 @@ export function computeBotAction(state: GameState): GameAction | null {
     }
 
     const equip = p.mainHand.find((c) =>
-      (c.category === 'weapon' && !p.equipment.weapon) ||
-      (c.category === 'armor' && !p.equipment.armor) ||
+      (c.category === 'weapon' && (!p.equipment.weapon || scoreWeaponTier(c.name) > scoreWeaponTier(p.equipment.weapon.name))) ||
+      (c.category === 'armor' && (!p.equipment.armor || scoreArmorTier(c.name) > scoreArmorTier(p.equipment.armor.name))) ||
       (c.category === 'horse_plus' && !p.equipment.horsePlus) ||
       (c.category === 'horse_minus' && !p.equipment.horseMinus)
     );
     if (equip) return { type: 'PLAY_SGS_CARD', seat, cardId: equip.id };
+
+    const taoyuan = p.mainHand.find((c) => c.name === '桃园结义');
+    if (taoyuan) {
+      const myRev = state.players
+        .filter((x) => !x.eliminated && !isEnemy(seat, x.seat))
+        .reduce((acc, x) => acc + getRevivablePieceKinds(state, x.seat).length, 0);
+      const enRev = state.players
+        .filter((x) => !x.eliminated && isEnemy(seat, x.seat))
+        .reduce((acc, x) => acc + getRevivablePieceKinds(state, x.seat).length, 0);
+      if (myRev > 0 && myRev >= enRev) {
+        return { type: 'PLAY_SGS_CARD', seat, cardId: taoyuan.id };
+      }
+    }
 
     const enemy = state.players.find((x) => !x.eliminated && isEnemy(seat, x.seat));
     // Smart spending of UNO stacks (桃复活)
@@ -582,14 +737,33 @@ export function computeBotAction(state: GameState): GameAction | null {
         return { type: 'USE_UNO_STACK', seat, effect: 'peach' };
       }
     }
-    // Smart spending of flexible Dou Dizhu stacks (桃复活; extra move is already default on DDZ win!)
+    // Smart spending of flexible Dou Dizhu stacks (桃复活 or 麻将摸切!)
     if (p.extraBasicBonus > 0) {
       const allyBot = state.players.find((x) => !x.eliminated && !isEnemy(seat, x.seat) && x.seat !== seat);
       if (getRevivablePieceKinds(state, seat).length > 0 || (allyBot && getRevivablePieceKinds(state, allyBot.seat).length > 0)) {
         return { type: 'USE_DDZ_STACK', seat, effect: 'peach' };
       }
+      if (!p.hasHu && p.mahjongHand.length % 3 === 2 && p.extraBasicBonus >= 2) {
+        return { type: 'USE_DDZ_STACK', seat, effect: 'moqie' };
+      }
     }
     if (enemy) {
+      const le = p.mainHand.find((c) => c.name === '乐不思蜀');
+      if (le && !enemy.delayTricks.some((d) => d.name === '乐不思蜀')) {
+        return { type: 'PLAY_SGS_CARD', seat, cardId: le.id, targetSeat: enemy.seat };
+      }
+      const bing = p.mainHand.find((c) => c.name === '兵粮寸断');
+      if (bing && !enemy.delayTricks.some((d) => d.name === '兵粮寸断')) {
+        return { type: 'PLAY_SGS_CARD', seat, cardId: bing.id, targetSeat: enemy.seat };
+      }
+      const shandian = p.mainHand.find((c) => c.name === '闪电');
+      if (
+        shandian &&
+        !p.delayTricks.some((d) => d.name === '闪电') &&
+        (hasGeneral(state, p, 'simayi') || getTrickEligibleTargets(state.board, enemy.seat).length >= 2)
+      ) {
+        return { type: 'PLAY_SGS_CARD', seat, cardId: shandian.id };
+      }
       // 借刀杀人: enemy with weapon & mobile piece -> another player's front-line outside-camp piece
       const jiedao = p.mainHand.find((c) => c.name === '借刀杀人');
       if (jiedao) {
@@ -617,7 +791,7 @@ export function computeBotAction(state: GameState): GameAction | null {
         (x) =>
           !x.eliminated &&
           isEnemy(seat, x.seat) &&
-          !(state.enableGenerals && x.generalId === 'zhugeliang' && x.mainHand.length === 0) &&
+          !(hasGeneral(state, x, 'zhugeliang') && x.mainHand.length === 0) &&
           getTrickEligibleTargets(state.board, x.seat).length > 0
       );
       if (duel && hasSha && duelEnemy) {

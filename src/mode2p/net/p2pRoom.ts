@@ -53,6 +53,9 @@ export interface RoomLobbyState {
   isPublic: boolean;
   preset: RoomPresetKey;
   enableGenerals: boolean;
+  formationMode?: boolean;
+  dualGenerals?: boolean;
+  benchMode?: 'all12' | 'split6';
   slots: [RoomSeatSlot, RoomSeatSlot];
   started: boolean;
   savedMatch?: SavedRoomSummary;

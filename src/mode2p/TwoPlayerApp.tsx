@@ -55,6 +55,7 @@ import { SetupScreen } from './ui/SetupScreen';
 import { LuzhanqiBoard } from './ui/LuzhanqiBoard';
 import { InspectInfo, PlayerPanels, PlayerTargetSession } from './ui/PlayerPanels';
 import { ActionCockpit, BoardTargetSession } from './ui/ActionCockpit';
+import { FormationBenchDock } from './ui/FormationBenchDock';
 import { RulesModal } from './ui/RulesModal';
 import { BossKeyOverlay } from './ui/BossKeyOverlay';
 import { OpeningDiceModal } from './ui/OpeningDiceModal';
@@ -188,6 +189,17 @@ const GENERAL_PICK_SECONDS = 20;
 export type TwoPlayerLaunchRequest =
   | { mode: 'solo' }
   | {
+      mode: 'formation_solo';
+      opts: {
+        dualGenerals: boolean;
+        benchMode: 'all12' | 'split6';
+        enemyAutoSwap: boolean;
+        formation: Record<string, PieceKind>;
+        initialPrimary: GeneralId;
+        initialSecondary: GeneralId;
+      };
+    }
+  | {
       mode: 'create';
       opts: {
         nickname: string;
@@ -195,6 +207,9 @@ export type TwoPlayerLaunchRequest =
         isPublic: boolean;
         preset: RoomPresetKey;
         enableGenerals: boolean;
+        formationMode?: boolean;
+        dualGenerals?: boolean;
+        benchMode?: 'all12' | 'split6';
       };
     }
   | { mode: 'join'; roomCode: string; nickname: string }
@@ -223,6 +238,8 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const [godView, setGodView] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [mobileLogOpen, setMobileLogOpen] = useState(false);
+  const [skillLogOnly, setSkillLogOnly] = useState(false);
+  const [showFormationHands, setShowFormationHands] = useState(false);
   const [inspectInfo, setInspectInfo] = useState<InspectInfo | null>(null);
   const [aiSpeed, setAiSpeed] = useState<number>(520);
   const [bossKeyActive, setBossKeyActive] = useState(false);
@@ -859,7 +876,16 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
   const handleCreateRoom = useCallback(
     (
-      opts: { nickname: string; roomName: string; isPublic: boolean; preset: RoomPresetKey; enableGenerals: boolean },
+      opts: {
+        nickname: string;
+        roomName: string;
+        isPublic: boolean;
+        preset: RoomPresetKey;
+        enableGenerals: boolean;
+        formationMode?: boolean;
+        dualGenerals?: boolean;
+        benchMode?: 'all12' | 'split6';
+      },
       savedMatch?: RoomLobbyState['savedMatch'],
       savedState?: GameState
     ) => {
@@ -876,7 +902,10 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         roomName: opts.roomName,
         isPublic: opts.isPublic,
         preset: opts.preset,
-        enableGenerals: opts.enableGenerals,
+        enableGenerals: opts.enableGenerals || Boolean(opts.formationMode),
+        formationMode: Boolean(opts.formationMode),
+        dualGenerals: Boolean(opts.dualGenerals),
+        benchMode: opts.benchMode,
         slots: createPresetSlots(opts.nickname, tempHostId, opts.preset),
         started: false,
         savedMatch,
@@ -1059,7 +1088,9 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       loadedSaveStateRef.current = null;
       loadedSaveMetaRef.current = undefined;
     } else {
-      const seatBots: [boolean, boolean] = [cur.slots[0].kind === 'ai', cur.slots[1].kind === 'ai'];
+      const seatBots: [boolean, boolean] = cur.formationMode
+        ? [true, true]
+        : [cur.slots[0].kind === 'ai', cur.slots[1].kind === 'ai'];
       const seatNames: [string, string] = [cur.slots[0].name, cur.slots[1].name];
       const seatGenerals: Partial<Record<Seat, GeneralId>> = {};
       const seatFormations: Partial<Record<Seat, Record<string, PieceKind>>> = {};
@@ -1070,8 +1101,13 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         }
       }
       setSavedMatchCode(null);
+      if (cur.formationMode) setAiSpeed(1350);
       started = createInitialState({
-        enableGenerals: cur.enableGenerals,
+        enableGenerals: cur.enableGenerals || Boolean(cur.formationMode),
+        formationMode: Boolean(cur.formationMode),
+        dualGenerals: Boolean(cur.dualGenerals),
+        benchMode: cur.benchMode ?? 'all12',
+        enemyAutoSwap: Boolean(cur.formationMode && cur.slots[1].kind === 'ai'),
         playerGeneral: cur.slots[hostSeat].generalId,
         southFormation: cur.slots[0].formation ?? generatePresetFormation(0, 'balanced', 2026),
         southDingque: null,
@@ -1079,7 +1115,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         seatNames,
         seatGenerals,
         seatFormations,
-        deferFirstTurn: true,
+        deferFirstTurn: !cur.formationMode,
       });
     }
     const startedLobby = { ...cur, started: true };
@@ -1122,6 +1158,30 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     launchedRef.current = true;
     if (launch.mode === 'create') {
       handleCreateRoom(launch.opts);
+    } else if (launch.mode === 'formation_solo') {
+      const initial = createInitialState({
+        enableGenerals: true,
+        formationMode: true,
+        dualGenerals: launch.opts.dualGenerals,
+        benchMode: launch.opts.benchMode,
+        enemyAutoSwap: launch.opts.enemyAutoSwap,
+        playerGeneral: launch.opts.initialPrimary,
+        seatGenerals: { 0: launch.opts.initialPrimary },
+        seatSecondaryGenerals: launch.opts.dualGenerals ? { 0: launch.opts.initialSecondary } : undefined,
+        southFormation: launch.opts.formation,
+        southDingque: null,
+        seatBots: [true, true],
+        deferFirstTurn: false,
+      });
+      setMySeat(0);
+      mySeatRef.current = 0;
+      setNetRole('solo');
+      netRoleRef.current = 'solo';
+      setAiSpeed(1350);
+      setGameState(initial);
+      gameStateRef.current = initial;
+      setOpeningStep('none');
+      setShowFormationHands(false);
     } else if (launch.mode === 'join') {
       handleJoinRoom(launch.roomCode, launch.nickname);
     } else if (launch.mode === 'auto_rejoin') {
@@ -1513,6 +1573,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 </span>
               )}
               <span className="my-seat-chip">我是 {SEAT_SHORT[mySeat]}军</span>
+              {gameState.formationMode && (
+                <span className="live-ttl-chip">
+                  ♟️ 排兵布阵 · {gameState.dualGenerals ? '双将' : '单将'}
+                </span>
+              )}
               {netRole !== 'solo' && (
                 <span className="live-ttl-chip">
                   {gameState.pausedBy ? '⏸ 暂停留局3天' : '⏱ 1小时留局'}
@@ -1558,7 +1623,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   {gameState.pausedBy ? '▶ 解除暂停' : '⏸ 暂停'}
                 </button>
               )}
-              {gameState.turn > 0 && gameState.phase === 'playing' && (
+              {gameState.turn > 0 && gameState.phase === 'playing' && !gameState.formationMode && (
                 <button
                   className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : ''}`}
                   onClick={handleToggleSelfBot}
@@ -1588,9 +1653,20 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               </button>
               {netRole !== 'guest' && (
                 <select className="speed-select" value={aiSpeed} onChange={(e) => setAiSpeed(Number(e.target.value))}>
-                  <option value={220}>AI 极快</option>
-                  <option value={520}>AI 正常</option>
-                  <option value={950}>AI 悠闲</option>
+                  {gameState.formationMode ? (
+                    <>
+                      <option value={320}>极速测试 (0.3s)</option>
+                      <option value={650}>较快 (0.65s)</option>
+                      <option value={1350}>观战慢速 (1.35s)</option>
+                      <option value={2200}>细看技能 (2.2s)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value={220}>AI 极快</option>
+                      <option value={520}>AI 正常</option>
+                      <option value={950}>AI 悠闲</option>
+                    </>
+                  )}
                 </select>
               )}
               {gameState.turn > 0 && gameState.phase === 'playing' && netRole !== 'guest' && (
@@ -1666,23 +1742,55 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 <TurnRecapPanel turn={gameState.turn} logs={gameState.logs} />
               )}
 
-              <ActionCockpit
-                state={gameState}
-                mySeat={mySeat}
-                onDispatch={handleDispatch}
-                onSelectShaCards={setSelectedShaCardIds}
-                onArmDdzSha={setDdzShaArmed}
-                boardTargetSession={boardTargetSession}
-                onStartBoardTargeting={(session) => { setSelectedPieceNodeId(null); setPlayerTargetSession(null); setBoardTargetSession(session); }}
-                onCancelBoardTargeting={() => setBoardTargetSession(null)}
-                playerTargetSession={playerTargetSession}
-                onStartPlayerTargeting={(session) => { setSelectedPieceNodeId(null); setBoardTargetSession(null); setPlayerTargetSession(session); }}
-                onSelectTargetSeat={handleSelectTargetSeat}
-                onConfirmPlayerTarget={handleConfirmPlayerTarget}
-                onCancelPlayerTargeting={() => setPlayerTargetSession(null)}
-                onInspect={setInspectInfo}
-                officeMode={false}
-              />
+              {gameState.formationMode ? (
+                <>
+                  <FormationBenchDock
+                    state={gameState}
+                    mySeat={mySeat}
+                    isSolo={netRole === 'solo'}
+                    onDispatch={handleDispatch}
+                    showHandInspector={showFormationHands}
+                    onToggleHandInspector={() => setShowFormationHands((v) => !v)}
+                  />
+                  {showFormationHands && (
+                    <ActionCockpit
+                      state={gameState}
+                      mySeat={mySeat}
+                      onDispatch={handleDispatch}
+                      onSelectShaCards={setSelectedShaCardIds}
+                      onArmDdzSha={setDdzShaArmed}
+                      boardTargetSession={boardTargetSession}
+                      onStartBoardTargeting={(session) => { setSelectedPieceNodeId(null); setPlayerTargetSession(null); setBoardTargetSession(session); }}
+                      onCancelBoardTargeting={() => setBoardTargetSession(null)}
+                      playerTargetSession={playerTargetSession}
+                      onStartPlayerTargeting={(session) => { setSelectedPieceNodeId(null); setBoardTargetSession(null); setPlayerTargetSession(session); }}
+                      onSelectTargetSeat={handleSelectTargetSeat}
+                      onConfirmPlayerTarget={handleConfirmPlayerTarget}
+                      onCancelPlayerTargeting={() => setPlayerTargetSession(null)}
+                      onInspect={setInspectInfo}
+                      officeMode={false}
+                    />
+                  )}
+                </>
+              ) : (
+                <ActionCockpit
+                  state={gameState}
+                  mySeat={mySeat}
+                  onDispatch={handleDispatch}
+                  onSelectShaCards={setSelectedShaCardIds}
+                  onArmDdzSha={setDdzShaArmed}
+                  boardTargetSession={boardTargetSession}
+                  onStartBoardTargeting={(session) => { setSelectedPieceNodeId(null); setPlayerTargetSession(null); setBoardTargetSession(session); }}
+                  onCancelBoardTargeting={() => setBoardTargetSession(null)}
+                  playerTargetSession={playerTargetSession}
+                  onStartPlayerTargeting={(session) => { setSelectedPieceNodeId(null); setBoardTargetSession(null); setPlayerTargetSession(session); }}
+                  onSelectTargetSeat={handleSelectTargetSeat}
+                  onConfirmPlayerTarget={handleConfirmPlayerTarget}
+                  onCancelPlayerTargeting={() => setPlayerTargetSession(null)}
+                  onInspect={setInspectInfo}
+                  officeMode={false}
+                />
+              )}
             </div>
 
             <aside className={`log-sidebar ${mobileLogOpen ? 'mobile-open' : ''}`}>
@@ -1692,10 +1800,18 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   主牌 {gameState.mainDeck.length} · 麻将已摸 {gameState.mahjongDrawCount ?? 0} / 余 {gameState.mahjongWall.length}
                   {(gameState.mahjongRound ?? 1) > 1 ? ` · 第${gameState.mahjongRound}局` : ''}
                 </span>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${skillLogOnly ? 'btn-gold' : ''}`}
+                  onClick={() => setSkillLogOnly((v) => !v)}
+                  title="只显示武将技能触发与换将记录"
+                >
+                  {skillLogOnly ? '👑 仅技能' : '全部战报'}
+                </button>
                 <button className="btn btn-xs mobile-log-close" onClick={() => setMobileLogOpen(false)}>关闭</button>
               </div>
               <div className="log-list">
-                {gameState.logs.map((entry) => (
+                {(skillLogOnly ? gameState.logs.filter((e) => e.category === 'general') : gameState.logs).map((entry) => (
                   <div key={entry.id} className={`log-item cat-${entry.category}`}>
                     <span className="log-badge">{LOG_TAG[entry.category]}</span>
                     <span className="log-text">{entry.text}</span>

@@ -217,6 +217,11 @@ export interface PlayerState {
   eliminated: boolean;
   flagRevealed: boolean;
   generalId: GeneralId;
+  secondaryGeneralId?: GeneralId;
+  generalBench?: GeneralId[];
+  pendingGeneralId?: GeneralId | null;
+  pendingSecondaryGeneralId?: GeneralId | null;
+  usedSkillsThisTurn?: string[];
   handLimit: number;
   fallenPieces: PieceKind[];
   chained: boolean;
@@ -649,7 +654,13 @@ export interface GameConfig {
   seatBots?: [boolean, boolean];
   seatNames?: [string, string];
   seatGenerals?: Partial<Record<Seat, GeneralId>>;
+  seatSecondaryGenerals?: Partial<Record<Seat, GeneralId>>;
+  seatBenches?: Partial<Record<Seat, GeneralId[]>>;
   seatFormations?: Partial<Record<Seat, Record<string, PieceKind>>>;
+  formationMode?: boolean;
+  dualGenerals?: boolean;
+  benchMode?: 'all12' | 'split6';
+  enemyAutoSwap?: boolean;
 }
 
 export interface GameState {
@@ -663,6 +674,9 @@ export interface GameState {
   skipSeats: Seat[];
   multiplier: number;
   enableGenerals: boolean;
+  formationMode?: boolean;
+  dualGenerals?: boolean;
+  enemyAutoSwap?: boolean;
   board: BoardState;
   players: [PlayerState, PlayerState];
   mainDeck: SgsCard[];
@@ -726,6 +740,7 @@ export type GameAction =
   | { type: 'RESPOND_TRICK_REVERSE'; seat: Seat; reverseCardId?: string; wuxieCardId?: string }
   | { type: 'USE_GENERAL_SKILL'; seat: Seat; skill: 'rende' | 'zhiheng' | 'tuxi'; cardIds?: string[]; targetSeat?: Seat; secondTargetSeat?: Seat }
   | { type: 'SET_GENERAL'; seat: Seat; generalId: GeneralId }
+  | { type: 'QUEUE_GENERAL_SWAP'; seat: Seat; slot: 'primary' | 'secondary'; generalId: GeneralId }
   | { type: 'SET_DINGQUE'; seat: Seat; suit: MahjongSuit }
   | { type: 'RESPOND_GUICAI'; seat: Seat; cardId?: string }
   | { type: 'RESPOND_TUXI'; seat: Seat; targetSeats: Seat[]; handIndices?: Partial<Record<Seat, number>> }

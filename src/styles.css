@@ -4075,3 +4075,248 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
     max-height: 36dvh;
   }
 }
+
+/* ===== 排兵布阵模式（全自动武将挂机 + 双将测试） ===== */
+.formation-setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.compact-gen-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.general-card.is-sec-selected {
+  border-color: #60a5fa;
+  background: rgba(59, 130, 246, 0.14);
+}
+.formation-bench-dock {
+  background: var(--surface);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bench-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bench-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.bench-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.bench-header-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bench-active-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+.bench-active-card {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.bench-active-card.editing {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
+}
+.bench-active-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.bench-active-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bench-slot-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.bench-slot-badge.primary {
+  background: rgba(245, 158, 11, 0.25);
+  color: #fde68a;
+}
+.bench-slot-badge.secondary {
+  background: rgba(59, 130, 246, 0.25);
+  color: #bfdbfe;
+}
+.bench-skill-tags {
+  font-size: 11px;
+  color: var(--gold);
+}
+.bench-active-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.bench-pending-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 6px;
+  padding: 2px 7px;
+  align-self: flex-start;
+}
+.bench-slot-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bench-hint-inline {
+  font-size: 11px;
+  color: var(--muted);
+}
+.bench-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 7px;
+}
+.bench-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+  gap: 6px;
+}
+.bench-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.15s, background 0.15s;
+}
+.bench-card:hover {
+  border-color: var(--gold);
+}
+.bench-card.is-primary {
+  border-color: rgba(245, 158, 11, 0.9);
+  background: rgba(245, 158, 11, 0.15);
+}
+.bench-card.is-secondary {
+  border-color: rgba(96, 165, 250, 0.9);
+  background: rgba(59, 130, 246, 0.15);
+}
+.bench-card.is-pending {
+  border-color: rgba(52, 211, 153, 0.95);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35);
+}
+.bench-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.bench-card-name {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+.bench-card-limit {
+  font-size: 10px;
+  color: var(--muted);
+}
+.bench-card-skills {
+  font-size: 11px;
+  color: var(--gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bench-card-flags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bc-flag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.bc-flag.primary {
+  background: rgba(245, 158, 11, 0.3);
+  color: #fde68a;
+}
+.bc-flag.secondary {
+  background: rgba(59, 130, 246, 0.3);
+  color: #bfdbfe;
+}
+.bc-flag.pending {
+  background: rgba(16, 185, 129, 0.28);
+  color: #a7f3d0;
+}
+.bench-enemy-box {
+  background: rgba(127, 29, 29, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 10px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bench-enemy-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.dual-portrait-stack {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.pending-swap-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .bench-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bench-active-row {
+    grid-template-columns: 1fr;
+  }
+}

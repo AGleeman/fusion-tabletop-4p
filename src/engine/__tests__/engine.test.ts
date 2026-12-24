@@ -28,6 +28,7 @@ import {
   getRemainingChessMoves,
   getRevivablePieceKinds,
   getValidEndTurnStatus,
+  hasGeneral,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
@@ -2363,5 +2364,43 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     expect(s.turnFlags.caocaoExtraFreeSha).toBe(1);
     expect(s.players[0].caocaoBonusSha).toBe(0);
     expect(canBonusAttackWithChess(s, 0)).toBe(true);
+  });
+
+  it('supports dualGenerals stacking (曹操+郭嘉 & 孙权+刘备) in 4P mode', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      playerGeneral: 'sunquan',
+      seatGenerals: { 0: 'sunquan', 1: 'caocao', 2: 'zhangfei', 3: 'simayi' },
+      seatSecondaryGenerals: { 0: 'liubei', 1: 'guojia', 2: 'guanyu', 3: 'zhugeliang' },
+      southFormation: generatePresetFormation(0, 'balanced', 1005),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 1005,
+    });
+    expect(hasGeneral(s, s.players[0], 'sunquan')).toBe(true);
+    expect(hasGeneral(s, s.players[0], 'liubei')).toBe(true);
+    const c1 = makeCard('d4_1', '杀', 'spade', 7);
+    const c2 = makeCard('d4_2', '闪', 'diamond', 2);
+    const c3 = makeCard('d4_3', '桃', 'heart', 3);
+    s.players[0].mainHand = [c1, c2, c3];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'zhiheng', cardIds: [c1.id] });
+    expect(s.players[0].usedSkillsThisTurn).toContain('zhiheng');
+    const [r1, r2] = s.players[0].mainHand;
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'rende', cardIds: [r1.id, r2.id] });
+    expect(s.players[0].usedSkillsThisTurn).toContain('rende');
+
+    // Run smart AI simulation with dual generals
+    let steps = 0;
+    for (let i = 0; i < 120 && s.phase === 'playing'; i++) {
+      const act = computeBotAction(s);
+      if (!act) break;
+      const next = dispatchAction(s, act);
+      expect(next).not.toBe(s);
+      s = next;
+      steps += 1;
+    }
+    expect(steps).toBeGreaterThan(20);
   });
 });

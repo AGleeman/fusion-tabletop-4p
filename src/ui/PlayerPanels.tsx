@@ -95,6 +95,17 @@ export const PlayerPanels: React.FC<Props> = ({
       {orderedSeats.map((s) => {
         const p = state.players[s];
         const gen = GENERALS[p.generalId];
+        const secGen = state.dualGenerals && p.secondaryGeneralId && p.secondaryGeneralId !== 'none'
+          ? GENERALS[p.secondaryGeneralId]
+          : null;
+        const displayGenName = secGen ? `${gen.name} + ${secGen.name}` : gen.name;
+        const displaySkills = secGen
+          ? `${gen.skillNames.join('·')} / ${secGen.skillNames.join('·')}`
+          : gen.skillNames.join(' · ');
+        const displaySummary = secGen
+          ? `【主】${gen.name}：${gen.summary}\n【副】${secGen.name}：${secGen.summary}`
+          : gen.summary;
+        const canSeePending = Boolean(state.formationMode && (p.seat === mySeat || p.isBot));
         const pieces = getSeatPieceCount(state.board, s);
         const effLimit = getEffectiveHandLimit(p);
         const isCurrent = state.turn > 0 && state.currentSeat === s;
@@ -127,21 +138,24 @@ export const PlayerPanels: React.FC<Props> = ({
                     ? (e) => {
                         e.stopPropagation();
                         onInspect({
-                          title: `${gen.name} · [${gen.kingdom}]`,
-                          subtitle: `手牌上限 ${effLimit}（基础${p.handLimit}${p.unoStack > 0 ? `+UNO叠层${p.unoStack}` : ''}） · ${gen.skillNames.join(' · ')}`,
-                          description: gen.summary,
+                          title: `${displayGenName} · [${gen.kingdom}${secGen && secGen.kingdom !== gen.kingdom ? `/${secGen.kingdom}` : ''}]`,
+                          subtitle: `手牌上限 ${effLimit}（基础${p.handLimit}${p.unoStack > 0 ? `+UNO叠层${p.unoStack}` : ''}） · ${displaySkills}`,
+                          description: displaySummary,
                         });
                       }
                     : undefined
                 }
               >
-                <GeneralPortrait generalId={p.generalId} size="sm" officeMode={officeMode} />
+                <div className={secGen ? 'dual-portrait-stack' : ''}>
+                  <GeneralPortrait generalId={p.generalId} size="sm" officeMode={officeMode} />
+                  {secGen && <GeneralPortrait generalId={p.secondaryGeneralId!} size="sm" officeMode={officeMode} />}
+                </div>
                 <div className="hover-tip-card tip-below">
                   <div className="ht-title">
-                    {gen.name} · [{gen.kingdom}] · 手牌上限 {effLimit}
+                    {displayGenName} · 手牌上限 {effLimit}
                   </div>
-                  <div className="ht-skill">{gen.skillNames.join(' · ')}</div>
-                  <div className="ht-desc">{gen.summary}</div>
+                  <div className="ht-skill">{displaySkills}</div>
+                  <div className="ht-desc">{displaySummary}</div>
                 </div>
               </div>
 
@@ -150,7 +164,13 @@ export const PlayerPanels: React.FC<Props> = ({
                   <div className="opp-title">
                     <span className="opp-dot" />
                     <strong>{seatLabel}</strong>
-                    {state.enableGenerals && <span className="opp-gen">{gen.name}</span>}
+                    {state.enableGenerals && <span className="opp-gen">{displayGenName}</span>}
+                    {canSeePending && p.pendingGeneralId && (
+                      <span className="pending-swap-tag">🔄下回→{GENERALS[p.pendingGeneralId].name}</span>
+                    )}
+                    {canSeePending && state.dualGenerals && p.pendingSecondaryGeneralId && (
+                      <span className="pending-swap-tag">🔄副→{GENERALS[p.pendingSecondaryGeneralId].name}</span>
+                    )}
                     {p.isBot && p.isManaged ? (
                       <span className="managed-tag">🤖 正在托管中</span>
                     ) : (

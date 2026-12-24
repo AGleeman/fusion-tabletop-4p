@@ -210,6 +210,7 @@ export const App: React.FC = () => {
   const [godView, setGodView] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [mobileLogOpen, setMobileLogOpen] = useState(false);
+  const [skillLogOnly, setSkillLogOnly] = useState(false);
   const [inspectInfo, setInspectInfo] = useState<InspectInfo | null>(null);
   const [aiSpeed, setAiSpeed] = useState<number>(520);
   const [officeMode, setOfficeMode] = useState<boolean>(() => {
@@ -2050,6 +2051,14 @@ export const App: React.FC = () => {
                   {(gameState.mahjongRound ?? 1) > 1 ? ` · 第${gameState.mahjongRound}局` : ''}
                 </span>
                 <button
+                  type="button"
+                  className={`btn btn-xs ${skillLogOnly ? 'btn-gold' : ''}`}
+                  onClick={() => setSkillLogOnly((v) => !v)}
+                  title="只显示武将技能触发与换将记录"
+                >
+                  {skillLogOnly ? '👑 仅技能' : '全部战报'}
+                </button>
+                <button
                   className="btn btn-xs mobile-log-close"
                   onClick={() => setMobileLogOpen(false)}
                 >
@@ -2057,7 +2066,7 @@ export const App: React.FC = () => {
                 </button>
               </div>
               <div className="log-list">
-                {gameState.logs.map((entry) => (
+                {(skillLogOnly ? gameState.logs.filter((e) => e.category === 'general') : gameState.logs).map((entry) => (
                   <div key={entry.id} className={`log-item cat-${entry.category}`}>
                     <span className="log-badge">{LOG_TAG[entry.category]}</span>
                     <span className="log-text">{entry.text}</span>

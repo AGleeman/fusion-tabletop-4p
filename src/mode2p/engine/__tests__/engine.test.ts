@@ -23,6 +23,8 @@ import {
   getEffectiveHandLimit,
   getRemainingChessMoves,
   getRevivablePieceKinds,
+  hasGeneral,
+  isCardUsableAsSha,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
@@ -765,5 +767,143 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     }
     expect(s.board[nodeId(5, 2)]?.id).toBe('s_c2');
     expect(s.turnFlags.caocaoExtraFreeSha).toBe(0);
+  });
+
+  it('queues general swaps in 排兵布阵模式 and applies them before the next turn begins', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: false,
+      benchMode: 'all12',
+      enemyAutoSwap: false,
+      playerGeneral: 'guanyu',
+      seatGenerals: { 0: 'guanyu', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 1001),
+      seatBots: [true, true],
+      firstSeat: 1,
+      seed: 1001,
+    });
+    expect(s.formationMode).toBe(true);
+    expect(s.players[0].generalBench?.length).toBe(12);
+    expect(s.players[0].generalId).toBe('guanyu');
+
+    // Queue swap to 张辽 mid-turn (even while paused!) — must NOT apply immediately
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: true });
+    s = dispatchAction(s, { type: 'QUEUE_GENERAL_SWAP', seat: 0, slot: 'primary', generalId: 'zhangliao' });
+    expect(s.players[0].generalId).toBe('guanyu');
+    expect(s.players[0].pendingGeneralId).toBe('zhangliao');
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: false });
+
+    // End seat 1's turn -> swap activates BEFORE seat 0's draw phase (triggers 张辽【突袭】!)
+    s.players[0].mainHand = [makeCard('t_k', '闪', 'heart', 2)];
+    s.players[1].delayTricks = [];
+    s.turnFlags.movedPiece = true;
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 1, tileId: s.players[1].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const claimSeat = s.pendingPrompt.options.find(
+        (o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat)
+      )!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: claimSeat, decision: 'pass' });
+    }
+    expect(s.currentSeat).toBe(0);
+    expect(s.players[0].generalId).toBe('zhangliao');
+    expect(s.players[0].pendingGeneralId).toBeNull();
+    expect(s.pendingPrompt?.kind).toBe('TUXI_CHOICE');
+  });
+
+  it('supports dual-general skill stacking (曹操+郭嘉, 孙权+刘备, 关羽+张飞)', () => {
+    // 1. 曹操 + 郭嘉: piece killed by physical card triggers BOTH 奸雄 (card capture) AND 遗计 (draw 2)
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      benchMode: 'all12',
+      enemyAutoSwap: false,
+      playerGeneral: 'caocao',
+      seatGenerals: { 0: 'caocao', 1: 'zhangfei' },
+      seatSecondaryGenerals: { 0: 'guojia', 1: 'guanyu' },
+      southFormation: generatePresetFormation(0, 'balanced', 1002),
+      firstSeat: 1,
+      seed: 1002,
+    });
+    expect(hasGeneral(s, s.players[0], 'caocao')).toBe(true);
+    expect(hasGeneral(s, s.players[0], 'guojia')).toBe(true);
+    // 关羽+张飞 combo: red card usable as 杀 + unlimited 杀
+    const redCard = makeCard('gy_r', '桃', 'heart', 4);
+    s.players[1].mainHand = [redCard];
+    expect(isCardUsableAsSha(s, 1, redCard)).toBe(true);
+
+    s.players[0].mainHand = [];
+    const fireSha = makeCard('dg_f', '火杀', 'heart', 9, { element: 'fire' });
+    s.players[1].mainHand = [fireSha, makeCard('dg_keep', '闪', 'club', 2)];
+    s.players[0].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+    s.players[1].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+    s.board[nodeId(5, 0)] = { id: 'dg_atk', owner: 1, kind: 'commander', revealed: true };
+    s.board[nodeId(6, 0)] = { id: 'dg_def', owner: 0, kind: 'engineer', revealed: true };
+    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 1, fromId: nodeId(5, 0), toId: nodeId(6, 0), shaCardId: fireSha.id });
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      s = dispatchAction(s, { type: 'RESPOND_SGS', seat: 0, accept: true });
+    }
+    expect(s.players[0].mainHand.some((c) => c.id === 'dg_f')).toBe(true);
+    expect(s.players[0].mainHand.length).toBe(3); // 1 captured 火杀 + 2 from 遗计!
+
+    // 2. 孙权 + 刘备: both 制衡 and 仁德 can be used in the same turn!
+    let s2 = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      benchMode: 'all12',
+      enemyAutoSwap: false,
+      playerGeneral: 'sunquan',
+      seatGenerals: { 0: 'sunquan', 1: 'caocao' },
+      seatSecondaryGenerals: { 0: 'liubei', 1: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 1003),
+      firstSeat: 0,
+      seed: 1003,
+    });
+    const c1 = makeCard('sl1', '杀', 'spade', 7);
+    const c2 = makeCard('sl2', '闪', 'diamond', 2);
+    const c3 = makeCard('sl3', '桃', 'heart', 3);
+    s2.players[0].mainHand = [c1, c2, c3];
+    s2 = dispatchAction(s2, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'zhiheng', cardIds: [c1.id] });
+    expect(s2.players[0].usedSkillsThisTurn).toContain('zhiheng');
+    const [r1, r2] = s2.players[0].mainHand;
+    s2 = dispatchAction(s2, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'rende', cardIds: [r1.id, r2.id] });
+    expect(s2.players[0].usedSkillsThisTurn).toContain('rende');
+  });
+
+  it('runs 排兵布阵 dual-general smart-AI simulation smoothly without deadlocks', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      benchMode: 'all12',
+      enemyAutoSwap: true,
+      playerGeneral: 'sunquan',
+      seatGenerals: { 0: 'sunquan', 1: 'caocao' },
+      seatSecondaryGenerals: { 0: 'liubei', 1: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 1004),
+      seatBots: [true, true],
+      firstSeat: 0,
+      seed: 1004,
+    });
+    let actions = 0;
+    for (let i = 0; i < 160 && s.phase === 'playing'; i++) {
+      if (i === 20) {
+        s = dispatchAction(s, { type: 'QUEUE_GENERAL_SWAP', seat: 0, slot: 'primary', generalId: 'zhangliao' });
+      }
+      if (i === 60) {
+        s = dispatchAction(s, { type: 'QUEUE_GENERAL_SWAP', seat: 0, slot: 'secondary', generalId: 'zhugeliang' });
+      }
+      const act = computeBotAction(s);
+      if (!act) break;
+      const next = dispatchAction(s, act);
+      expect(next).not.toBe(s);
+      s = next;
+      actions += 1;
+    }
+    expect(actions).toBeGreaterThan(25);
+    expect(s.turn).toBeGreaterThan(3);
   });
 });

@@ -126,12 +126,108 @@ function formatCardShort(card: SgsCard): string {
 }
 
 // ===== SGS Base Rule Helpers (Exported for UI & AI) =====
+export function hasGeneral(state: GameState, player: PlayerState, id: GeneralId): boolean {
+  if (!state.enableGenerals || id === 'none') return false;
+  return player.generalId === id || (Boolean(state.dualGenerals) && player.secondaryGeneralId === id);
+}
+
+export function computeGeneralHandLimit(state: GameState, player: PlayerState): number {
+  if (!state.enableGenerals) return 8;
+  const h1 = GENERALS[player.generalId]?.handLimit ?? 8;
+  if (state.dualGenerals && player.secondaryGeneralId && player.secondaryGeneralId !== 'none') {
+    const h2 = GENERALS[player.secondaryGeneralId]?.handLimit ?? 8;
+    return Math.max(h1, h2);
+  }
+  return h1;
+}
+
+function scoreBenchGeneralForTurn(state: GameState, p: PlayerState, gId: GeneralId, isMyTurn: boolean): number {
+  const hand = p.mainHand;
+  const redCount = hand.filter((c) => c.suit === 'heart' || c.suit === 'diamond').length;
+  const shaCount = hand.filter((c) => c.name === '杀' || c.name === '火杀' || c.name === '雷杀').length;
+  const shanCount = hand.filter((c) => c.name === '闪').length;
+  const trickCount = hand.filter((c) => c.category === 'trick').length;
+  const guicaiCount = hand.filter(isGuicaiCard).length;
+  const anyDelay = state.players.some((pl) => !pl.eliminated && pl.delayTricks.length > 0);
+  switch (gId) {
+    case 'zhangliao': return isMyTurn ? 96 : 35;
+    case 'zhugeliang': return isMyTurn ? 92 : (hand.length === 0 ? 120 : 50);
+    case 'huangyueying': return isMyTurn ? 60 + trickCount * 22 : 30;
+    case 'sunquan': return isMyTurn ? 68 + Math.min(30, hand.length * 4) : 45;
+    case 'zhangfei': return isMyTurn ? 55 + shaCount * 24 : 30;
+    case 'guanyu': return isMyTurn ? 52 + redCount * 16 : 42;
+    case 'zhaoyun': return (isMyTurn ? 58 : 78) + (shaCount + shanCount) * 8;
+    case 'liubei': return isMyTurn ? (p.fallenPieces.length > 0 && hand.length >= 2 ? 98 : 48) : 40;
+    case 'lumeng': return isMyTurn ? (hand.length > p.handLimit ? 86 : 42) : 35;
+    case 'simayi': return (!isMyTurn ? 90 : 58) + (anyDelay ? 25 : 0) + Math.min(18, guicaiCount * 4);
+    case 'caocao': return (!isMyTurn ? 92 : 55);
+    case 'guojia': return (!isMyTurn ? 88 : 52);
+    default: return 10;
+  }
+}
+
+function applyPendingGeneralSwaps(state: GameState, upcomingSeat: Seat): void {
+  if (!state.enableGenerals) return;
+  if (state.formationMode && state.enemyAutoSwap) {
+    for (const pl of state.players) {
+      if (pl.eliminated || pl.seat === 0) continue;
+      const bench = pl.generalBench;
+      if (!bench || bench.length < 2) continue;
+      if (pl.pendingGeneralId || pl.pendingSecondaryGeneralId) continue;
+      const isUpcoming = upcomingSeat === pl.seat;
+      const ranked = [...bench].sort(
+        (a, b) => scoreBenchGeneralForTurn(state, pl, b, isUpcoming) - scoreBenchGeneralForTurn(state, pl, a, isUpcoming)
+      );
+      if (ranked[0] && ranked[0] !== pl.generalId && !(state.dualGenerals && ranked[0] === pl.secondaryGeneralId)) {
+        pl.pendingGeneralId = ranked[0];
+      }
+      if (state.dualGenerals) {
+        const effP = pl.pendingGeneralId ?? pl.generalId;
+        const bestSec = ranked.find((id) => id !== effP);
+        if (bestSec && bestSec !== pl.secondaryGeneralId) {
+          pl.pendingSecondaryGeneralId = bestSec;
+        }
+      }
+    }
+  }
+  for (const pl of state.players) {
+    if (pl.eliminated) continue;
+    let changed = false;
+    if (pl.pendingGeneralId && pl.pendingGeneralId !== pl.generalId) {
+      pl.generalId = pl.pendingGeneralId;
+      pl.pendingGeneralId = null;
+      changed = true;
+      addLog(
+        state,
+        'general',
+        `👑 【排兵布阵生效】${SEAT_SHORT[pl.seat]}军主将切换为【${GENERALS[pl.generalId].name}】（${GENERALS[pl.generalId].skillNames.join('·')}）！`
+      );
+    } else if (pl.pendingGeneralId === pl.generalId) {
+      pl.pendingGeneralId = null;
+    }
+    if (state.dualGenerals && pl.pendingSecondaryGeneralId && pl.pendingSecondaryGeneralId !== pl.secondaryGeneralId) {
+      pl.secondaryGeneralId = pl.pendingSecondaryGeneralId;
+      pl.pendingSecondaryGeneralId = null;
+      changed = true;
+      addLog(
+        state,
+        'general',
+        `👑 【排兵布阵生效】${SEAT_SHORT[pl.seat]}军副将切换为【${GENERALS[pl.secondaryGeneralId].name}】（${GENERALS[pl.secondaryGeneralId].skillNames.join('·')}）！`
+      );
+    } else if (pl.pendingSecondaryGeneralId === pl.secondaryGeneralId) {
+      pl.pendingSecondaryGeneralId = null;
+    }
+    if (changed) {
+      pl.handLimit = computeGeneralHandLimit(state, pl);
+    }
+  }
+}
+
 export function isCardUsableAsSha(state: GameState, seat: Seat, card: SgsCard): boolean {
   if (card.category === 'uno' || card.category === 'joker' || card.category === 'poker') {
     // 关羽【武圣】对红心/方块扑克也生效（标准“红色牌”规则）
     if (
-      state.enableGenerals &&
-      state.players[seat].generalId === 'guanyu' &&
+      hasGeneral(state, state.players[seat], 'guanyu') &&
       (card.suit === 'heart' || card.suit === 'diamond')
     ) {
       return true;
@@ -140,9 +236,9 @@ export function isCardUsableAsSha(state: GameState, seat: Seat, card: SgsCard): 
   }
   if (card.name === '杀' || card.name === '火杀' || card.name === '雷杀') return true;
   if (!state.enableGenerals) return false;
-  const g = state.players[seat].generalId;
-  if (g === 'guanyu' && (card.suit === 'heart' || card.suit === 'diamond')) return true;
-  if (g === 'zhaoyun' && card.name === '闪') return true;
+  const pl = state.players[seat];
+  if (hasGeneral(state, pl, 'guanyu') && (card.suit === 'heart' || card.suit === 'diamond')) return true;
+  if (hasGeneral(state, pl, 'zhaoyun') && card.name === '闪') return true;
   return false;
 }
 
@@ -188,7 +284,7 @@ export function getEffectiveHandLimit(p: PlayerState): number {
 function findGuicaiSimayi(state: GameState): Seat | null {
   if (!state.enableGenerals) return null;
   const sm = state.players.find(
-    (pl) => !pl.eliminated && pl.generalId === 'simayi' && pl.mainHand.some(isGuicaiCard)
+    (pl) => !pl.eliminated && hasGeneral(state, pl, 'simayi') && pl.mainHand.some(isGuicaiCard)
   );
   return sm ? sm.seat : null;
 }
@@ -385,7 +481,7 @@ function triggerFangtianSweep(
   if (state.phase === 'ended' || state.pendingPrompt?.kind === 'FLAG_DYING_RESCUE') return;
   const other = state.players[primaryTargetSeat];
   if (!other || other.eliminated) return;
-  if (state.enableGenerals && other.generalId === 'zhugeliang' && other.mainHand.length === 0) return;
+  if (hasGeneral(state, other, 'zhugeliang') && other.mainHand.length === 0) return;
   if (other.equipment.armor?.name === '藤甲' && !element) {
     addLog(state, 'sgs', `🛡 ${SEAT_SHORT[other.seat]}军【藤甲】格挡【方天画戟】横扫！`);
     return;
@@ -452,7 +548,7 @@ export function getShaCardsInHand(state: GameState, seat: Seat): SgsCard[] {
 
 export function hasUnlimitedSha(state: GameState, seat: Seat): boolean {
   const p = state.players[seat];
-  return p.equipment.weapon?.name === '诸葛连弩' || (state.enableGenerals && p.generalId === 'zhangfei');
+  return p.equipment.weapon?.name === '诸葛连弩' || hasGeneral(state, p, 'zhangfei');
 }
 
 export function getAvailableShaCount(state: GameState, seat: Seat): number {
@@ -673,9 +769,9 @@ function handlePieceKilled(
   if (kind !== 'flag') {
     p.fallenPieces.push(kind);
 
-    // Optional general death skills (NO HP!)
+    // Optional general death skills (NO HP!) — independent blocks so dual generals stack cleanly!
     if (state.enableGenerals && !p.eliminated) {
-      if (p.generalId === 'caocao') {
+      if (hasGeneral(state, p, 'caocao')) {
         if (damageSource?.cards && damageSource.cards.length > 0) {
           const taken: SgsCard[] = [];
           for (const card of damageSource.cards) {
@@ -702,10 +798,12 @@ function handlePieceKilled(
             `👑 ${SEAT_SHORT[owner]}军·曹操【奸雄】受无牌之【杀】受损：到己方回合可额外出 1 张【杀】（当前蓄杀 ×${p.caocaoBonusSha}）！`
           );
         }
-      } else if (p.generalId === 'guojia') {
+      }
+      if (hasGeneral(state, p, 'guojia')) {
         drawMainCards(state, owner, 2);
         addLog(state, 'general', `👑 ${SEAT_SHORT[owner]}军·郭嘉【遗计】阵亡棋子摸 2 张主牌！`);
-      } else if (p.generalId === 'simayi' && killerSeat !== undefined && killerSeat !== owner) {
+      }
+      if (hasGeneral(state, p, 'simayi') && killerSeat !== undefined && killerSeat !== owner) {
         const src = state.players[killerSeat];
         if (src.mainHand.length > 0) {
           if (!p.isBot && !state.pendingPrompt && src.mainHand.length > 1) {
@@ -1204,7 +1302,7 @@ function startTurnDrawPhase(state: GameState, cur: Seat): void {
   const p = state.players[cur];
   if (!p.bingLiangActive) {
     // 张辽【突袭】: draw-phase prompt (in 2P max 1 enemy!)
-    if (state.enableGenerals && p.generalId === 'zhangliao') {
+    if (hasGeneral(state, p, 'zhangliao')) {
       const eligible = state.players
         .filter((x) => !x.eliminated && isEnemy(cur, x.seat) && x.mainHand.length > 0)
         .map((x) => x.seat);
@@ -1219,7 +1317,7 @@ function startTurnDrawPhase(state: GameState, cur: Seat): void {
         return;
       }
     }
-    const extra = state.enableGenerals && p.generalId === 'zhugeliang' ? 1 : 0;
+    const extra = hasGeneral(state, p, 'zhugeliang') ? 1 : 0;
     drawMainCards(state, cur, 4 + extra);
     if (extra > 0) {
       addLog(state, 'general', `👑 诸葛亮【观星】额外多摸 1 张（共摸 ${4 + extra} 张主牌）`);
@@ -1385,6 +1483,9 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
     break;
   }
 
+  // Apply queued 排兵布阵 general swaps BEFORE the upcoming turn begins!
+  applyPendingGeneralSwaps(state, cur);
+
   state.currentSeat = cur;
   state.turnPhase = 'action';
   state.turn += 1;
@@ -1408,6 +1509,7 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
   }
   p.extraChessBonus = 0;
   p.usedSkillThisTurn = false;
+  p.usedSkillsThisTurn = [];
   p.usedKillThisTurn = false;
   p.wineActive = false;
   p.leBuSiShuActive = false;
@@ -1461,7 +1563,10 @@ export function createInitialState(config: GameConfig): GameState {
     turnDirection: 1,
     skipSeats: [],
     multiplier: 1,
-    enableGenerals: config.enableGenerals,
+    enableGenerals: config.enableGenerals || Boolean(config.formationMode),
+    formationMode: Boolean(config.formationMode),
+    dualGenerals: Boolean(config.dualGenerals),
+    enemyAutoSwap: Boolean(config.enemyAutoSwap),
     board: createInitialBoard(config.southFormation, seed),
     players: [0, 1].map((seat) => {
       const s = seat as Seat;
@@ -1469,11 +1574,16 @@ export function createInitialState(config: GameConfig): GameState {
         seat: s,
         team: getTeam(s),
         name: config.seatNames?.[s] ?? SEAT_NAMES[s],
-        isBot: config.seatBots ? config.seatBots[s] : s !== 0,
+        isBot: config.seatBots ? config.seatBots[s] : (config.formationMode ? true : s !== 0),
         isManaged: false,
         eliminated: false,
         flagRevealed: false,
         generalId: 'none' as GeneralId,
+        secondaryGeneralId: 'none' as GeneralId,
+        generalBench: undefined,
+        pendingGeneralId: null,
+        pendingSecondaryGeneralId: null,
+        usedSkillsThisTurn: [],
         handLimit: 8,
         fallenPieces: [],
         chained: false,
@@ -1552,21 +1662,61 @@ export function createInitialState(config: GameConfig): GameState {
     }
   }
 
-  if (config.enableGenerals) {
+  if (state.enableGenerals) {
     const pool = [...PLAYABLE_GENERAL_IDS];
     shuffleInPlace(pool, state);
-    const s0Override = config.seatGenerals?.[0];
-    const s1Override = config.seatGenerals?.[1];
-    const seat0Gen: GeneralId = s0Override && s0Override !== 'none'
-      ? s0Override
-      : config.playerGeneral === 'none' ? pool[0] : config.playerGeneral;
-    state.players[0].generalId = seat0Gen;
-    const rest = pool.filter((g) => g !== seat0Gen);
-    state.players[1].generalId = s1Override && s1Override !== 'none' && s1Override !== seat0Gen
-      ? s1Override
-      : rest[0];
-    for (const p of state.players) {
-      p.handLimit = GENERALS[p.generalId].handLimit;
+    if (state.formationMode) {
+      for (const s of [0, 1] as Seat[]) {
+        if (config.seatBenches?.[s]) {
+          state.players[s].generalBench = [...config.seatBenches[s]!];
+        } else if (config.benchMode === 'split6') {
+          state.players[s].generalBench = s === 0 ? pool.slice(0, 6) : pool.slice(6, 12);
+        } else {
+          state.players[s].generalBench = [...PLAYABLE_GENERAL_IDS];
+        }
+      }
+      for (const s of [0, 1] as Seat[]) {
+        const pl = state.players[s];
+        const bench = pl.generalBench ?? [...PLAYABLE_GENERAL_IDS];
+        const pref = s === 0
+          ? (config.seatGenerals?.[0] && config.seatGenerals[0] !== 'none' ? config.seatGenerals[0] : config.playerGeneral)
+          : config.seatGenerals?.[1];
+        pl.generalId = pref && pref !== 'none' && bench.includes(pref) ? pref : bench[0];
+        if (state.dualGenerals) {
+          const prefSec = config.seatSecondaryGenerals?.[s];
+          pl.secondaryGeneralId =
+            prefSec && prefSec !== 'none' && prefSec !== pl.generalId && bench.includes(prefSec)
+              ? prefSec
+              : (bench.find((id) => id !== pl.generalId) ?? 'none');
+        }
+        pl.handLimit = computeGeneralHandLimit(state, pl);
+      }
+    } else {
+      const s0Override = config.seatGenerals?.[0];
+      const s1Override = config.seatGenerals?.[1];
+      const seat0Gen: GeneralId = s0Override && s0Override !== 'none'
+        ? s0Override
+        : config.playerGeneral === 'none' ? pool[0] : config.playerGeneral;
+      state.players[0].generalId = seat0Gen;
+      const rest = pool.filter((g) => g !== seat0Gen);
+      state.players[1].generalId = s1Override && s1Override !== 'none' && s1Override !== seat0Gen
+        ? s1Override
+        : rest[0];
+      if (state.dualGenerals) {
+        const secPool0 = pool.filter((g) => g !== state.players[0].generalId);
+        state.players[0].secondaryGeneralId =
+          config.seatSecondaryGenerals?.[0] && config.seatSecondaryGenerals[0] !== 'none'
+            ? config.seatSecondaryGenerals[0]
+            : secPool0[0];
+        const secPool1 = pool.filter((g) => g !== state.players[1].generalId && g !== state.players[0].secondaryGeneralId);
+        state.players[1].secondaryGeneralId =
+          config.seatSecondaryGenerals?.[1] && config.seatSecondaryGenerals[1] !== 'none'
+            ? config.seatSecondaryGenerals[1]
+            : (secPool1[0] ?? 'none');
+      }
+      for (const p of state.players) {
+        p.handLimit = computeGeneralHandLimit(state, p);
+      }
     }
   }
 
@@ -1614,6 +1764,13 @@ export function createInitialState(config: GameConfig): GameState {
   state.openingDice = { dicePairs, rolls, winnerSeat };
 
   addLog(state, 'system', '五合一终极牌桌（双人对战版）开局！军争(160)+斗地主扑克(108)+标准UNO(108)=376张混洗主牌（初始8张、每回合摸4张），无血量纯棋战！');
+  if (state.formationMode) {
+    addLog(
+      state,
+      'general',
+      `♟️ 排兵布阵模式开局（${state.dualGenerals ? '双将测试' : '单将轮换'} · ${config.benchMode === 'split6' ? '随机各6将' : '全12将自由池'}）：双方全程由满级 AI 自动操作，玩家随时可预约更换武将，下回合开始前生效！`
+    );
+  }
   if (!config.deferFirstTurn) {
     state.openingDiceSession = null;
     addLog(
@@ -2420,7 +2577,7 @@ function executeChessCombat(
 // ===== Main Reducer: dispatchAction =====
 export function dispatchAction(prevState: GameState, action: GameAction): GameState {
   if (prevState.phase === 'ended') return prevState;
-  if (prevState.pausedBy && action.type !== 'TOGGLE_PAUSE' && action.type !== 'TOGGLE_SEAT_BOT') {
+  if (prevState.pausedBy && action.type !== 'TOGGLE_PAUSE' && action.type !== 'TOGGLE_SEAT_BOT' && action.type !== 'QUEUE_GENERAL_SWAP') {
     return prevState;
   }
   const state = cloneState(prevState);
@@ -2748,7 +2905,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const target = state.players[targetSeat];
 
       // Check 诸葛亮【空城】 -> retreat to previous square!
-      if (state.enableGenerals && target.generalId === 'zhugeliang' && target.mainHand.length === 0) {
+      if (hasGeneral(state, target, 'zhugeliang') && target.mainHand.length === 0) {
         retreatAttacker(state, action.fromId, retreatId);
         addLog(state, 'general', `👑 诸葛亮【空城】免疫进攻，${SEAT_SHORT[action.seat]}军无法吃子并退回前一格！`);
         checkZeroCardUnoBurst(state, action.seat);
@@ -2793,7 +2950,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       // 张飞【咆哮】: first 杀 per turn unblockable!
-      if (state.enableGenerals && p.generalId === 'zhangfei' && !state.turnFlags.usedZhangFeiUnblock) {
+      if (hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) {
         state.turnFlags.usedZhangFeiUnblock = true;
         addLog(state, 'general', `👑 张飞【咆哮】首张【杀】不可被【闪】响应！`);
         emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}咆哮${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
@@ -2872,7 +3029,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       // If AI defender has no 闪, resolve immediately for snappy pace
-      const isZy = state.enableGenerals && target.generalId === 'zhaoyun';
+      const isZy = hasGeneral(state, target, 'zhaoyun');
       const hasShan =
         target.extraBasicBonus >= 1 ||
         target.mainHand.some(
@@ -3013,7 +3170,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       // 黄月英 集智
-      if (state.enableGenerals && p.generalId === 'huangyueying' && card.category === 'trick') {
+      if (hasGeneral(state, p, 'huangyueying') && card.category === 'trick') {
         drawMainCards(state, p.seat, 1);
         addLog(state, 'general', `👑 黄月英【集智】摸 1 张主牌`);
       }
@@ -3094,8 +3251,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         // Strict preconditions before consuming trick cards!
         if (card.name === '决斗') {
           if (
-            state.enableGenerals &&
-            state.players[targetSeat].generalId === 'zhugeliang' &&
+            hasGeneral(state, state.players[targetSeat], 'zhugeliang') &&
             state.players[targetSeat].mainHand.length === 0
           ) {
             return prevState; // 诸葛亮【空城】不可被决斗指定
@@ -3195,7 +3351,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       const prompt = state.pendingPrompt;
       if (!prompt || prompt.kind !== 'SGS_RESPONSE' || prompt.targetSeat !== action.seat) return prevState;
       const target = state.players[action.seat];
-      const isZhaoyun = state.enableGenerals && target.generalId === 'zhaoyun';
+      const isZhaoyun = hasGeneral(state, target, 'zhaoyun');
 
       let countered = false;
       let playedResponseCards: SgsCard[] | undefined;
@@ -3357,7 +3513,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           return state;
         }
         const defPlayer = state.players[defSeat];
-        const isZyDef = state.enableGenerals && defPlayer.generalId === 'zhaoyun';
+        const isZyDef = hasGeneral(state, defPlayer, 'zhaoyun');
         const defHasShan =
           defPlayer.extraBasicBonus >= 1 ||
           defPlayer.mainHand.some(
@@ -4586,9 +4742,11 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (state.pendingPrompt || !state.enableGenerals || state.turnPhase !== 'action') return prevState;
       if (action.seat !== state.currentSeat) return prevState;
       const p = state.players[action.seat];
-      if (p.leBuSiShuActive || p.usedSkillThisTurn) return prevState;
+      if (p.leBuSiShuActive) return prevState;
+      const usedSet = p.usedSkillsThisTurn ?? (p.usedSkillThisTurn ? [action.skill] : []);
+      if (usedSet.includes(action.skill)) return prevState;
 
-      if (action.skill === 'zhiheng' && p.generalId === 'sunquan' && action.cardIds && action.cardIds.length > 0) {
+      if (action.skill === 'zhiheng' && hasGeneral(state, p, 'sunquan') && action.cardIds && action.cardIds.length > 0) {
         let count = 0;
         for (const id of action.cardIds) {
           const c = removeCardFromHand(p, id);
@@ -4599,13 +4757,14 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         }
         if (count > 0) {
           p.usedSkillThisTurn = true;
+          p.usedSkillsThisTurn = [...usedSet, 'zhiheng'];
           drawMainCards(state, p.seat, count);
           addLog(state, 'general', `👑 孙权【制衡】弃 ${count} 张摸 ${count} 张主牌`);
         }
         return state;
       }
 
-      if (action.skill === 'rende' && p.generalId === 'liubei' && action.cardIds && action.cardIds.length > 0) {
+      if (action.skill === 'rende' && hasGeneral(state, p, 'liubei') && action.cardIds && action.cardIds.length > 0) {
         const pick = action.cardIds.slice(0, 2);
         let given = 0;
         for (const id of pick) {
@@ -4617,6 +4776,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         }
         if (given > 0) {
           p.usedSkillThisTurn = true;
+          p.usedSkillsThisTurn = [...usedSet, 'rende'];
           if (given >= 2) {
             drawMainCards(state, p.seat, 1);
             if (getRevivablePieceKinds(state, p.seat).length > 0) {
@@ -4651,8 +4811,54 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         dup.handLimit = GENERALS[spare].handLimit;
       }
       p.generalId = action.generalId;
-      p.handLimit = def.handLimit;
+      p.handLimit = computeGeneralHandLimit(state, p);
       addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军选定主将：【${def.name}】（手牌上限 ${def.handLimit}）！`);
+      return state;
+    }
+
+    // ----- 12a-2. Queue General Swap (排兵布阵模式 — takes effect BEFORE next turn!) -----
+    case 'QUEUE_GENERAL_SWAP': {
+      if (!state.enableGenerals) return prevState;
+      const p = state.players[action.seat];
+      const def = GENERALS[action.generalId];
+      if (!p || !def || action.generalId === 'none') return prevState;
+      if (p.generalBench && !p.generalBench.includes(action.generalId)) return prevState;
+      if (action.slot === 'secondary' && !state.dualGenerals) return prevState;
+
+      if (state.dualGenerals) {
+        const effPrimary = p.pendingGeneralId ?? p.generalId;
+        const effSecondary = p.pendingSecondaryGeneralId ?? p.secondaryGeneralId ?? 'none';
+        if (action.slot === 'primary') {
+          if (action.generalId === effSecondary) {
+            p.pendingSecondaryGeneralId = effPrimary === p.secondaryGeneralId ? null : effPrimary;
+          }
+          p.pendingGeneralId = action.generalId === p.generalId ? null : action.generalId;
+        } else {
+          if (action.generalId === effPrimary) {
+            p.pendingGeneralId = effSecondary === p.generalId ? null : effSecondary;
+          }
+          p.pendingSecondaryGeneralId = action.generalId === p.secondaryGeneralId ? null : action.generalId;
+        }
+        const labelSlot = action.slot === 'primary' ? '主将' : '副将';
+        const isCancel =
+          action.slot === 'primary' ? !p.pendingGeneralId : !p.pendingSecondaryGeneralId;
+        addLog(
+          state,
+          'general',
+          isCancel
+            ? `↩ ${SEAT_SHORT[action.seat]}军取消了${labelSlot}更换预约`
+            : `📋 ${SEAT_SHORT[action.seat]}军预约下回合${labelSlot}切换为【${def.name}】（下回合开始前生效）`
+        );
+      } else {
+        p.pendingGeneralId = action.generalId === p.generalId ? null : action.generalId;
+        addLog(
+          state,
+          'general',
+          p.pendingGeneralId
+            ? `📋 ${SEAT_SHORT[action.seat]}军预约下回合切换为【${def.name}】（下回合开始前生效）`
+            : `↩ ${SEAT_SHORT[action.seat]}军取消了武将更换预约`
+        );
+      }
       return state;
     }
 
@@ -4677,7 +4883,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       // Discard phase according to effective hand limit (general max-HP + UNO stacks!)
-      const isLumengKeji = state.enableGenerals && p.generalId === 'lumeng' && !p.usedKillThisTurn;
+      const isLumengKeji = hasGeneral(state, p, 'lumeng') && !p.usedKillThisTurn;
       const handLimit = getEffectiveHandLimit(p);
       if (isLumengKeji) {
         addLog(state, 'general', `👑 吕蒙【克己】跳过弃牌阶段（仍须进入回合结束阶段打 1 张麻将！）`);
@@ -4781,7 +4987,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             emitEffect(state, 'shan', defSeat, atkSeat, `☯ ${SEAT_SHORT[defSeat]}军八卦闪避借刀`, bc.jiedaoDefenderNodeId, bc.jiedaoAttackerNodeId);
             return state;
           }
-          const isZyDef = state.enableGenerals && defPlayer.generalId === 'zhaoyun';
+          const isZyDef = hasGeneral(state, defPlayer, 'zhaoyun');
           const defHasShan =
             defPlayer.extraBasicBonus >= 1 ||
             defPlayer.mainHand.some((c) => c.name === '闪' || (isZyDef && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')));
@@ -4913,7 +5119,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
       syncUnoCalledFlag(p);
 
-      const drawCount = Math.max(0, 4 - stolenCount);
+      const gxExtra = hasGeneral(state, p, 'zhugeliang') ? 1 : 0;
+      const drawCount = Math.max(0, 4 + gxExtra - stolenCount);
       if (drawCount > 0) drawMainCards(state, action.seat, drawCount);
       if (stolenCount > 0) {
         addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·张辽【突袭】抽取 ${stolenCount} 张主牌，并摸 ${drawCount} 张主牌！`);

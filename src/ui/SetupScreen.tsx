@@ -49,6 +49,17 @@ interface Props {
     req:
       | { mode: 'solo' }
       | {
+          mode: 'formation_solo';
+          opts: {
+            dualGenerals: boolean;
+            benchMode: 'all12' | 'split6';
+            enemyAutoSwap: boolean;
+            formation: Record<string, PieceKind>;
+            initialPrimary: GeneralId;
+            initialSecondary: GeneralId;
+          };
+        }
+      | {
           mode: 'create';
           opts: {
             nickname: string;
@@ -56,6 +67,9 @@ interface Props {
             isPublic: boolean;
             preset: '1h1ai' | '2h';
             enableGenerals: boolean;
+            formationMode?: boolean;
+            dualGenerals?: boolean;
+            benchMode?: 'all12' | 'split6';
           };
         }
       | { mode: 'join'; roomCode: string; nickname: string }
@@ -137,9 +151,13 @@ export const SetupScreen: React.FC<Props> = ({
   desktopNotify = false,
   onToggleDesktopNotify,
 }) => {
-  const [modeTab, setModeTab] = useState<'solo' | 'lobby'>(initialRoomCode ? 'lobby' : 'lobby');
+  const [modeTab, setModeTab] = useState<'solo' | 'lobby' | 'formation'>(initialRoomCode ? 'lobby' : 'lobby');
   const [enableGenerals, setEnableGenerals] = useState(true);
   const [playerGeneral, setPlayerGeneral] = useState<GeneralId>('zhangfei');
+  const [secondaryGeneral, setSecondaryGeneral] = useState<GeneralId>('caocao');
+  const [fmDualGenerals, setFmDualGenerals] = useState(true);
+  const [fmBenchMode, setFmBenchMode] = useState<'all12' | 'split6'>('all12');
+  const [fmEnemyAutoSwap, setFmEnemyAutoSwap] = useState(true);
   const [seedCounter, setSeedCounter] = useState(1);
   const [formation, setFormation] = useState<Record<string, PieceKind>>(() =>
     generatePresetFormation(0, 'balanced', 2026)
@@ -508,6 +526,12 @@ export const SetupScreen: React.FC<Props> = ({
               ⚡ 单人 1v1（1人 vs 1AI）
             </button>
             <button
+              className={`mode-tab ${modeTab === 'formation' ? 'active' : ''}`}
+              onClick={() => setModeTab('formation')}
+            >
+              ♟️ 排兵布阵（全自动武将）
+            </button>
+            <button
               className={`mode-tab ${modeTab === 'solo' ? 'active' : ''}`}
               onClick={() => setModeTab('solo')}
             >
@@ -515,6 +539,159 @@ export const SetupScreen: React.FC<Props> = ({
             </button>
           </div>
         </div>
+
+        {/* ===== TAB: 排兵布阵（挂机换将 & 双将测试） ===== */}
+        {modeTab === 'formation' && (
+          <div className="formation-setup-card">
+            <div className="setup-grid">
+              {renderFormationEditor()}
+              <div className="setup-panel">
+                <div className="panel-title-row">
+                  <h3>♟️ 排兵布阵规则配置</h3>
+                  <span className="valid-pill ok">满级 AI 全自动托管</span>
+                </div>
+                <p className="panel-desc" style={{ margin: '2px 0 8px', fontSize: 12, color: 'var(--muted)' }}>
+                  开局后双方全部棋战/出牌/麻将/结束回合均由 <strong>最智能 AI</strong> 自动执行，AI 出牌节奏放慢便于观战与测试武将技能。你只需随时点击更换武将，<strong>下一回合开始前生效</strong>！
+                </p>
+                <div className="preset-row" style={{ marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${fmDualGenerals ? 'btn-gold' : ''}`}
+                    onClick={() => setFmDualGenerals(true)}
+                  >
+                    👑⚔ 双将模式（主将 + 副将叠加）
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${!fmDualGenerals ? 'btn-gold' : ''}`}
+                    onClick={() => setFmDualGenerals(false)}
+                  >
+                    👑 单将模式（每回合轮换）
+                  </button>
+                </div>
+                <div className="preset-row" style={{ marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${fmBenchMode === 'all12' ? 'btn-primary' : ''}`}
+                    onClick={() => setFmBenchMode('all12')}
+                  >
+                    全 12 武将自由池（测试首选）
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${fmBenchMode === 'split6' ? 'btn-primary' : ''}`}
+                    onClick={() => setFmBenchMode('split6')}
+                  >
+                    双方随机各分 6 将
+                  </button>
+                </div>
+                <label className="switch-label" style={{ marginBottom: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={fmEnemyAutoSwap}
+                    onChange={(e) => setFmEnemyAutoSwap(e.target.checked)}
+                  />
+                  <span>允许敌方 AI 根据局势自动轮换武将（单人模式也可随时手动指定敌方武将测试）</span>
+                </label>
+
+                <div className="panel-title-row" style={{ marginTop: 4 }}>
+                  <h3>初始主将：{GENERALS[playerGeneral].name}</h3>
+                  {fmDualGenerals && (
+                    <span className="dq-tag">初始副将：{GENERALS[secondaryGeneral].name}</span>
+                  )}
+                </div>
+                <div className="general-grid compact-gen-grid">
+                  {PLAYABLE_GENERAL_IDS.map((gid) => {
+                    const g = GENERALS[gid];
+                    const isP = playerGeneral === gid;
+                    const isS = fmDualGenerals && secondaryGeneral === gid;
+                    return (
+                      <button
+                        key={`fm_${gid}`}
+                        type="button"
+                        className={`general-card ${isP ? 'active' : ''} ${isS ? 'is-sec-selected' : ''}`}
+                        onClick={() => {
+                          if (!fmDualGenerals) {
+                            setPlayerGeneral(gid);
+                          } else if (isP) {
+                            return;
+                          } else if (isS) {
+                            setSecondaryGeneral(playerGeneral);
+                            setPlayerGeneral(gid);
+                          } else {
+                            setSecondaryGeneral(playerGeneral);
+                            setPlayerGeneral(gid);
+                          }
+                        }}
+                      >
+                        <div className="gc-head">
+                          <GeneralPortrait generalId={gid} size="sm" />
+                          <div>
+                            <div className="gc-name">
+                              {g.name}
+                              {isP && <span className="bc-flag primary" style={{ marginLeft: 4 }}>主</span>}
+                              {isS && <span className="bc-flag secondary" style={{ marginLeft: 4 }}>副</span>}
+                            </div>
+                            <div className="gc-sub">{g.skillNames.join(' · ')}</div>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <div className="setup-footer">
+              <div className="quick-rules">
+                <span>• 支持实时过滤战报「👑 仅技能」，精准核验武将技能触发与双将联动</span>
+                <span>• 支持单人挂机测试（含敌方指定武将工具），也可建房联机 1v1 排兵布阵</span>
+              </div>
+              <div className="preset-row">
+                <button
+                  className="btn btn-gold btn-lg"
+                  disabled={!validation.valid}
+                  onClick={() =>
+                    onLaunch2P({
+                      mode: 'formation_solo',
+                      opts: {
+                        dualGenerals: fmDualGenerals,
+                        benchMode: fmBenchMode,
+                        enemyAutoSwap: fmEnemyAutoSwap,
+                        formation,
+                        initialPrimary: playerGeneral,
+                        initialSecondary: secondaryGeneral === playerGeneral
+                          ? (PLAYABLE_GENERAL_IDS.find((id) => id !== playerGeneral) ?? 'caocao')
+                          : secondaryGeneral,
+                      },
+                    })
+                  }
+                >
+                  ▶ 开始单人排兵布阵
+                </button>
+                <button
+                  className="btn btn-primary btn-lg"
+                  onClick={() =>
+                    onLaunch2P({
+                      mode: 'create',
+                      opts: {
+                        nickname: nickname.trim() || '房主',
+                        roomName: `排兵布阵·${fmDualGenerals ? '双将' : '单将'}测试房`,
+                        isPublic,
+                        preset: '2h',
+                        enableGenerals: true,
+                        formationMode: true,
+                        dualGenerals: fmDualGenerals,
+                        benchMode: fmBenchMode,
+                      },
+                    })
+                  }
+                >
+                  🌐 建房联机 1v1 排兵布阵
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ===== TAB 1: SOLO 2v2 ===== */}
         {modeTab === 'solo' && (

@@ -1653,6 +1653,18 @@ export const ActionCockpit: React.FC<Props> = ({
       {/* 国风主将框 + 独立装备区(4格) + 独立判定区 */}
       <div className="hero-zone-bar">
         {(() => {
+          const secGen = state.dualGenerals && me.secondaryGeneralId && me.secondaryGeneralId !== 'none'
+            ? GENERALS[me.secondaryGeneralId]
+            : null;
+          const displayGenName = state.enableGenerals
+            ? (secGen ? `${genDef.name} + ${secGen.name}` : genDef.name)
+            : `${SEAT_SHORT[mySeat]}军主帅`;
+          const displaySkills = secGen
+            ? `${genDef.skillNames.join('·')} / ${secGen.skillNames.join('·')}`
+            : genDef.skillNames.join(' · ');
+          const displaySummary = secGen
+            ? `【主】${genDef.name}：${genDef.summary}\n【副】${secGen.name}：${secGen.summary}`
+            : genDef.summary;
           const selfEligible = Boolean(playerTargetSession?.eligibleSeats.includes(mySeat));
           const selfIdx = playerTargetSession ? playerTargetSession.selectedSeats.indexOf(mySeat) : -1;
           const selfPicked = selfIdx !== -1;
@@ -1664,9 +1676,9 @@ export const ActionCockpit: React.FC<Props> = ({
                   : onInspect
                     ? () =>
                         onInspect({
-                          title: `${state.enableGenerals ? genDef.name : `${SEAT_SHORT[mySeat]}军主帅`} · [${genDef.kingdom}]`,
-                          subtitle: `手牌上限 ${effHandLimit}（基础${me.handLimit}${me.unoStack > 0 ? `+UNO叠层${me.unoStack}` : ''}） · ${genDef.skillNames.join(' · ')}`,
-                          description: genDef.summary,
+                          title: `${displayGenName} · [${genDef.kingdom}${secGen && secGen.kingdom !== genDef.kingdom ? `/${secGen.kingdom}` : ''}]`,
+                          subtitle: `手牌上限 ${effHandLimit}（基础${me.handLimit}${me.unoStack > 0 ? `+UNO叠层${me.unoStack}` : ''}） · ${displaySkills}`,
+                          description: displaySummary,
                         })
                     : undefined
               }
@@ -1679,25 +1691,28 @@ export const ActionCockpit: React.FC<Props> = ({
                     : '🎯 点击选自己'}
                 </div>
               )}
-              <GeneralPortrait generalId={me.generalId} size="md" officeMode={officeMode} />
+              <div className={secGen ? 'dual-portrait-stack' : ''}>
+                <GeneralPortrait generalId={me.generalId} size="md" officeMode={officeMode} />
+                {secGen && <GeneralPortrait generalId={me.secondaryGeneralId!} size="sm" officeMode={officeMode} />}
+              </div>
           <div className="hero-meta">
             <div className="hero-title-row">
-              <strong>{state.enableGenerals ? genDef.name : `${SEAT_SHORT[mySeat]}军主帅`}</strong>
+              <strong>{displayGenName}</strong>
               <span className={`kingdom k-${genDef.kingdom}`}>{genDef.kingdom}</span>
             </div>
             <div className="hero-sub">
               <span>棋:{myPieceCount} · 亡:{me.fallenPieces.length}</span>
               <span>上限:{effHandLimit}</span>
             </div>
-            <div className="hero-skill-tags">{genDef.skillNames.join(' · ')}</div>
+            <div className="hero-skill-tags">{displaySkills}</div>
           </div>
           <div className="hover-tip-card tip-above">
             <div className="ht-title">
-              {genDef.name} · [{genDef.kingdom}] · 手牌上限 {effHandLimit}
+              {displayGenName} · 手牌上限 {effHandLimit}
               {me.unoStack > 0 ? `（含UNO叠层+${me.unoStack}）` : ''}
             </div>
-            <div className="ht-skill">{genDef.skillNames.join(' · ')}</div>
-            <div className="ht-desc">{genDef.summary}</div>
+            <div className="ht-skill">{displaySkills}</div>
+            <div className="ht-desc">{displaySummary}</div>
           </div>
         </div>
         );
