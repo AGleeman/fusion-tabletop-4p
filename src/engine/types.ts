@@ -667,6 +667,8 @@ export type EffectKind =
   | 'fire_sha'
   | 'thunder_sha'
   | 'duel'
+  | 'pindian'
+  | 'card_clash'
   | 'shan'
   | 'peach'
   | 'wine'
@@ -677,6 +679,15 @@ export type EffectKind =
   | 'mj_gang'
   | 'mj_hu';
 
+export interface EffectCardMini {
+  seatLabel: string;
+  suit: string;
+  rank: string;
+  name: string;
+  isRed: boolean;
+  winner?: boolean;
+}
+
 export interface CombatEffectEvent {
   id: number;
   kind: EffectKind;
@@ -685,6 +696,9 @@ export interface CombatEffectEvent {
   label: string;
   fromNodeId?: string;
   toNodeId?: string;
+  cards?: EffectCardMini[];
+  subTitle?: string;
+  outcomeText?: string;
   timestamp: number;
 }
 

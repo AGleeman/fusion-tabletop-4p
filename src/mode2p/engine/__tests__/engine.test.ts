@@ -1803,4 +1803,43 @@ describe('Batch 1 Generals (2P Parity — 85将)', () => {
     expect(s.players[0].autoSwapGenerals).toBe(true);
     expect(s.logs.some((l) => l.text.includes('AI 自动托管'))).toBe(true);
   });
+
+  it('emits pindian and card_clash VFX payloads and supports normal-mode AI takeover (2P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'xunyu',
+      seatGenerals: { 0: 'xunyu', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 8401),
+      firstSeat: 0,
+      seed: 8401,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    const cHi = makeCard('v2_hi', '杀', 'spade', 12);
+    const cLo = makeCard('v2_lo', '闪', 'diamond', 3);
+    s.players[0].mainHand = [cHi];
+    s.players[1].mainHand = [cLo];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'quhu', targetSeat: 1 });
+    s = dispatchAction(s, { type: 'RESPOND_PINDIAN', seat: 0, cardId: cHi.id });
+    s = dispatchAction(s, { type: 'RESPOND_PINDIAN', seat: 1, cardId: cLo.id });
+    expect(s.lastEffect?.kind).toBe('pindian');
+    expect(s.lastEffect?.cards?.length).toBe(2);
+    expect(s.lastEffect?.cards?.[0].winner).toBe(true);
+    expect(s.lastEffect?.cards?.[1].winner).toBe(false);
+
+    // 五谷丰登 PICK_WUGU_CARD card_clash VFX payload
+    const wCard = makeCard('wg2_vfx', '桃', 'heart', 4);
+    s.pendingPrompt = { kind: 'WUGU_PICK', sourceSeat: 0, queue: [0, 1], cards: [wCard], takenLog: [] };
+    s = dispatchAction(s, { type: 'PICK_WUGU_CARD', seat: 0, cardId: wCard.id });
+    expect(s.lastEffect?.kind).toBe('card_clash');
+    expect(s.lastEffect?.cards?.[0].name).toBe('桃');
+
+    // Normal-mode AI托管 drives seat 0
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 0, isBot: true });
+    expect(s.players[0].isBot).toBe(true);
+    expect(s.players[0].isManaged).toBe(true);
+    expect(computeBotAction(s)).not.toBeNull();
+  });
 });

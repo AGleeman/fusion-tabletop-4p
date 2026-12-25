@@ -287,6 +287,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     copied?: boolean;
   } | null>(null);
   const [draftTimeLeft, setDraftTimeLeft] = useState<number>(GENERAL_PICK_SECONDS);
+  const [showTopMore, setShowTopMore] = useState(false);
   const loadedSaveStateRef = useRef<GameState | null>(null);
   const loadedSaveMetaRef = useRef<RoomLobbyState['savedMatch'] | undefined>(undefined);
 
@@ -304,6 +305,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const bannerTimerRef = useRef<number | null>(null);
   const autoBotOnAwayRef = useRef(autoBotOnAway);
   const formationAwayAutoRef = useRef(false);
+  const normalAwayAutoRef = useRef(false);
   const syncedAutoBotKeyRef = useRef<string | null>(null);
   const pendingRecapRoomRef = useRef<string | null>(null);
   const lastTurnPushKeyRef = useRef<string>('');
@@ -1100,18 +1102,45 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     }
   }, [handleDispatch]);
 
-  // 排兵布阵模式离席（切后台/锁屏/关闭页面）自动开启 AI 托管与 AI 自动选将（单机与联机均生效）
+  // 排兵布阵模式默认离席自动开启 AI 托管与 AI 自动选将；普通模式按「离席自动托管」开关自动开启 AI 托管（单机与联机均生效）
   useEffect(() => {
-    const triggerFormationAwayAuto = () => {
+    const triggerAwayAuto = () => {
       const cur = gameStateRef.current;
-      if (!cur || !cur.formationMode || cur.phase !== 'playing') return;
+      if (!cur || cur.phase !== 'playing') return;
       const seat = mySeatRef.current;
       const me = cur.players[seat];
       if (!me || me.eliminated) return;
-      let changed = false;
-      if (!me.isBot) {
+
+      if (cur.formationMode) {
+        let changed = false;
+        if (!me.isBot) {
+          const code = lobbyRef.current?.roomCode;
+          if (code && cur.turn > 0) {
+            const lastLogId = cur.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+            saveAwayBaseline({
+              roomCode: code,
+              mySeat: seat,
+              turn: cur.turn,
+              lastLogId,
+              wasAutoBot: true,
+              pieceCountsBySeat: captureBoardPieceCounts(cur.board),
+              savedAt: Date.now(),
+            });
+          }
+          handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
+          setSelectedPieceNodeId(null);
+          setBoardTargetSession(null);
+          setPlayerTargetSession(null);
+          changed = true;
+        }
+        if (!me.autoSwapGenerals) {
+          handleDispatch({ type: 'TOGGLE_AUTO_SWAP_GENERALS', seat, enabled: true });
+          changed = true;
+        }
+        if (changed) formationAwayAutoRef.current = true;
+      } else if (autoBotOnAwayRef.current && cur.turn > 0 && !me.isBot) {
         const code = lobbyRef.current?.roomCode;
-        if (code && cur.turn > 0) {
+        if (code) {
           const lastLogId = cur.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
           saveAwayBaseline({
             roomCode: code,
@@ -1127,30 +1156,29 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         setSelectedPieceNodeId(null);
         setBoardTargetSession(null);
         setPlayerTargetSession(null);
-        changed = true;
-      }
-      if (!me.autoSwapGenerals) {
-        handleDispatch({ type: 'TOGGLE_AUTO_SWAP_GENERALS', seat, enabled: true });
-        changed = true;
-      }
-      if (changed) {
-        formationAwayAutoRef.current = true;
+        normalAwayAutoRef.current = true;
       }
     };
 
     const onVisChange = () => {
       if (document.hidden) {
-        triggerFormationAwayAuto();
+        triggerAwayAuto();
       } else if (formationAwayAutoRef.current) {
         formationAwayAutoRef.current = false;
         flashReconnectBanner(
           '🤖 检测到离席，排兵布阵已自动开启 AI 托管与自动选将；随时可点「✋ 手动接管」恢复手操',
           4500
         );
+      } else if (normalAwayAutoRef.current) {
+        normalAwayAutoRef.current = false;
+        flashReconnectBanner(
+          '🤖 离席期间已开启 AI 托管，可随时点击「✋ 取消托管」恢复手操',
+          4500
+        );
       }
     };
     const onPageHide = () => {
-      triggerFormationAwayAuto();
+      triggerAwayAuto();
     };
 
     document.addEventListener('visibilitychange', onVisChange);
@@ -1474,7 +1502,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
   const handleNodeClick = (nodeId: string) => {
     if (!gameState) return;
-    if (gameState.formationMode && gameState.players[mySeat].isBot) return;
+    if (gameState.players[mySeat].isBot) return;
     if (boardTargetSession) {
       if (!targetHighlightIds.has(nodeId)) return;
       const piece = gameState.board[nodeId];
@@ -1724,49 +1752,13 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             </div>
             <div className="top-controls">
               <button className="btn btn-sm mobile-log-toggle" onClick={() => setMobileLogOpen((v) => !v)}>📜 战报</button>
-              <button
-                className={`btn btn-sm ${officeMode ? 'btn-primary' : ''}`}
-                onClick={onToggleOfficeMode}
-                title="Alt+M 仅切换音效静音，不改变画面颜色"
-              >
-                {officeMode ? '🔇 已静音' : '🔊 音效开'}
-              </button>
-              <button
-                className={`btn btn-sm ${pushEnabled || desktopNotify ? 'btn-primary' : ''}`}
-                onClick={() => setShowPushModal(true)}
-                title="设置匿名锁屏推送（iPhone 添加到桌面指南）与后台提醒"
-              >
-                {pushEnabled ? '🔔 锁屏推送开' : '🔔 锁屏提醒'}
-              </button>
-              <button
-                className="btn btn-sm"
-                onClick={() => setBossKeyActive(true)}
-                title="F2 或 Alt+B 一键切换最高人民法院公报并暂停 AI"
-              >
-                ⚖️ 老板键
-              </button>
-              {gameState.phase === 'playing' && (
-                <button
-                  className={`btn btn-sm ${gameState.pausedBy ? 'btn-gold' : ''}`}
-                  onClick={() =>
-                    handleDispatch({
-                      type: 'TOGGLE_PAUSE',
-                      seat: mySeat,
-                      paused: !gameState.pausedBy,
-                    })
-                  }
-                  title="暂停后画面变暗并冻结 AI 与倒计时，双方均可暂停与解除暂停"
-                >
-                  {gameState.pausedBy ? '▶ 解除暂停' : '⏸ 暂停'}
-                </button>
-              )}
               {gameState.turn > 0 && gameState.phase === 'playing' && !gameState.formationMode && (
                 <button
-                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : ''}`}
+                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : 'btn-gold'}`}
                   onClick={handleToggleSelfBot}
-                  title="仅托管你自己的角色，对手会看到「🤖 正在托管中」，取消后自动弹出托管战报"
+                  title="开启后由 AI 接管你的角色（联机时对手可见「正在托管中」），随时可取消恢复手操"
                 >
-                  {gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '✋ 取消托管' : '🤖 托管自己'}
+                  {gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '✋ 取消托管' : '🤖 AI托管'}
                 </button>
               )}
               {gameState.phase === 'playing' && gameState.formationMode && (
@@ -1782,62 +1774,115 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   {gameState.players[mySeat].isBot ? '✋ 手动接管' : '🤖 恢复自动'}
                 </button>
               )}
-              {netRole !== 'solo' && (
-                gameState.formationMode ? (
-                  <button
-                    className="btn btn-sm btn-gold"
-                    disabled
-                    title="排兵布阵模式已默认开启离席自动托管（含 AI 自动选将）"
-                  >
-                    📡 离席自动托管开
-                  </button>
-                ) : (
-                  <button
-                    className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
-                    onClick={handleToggleAutoBotOnAway}
-                    title="开启后若你关页面或断线，系统会自动为你开启托管；联回后自动交还并弹出战报"
-                  >
-                    {autoBotOnAway ? '📡 断线托管开' : '📡 断线托管关'}
-                  </button>
-                )
-              )}
-              <button
-                className={`btn btn-sm ${effectiveGodView ? 'btn-gold' : ''}`}
-                disabled={isPvpMatch}
-                title={isPvpMatch ? '真人玩家对决中已禁用透视暗棋，仅对战 AI 模式可开启' : '透视双方暗棋（仅对战 AI 可用）'}
-                onClick={() => {
-                  if (!isPvpMatch) setGodView((v) => !v);
-                }}
-              >
-                {isPvpMatch ? '🔒 透视禁用' : effectiveGodView ? '👁 透视' : '透视暗棋'}
-              </button>
-              {netRole !== 'guest' && (
-                <select className="speed-select" value={aiSpeed} onChange={(e) => setAiSpeed(Number(e.target.value))}>
-                  {gameState.formationMode ? (
-                    <>
-                      <option value={320}>极速测试 (0.3s)</option>
-                      <option value={650}>较快 (0.65s)</option>
-                      <option value={1350}>观战慢速 (1.35s)</option>
-                      <option value={2200}>细看技能 (2.2s)</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value={220}>AI 极快</option>
-                      <option value={520}>AI 正常</option>
-                      <option value={950}>AI 悠闲</option>
-                    </>
-                  )}
-                </select>
-              )}
-              {gameState.turn > 0 && gameState.phase === 'playing' && netRole !== 'guest' && (
-                <button className="btn btn-sm btn-gold" onClick={() => void handleSaveCurrentMatch(false)} title="保存当前对局进度，获取对局序号">
-                  💾 保存
+              {gameState.phase === 'playing' && (
+                <button
+                  className={`btn btn-sm ${gameState.pausedBy ? 'btn-gold' : ''}`}
+                  onClick={() =>
+                    handleDispatch({
+                      type: 'TOGGLE_PAUSE',
+                      seat: mySeat,
+                      paused: !gameState.pausedBy,
+                    })
+                  }
+                  title="暂停后画面变暗并冻结 AI 与倒计时，双方均可暂停与解除暂停"
+                >
+                  {gameState.pausedBy ? '▶ 继续' : '⏸ 暂停'}
                 </button>
               )}
-              <button className="btn btn-sm" onClick={() => setShowRules(true)}>规则</button>
-              <button className="btn btn-sm" onClick={() => { const ended = gameState.phase === 'ended'; handleLeaveRoom(true, ended); setGameState(null); setOpeningStep('none'); onExitToUnifiedLobby(); }}>
-                返回大厅
+              <button
+                className="btn btn-sm"
+                onClick={() => setBossKeyActive(true)}
+                title="F2 或 Alt+B 一键切换最高人民法院公报并暂停 AI"
+              >
+                ⚖️ 老板键
               </button>
+              <div className="top-more-wrap">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showTopMore ? 'btn-primary' : ''}`}
+                  onClick={() => setShowTopMore((v) => !v)}
+                  title="音效、离席托管、推送提醒、AI速度、保存与规则"
+                >
+                  ⚙️ 更多
+                </button>
+                {showTopMore && (
+                  <div className="top-more-menu" onMouseLeave={() => setShowTopMore(false)}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm top-more-item ${officeMode ? 'btn-primary' : ''}`}
+                      onClick={() => { onToggleOfficeMode(); setShowTopMore(false); }}
+                    >
+                      {officeMode ? '🔇 已静音（Alt+M）' : '🔊 音效开（Alt+M）'}
+                    </button>
+                    {gameState.formationMode ? (
+                      <button type="button" className="btn btn-sm btn-gold top-more-item" disabled>
+                        📡 离席自动托管：常开
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`btn btn-sm top-more-item ${autoBotOnAway ? 'btn-gold' : ''}`}
+                        onClick={() => { handleToggleAutoBotOnAway(); setShowTopMore(false); }}
+                      >
+                        {autoBotOnAway ? '📡 离席自动托管：开' : '📡 离席自动托管：关'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`btn btn-sm top-more-item ${pushEnabled || desktopNotify ? 'btn-primary' : ''}`}
+                      onClick={() => { setShowPushModal(true); setShowTopMore(false); }}
+                    >
+                      {pushEnabled ? '🔔 锁屏推送：开' : '🔔 锁屏推送提醒'}
+                    </button>
+                    {!isPvpMatch && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm top-more-item ${effectiveGodView ? 'btn-gold' : ''}`}
+                        onClick={() => { setGodView((v) => !v); setShowTopMore(false); }}
+                      >
+                        {effectiveGodView ? '👁 透视暗棋：开' : '👁 透视暗棋：关'}
+                      </button>
+                    )}
+                    {netRole !== 'guest' && (
+                      <div className="top-more-row">
+                        <span>AI 速度</span>
+                        <select className="speed-select" value={aiSpeed} onChange={(e) => setAiSpeed(Number(e.target.value))}>
+                          {gameState.formationMode ? (
+                            <>
+                              <option value={320}>极速测试 (0.3s)</option>
+                              <option value={650}>较快 (0.65s)</option>
+                              <option value={1350}>观战慢速 (1.35s)</option>
+                              <option value={2200}>细看技能 (2.2s)</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value={220}>极快</option>
+                              <option value={520}>正常</option>
+                              <option value={950}>悠闲</option>
+                            </>
+                          )}
+                        </select>
+                      </div>
+                    )}
+                    {gameState.turn > 0 && gameState.phase === 'playing' && netRole !== 'guest' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-gold top-more-item"
+                        onClick={() => { void handleSaveCurrentMatch(false); setShowTopMore(false); }}
+                      >
+                        💾 保存当前对局
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm top-more-item"
+                      onClick={() => { setShowRules(true); setShowTopMore(false); }}
+                    >
+                      📖 规则速查
+                    </button>
+                  </div>
+                )}
+              </div>
               <span
                 className={`mj-draw-chip ${gameState.mahjongWall.length <= 6 ? 'low-wall' : ''}`}
                 title={`麻将第 ${gameState.mahjongRound ?? 1} 局：本局已摸 ${gameState.mahjongDrawCount ?? 0} 张，牌墙剩余 ${gameState.mahjongWall.length} 张；牌墙摸空将流局重新发牌并重置计数`}
@@ -1851,19 +1896,13 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
           {gameState.phase === 'playing' && !gameState.formationMode && gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged && (
             <div className="my-managed-banner">
-              <span>🤖 你当前正在【AI 托管中】，对方可以看到你的托管状态</span>
-              <button className="btn btn-sm btn-gold" onClick={handleToggleSelfBot}>
-                ✋ 取消托管（恢复手操）
-              </button>
+              <span>🤖 当前正在【AI 托管中】（联机时对手可见），随时可点上方「✋ 取消托管」恢复手操</span>
             </div>
           )}
 
           {gameState.phase === 'playing' && gameState.formationMode && !gameState.players[mySeat].isBot && (
             <div className="my-managed-banner">
-              <span>✋ 当前处于排兵布阵【手动接管】状态（可亲自走棋/出牌/打麻将；切后台或离席将自动恢复托管）</span>
-              <button className="btn btn-sm btn-gold" onClick={handleToggleFormationManual}>
-                🤖 切回自动托管
-              </button>
+              <span>✋ 当前处于排兵布阵【手动接管】状态（切后台/离席自动恢复托管），随时可点上方「🤖 恢复自动」</span>
             </div>
           )}
 
@@ -1951,7 +1990,6 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                       onDispatch={handleDispatch}
                       showHandInspector={showFormationHands}
                       onToggleHandInspector={() => setShowFormationHands((v) => !v)}
-                      onToggleManualControl={handleToggleFormationManual}
                     />
                   </>
                 ) : (
@@ -1963,7 +2001,6 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                       onDispatch={handleDispatch}
                       showHandInspector={showFormationHands}
                       onToggleHandInspector={() => setShowFormationHands((v) => !v)}
-                      onToggleManualControl={handleToggleFormationManual}
                     />
                     {showFormationHands && (
                       <ActionCockpit

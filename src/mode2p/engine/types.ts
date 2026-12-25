@@ -618,11 +618,22 @@ export type EffectKind =
   | 'peach'
   | 'wine'
   | 'trick'
+  | 'pindian'
+  | 'card_clash'
   | 'uno_reverse'
   | 'mj_chi'
   | 'mj_peng'
   | 'mj_gang'
   | 'mj_hu';
+
+export interface EffectCardMini {
+  seatLabel: string;
+  suit: string;
+  rank: string;
+  name: string;
+  isRed: boolean;
+  winner?: boolean;
+}
 
 export interface CombatEffectEvent {
   id: number;
@@ -632,6 +643,9 @@ export interface CombatEffectEvent {
   label: string;
   fromNodeId?: string;
   toNodeId?: string;
+  cards?: EffectCardMini[];
+  subTitle?: string;
+  outcomeText?: string;
   timestamp: number;
 }
 

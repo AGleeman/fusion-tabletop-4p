@@ -112,7 +112,18 @@ export interface B1Hooks<S extends B1State<any>> {
     reversed?: boolean,
     handIndex?: number
   ) => void;
-  emitEffect: (state: S, kind: any, fromSeat: any, toSeat: any, label: string) => void;
+  emitEffect: (
+    state: S,
+    kind: any,
+    fromSeat: any,
+    toSeat: any,
+    label: string,
+    extra?: {
+      cards?: Array<{ seatLabel: string; suit: string; rank: string; name: string; isRed: boolean; winner?: boolean }>;
+      subTitle?: string;
+      outcomeText?: string;
+    }
+  ) => void;
   randNext: (state: S) => number;
   getEffectiveHandLimit: (player: any) => number;
 }
@@ -498,6 +509,28 @@ export function handleRespondPindian<S extends B1State<any>>(
   return false;
 }
 
+function cardToEffectMini(seatLabel: string, card: SgsCard, winner?: boolean) {
+  const suitMap: Record<string, string> = {
+    spade: '♠',
+    heart: '♥',
+    club: '♣',
+    diamond: '♦',
+    joker: '🃏',
+    uno: '🌈',
+  };
+  const r = card.rank || 0;
+  const rankStr = r === 1 ? 'A' : r === 11 ? 'J' : r === 12 ? 'Q' : r === 13 ? 'K' : r === 14 ? 'A' : r === 15 ? '2' : r > 0 ? String(r) : '★';
+  const isRed = card.suit === 'heart' || card.suit === 'diamond' || (card.suit === 'uno' && (card.unoColor === 'red' || card.unoColor === 'yellow'));
+  return {
+    seatLabel,
+    suit: suitMap[card.suit] ?? '★',
+    rank: rankStr,
+    name: card.name,
+    isRed,
+    winner,
+  };
+}
+
 function finalizePindianB1<S extends B1State<any>>(
   state: S,
   seatA: number,
@@ -523,7 +556,23 @@ function finalizePindianB1<S extends B1State<any>>(
     'general',
     `⚔ 【${skillName}·拼点】${hooks.seatShort(seatA)}军 ${hooks.formatCard(cardA)}(${rankA}) vs ${hooks.seatShort(seatB)}军 ${hooks.formatCard(cardB)}(${rankB}) → ${win ? `${hooks.seatShort(seatA)}军胜！` : `${hooks.seatShort(seatB)}军胜/平！`}`
   );
-  hooks.emitEffect(state, 'duel', seatA, seatB, `⚔ 拼点${win ? '胜' : '负'} ${rankA}:${rankB}`);
+  hooks.emitEffect(
+    state,
+    'pindian',
+    seatA,
+    seatB,
+    `⚔ ${skillName}·拼点 ${rankA}:${rankB}`,
+    {
+      subTitle: `${skillName}·拼点`,
+      outcomeText: win
+        ? `${hooks.seatShort(seatA)}军 胜出！（${rankA} > ${rankB}）`
+        : `${hooks.seatShort(seatB)}军 胜/平（${rankA} ≤ ${rankB}）`,
+      cards: [
+        cardToEffectMini(`${hooks.seatShort(seatA)}军`, cardA, win),
+        cardToEffectMini(`${hooks.seatShort(seatB)}军`, cardB, !win),
+      ],
+    }
+  );
 
   // 神张辽【止啼】拼点胜出恢复 1 个装备栏
   if (win && hooks.hasGeneral(state, a, 'shengzhangliao')) {
@@ -1147,7 +1196,16 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       markUsed();
       const suits: SgsCard['suit'][] = ['spade', 'heart', 'club', 'diamond'];
       const guess = suits[Math.floor(hooks.randNext(state) * 4)];
-      if (guess !== given.suit && hooks.getTrickEligibleTargets(state.board, enemySeat).length > 0) {
+      const guessHit = guess === given.suit;
+      const suitZh: Record<string, string> = { spade: '黑桃', heart: '红桃', club: '梅花', diamond: '方片' };
+      hooks.emitEffect(state, 'card_clash', seat, enemySeat, `周瑜·反间`, {
+        subTitle: '周瑜·反间',
+        outcomeText: guessHit
+          ? `${hooks.seatShort(enemySeat)}军 猜中【${suitZh[guess] ?? guess}】获牌`
+          : `${hooks.seatShort(enemySeat)}军 猜错（猜${suitZh[guess] ?? guess}）失 1 子！`,
+        cards: [cardToEffectMini(`${hooks.seatShort(seat)}军赠`, given, !guessHit)],
+      });
+      if (!guessHit && hooks.getTrickEligibleTargets(state.board, enemySeat).length > 0) {
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·周瑜【反间】成功！${hooks.seatShort(enemySeat)}军猜错花色，失 1 枚营外棋子！`);
         hooks.inflictPieceLoss(state, enemySeat, seat, 1, undefined, true, '周瑜·反间');
       } else {

@@ -270,6 +270,7 @@ export const App: React.FC = () => {
     copied?: boolean;
   } | null>(null);
   const [draftTimeLeft, setDraftTimeLeft] = useState<number>(GENERAL_PICK_SECONDS);
+  const [showTopMore, setShowTopMore] = useState(false);
   const loadedSaveStateRef = useRef<GameState | null>(null);
   const prevTurnRef = useRef<number>(0);
 
@@ -287,6 +288,7 @@ export const App: React.FC = () => {
   const bannerTimerRef = useRef<number | null>(null);
   const autoRejoinCheckedRef = useRef(false);
   const autoBotOnAwayRef = useRef(autoBotOnAway);
+  const normalAwayAutoRef = useRef(false);
   const syncedAutoBotKeyRef = useRef<string | null>(null);
   const pendingRecapRoomRef = useRef<string | null>(null);
   const lastTurnPushKeyRef = useRef<string>('');
@@ -1618,8 +1620,53 @@ export const App: React.FC = () => {
     return new Set<string>();
   }, [gameState, boardTargetSession, mySeat]);
 
+  // 普通模式（单机/联机）开启「离席自动托管」后，切后台/锁屏/关页面自动交由 AI 托管
+  useEffect(() => {
+    const triggerAwayAuto = () => {
+      const cur = gameStateRef.current;
+      if (!cur || cur.phase !== 'playing' || cur.turn <= 0 || !autoBotOnAwayRef.current) return;
+      const seat = mySeatRef.current;
+      const me = cur.players[seat];
+      if (!me || me.eliminated || me.isBot) return;
+      const code = lobbyRef.current?.roomCode;
+      if (code) {
+        const lastLogId = cur.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+        saveAwayBaseline({
+          roomCode: code,
+          mySeat: seat,
+          turn: cur.turn,
+          lastLogId,
+          wasAutoBot: true,
+          pieceCountsBySeat: captureBoardPieceCounts(cur.board),
+          savedAt: Date.now(),
+        });
+      }
+      handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
+      setSelectedPieceNodeId(null);
+      setBoardTargetSession(null);
+      setPlayerTargetSession(null);
+      normalAwayAutoRef.current = true;
+    };
+    const onVisChange = () => {
+      if (document.hidden) {
+        triggerAwayAuto();
+      } else if (normalAwayAutoRef.current) {
+        normalAwayAutoRef.current = false;
+        flashReconnectBanner('🤖 离席期间已开启 AI 托管，可随时点击「✋ 取消托管」恢复手操', 4500);
+      }
+    };
+    const onPageHide = () => triggerAwayAuto();
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [handleDispatch, flashReconnectBanner]);
+
   const handleNodeClick = (nodeId: string) => {
     if (!gameState) return;
+    if (gameState.players[mySeat].isBot) return;
 
     if (boardTargetSession) {
       if (!targetHighlightIds.has(nodeId)) return;
@@ -1888,27 +1935,15 @@ export const App: React.FC = () => {
               >
                 📜 战报
               </button>
-              <button
-                className={`btn btn-sm ${officeMode ? 'btn-primary' : ''}`}
-                onClick={() => setOfficeMode((v) => !v)}
-                title="Alt+M 仅切换音效静音，不改变画面颜色"
-              >
-                {officeMode ? '🔇 已静音' : '🔊 音效开'}
-              </button>
-              <button
-                className={`btn btn-sm ${pushEnabled || desktopNotify ? 'btn-primary' : ''}`}
-                onClick={() => setShowPushModal(true)}
-                title="设置匿名锁屏推送（iPhone 添加到桌面指南）与后台提醒"
-              >
-                {pushEnabled ? '🔔 锁屏推送开' : '🔔 锁屏提醒'}
-              </button>
-              <button
-                className="btn btn-sm"
-                onClick={() => setBossKeyActive(true)}
-                title="F2 或 Alt+B 一键切换最高人民法院公报并暂停 AI"
-              >
-                ⚖️ 老板键
-              </button>
+              {gameState.turn > 0 && gameState.phase === 'playing' && (
+                <button
+                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : 'btn-gold'}`}
+                  onClick={handleToggleSelfBot}
+                  title="开启后由 AI 接管你的角色（联机时队友与对手可见「正在托管中」），随时可取消恢复手操"
+                >
+                  {gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '✋ 取消托管' : '🤖 AI托管'}
+                </button>
+              )}
               {gameState.phase === 'playing' && (
                 <button
                   className={`btn btn-sm ${gameState.pausedBy ? 'btn-gold' : ''}`}
@@ -1921,70 +1956,90 @@ export const App: React.FC = () => {
                   }
                   title="暂停后画面变暗并冻结 AI 与倒计时，双方均可暂停与解除暂停"
                 >
-                  {gameState.pausedBy ? '▶ 解除暂停' : '⏸ 暂停'}
+                  {gameState.pausedBy ? '▶ 继续' : '⏸ 暂停'}
                 </button>
               )}
-              {gameState.turn > 0 && gameState.phase === 'playing' && (
-                <button
-                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : ''}`}
-                  onClick={handleToggleSelfBot}
-                  title="仅托管你自己的角色，对手会看到「🤖 正在托管中」，取消后自动弹出托管战报"
-                >
-                  {gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '✋ 取消托管' : '🤖 托管自己'}
-                </button>
-              )}
-              {netRole !== 'solo' && (
-                <button
-                  className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
-                  onClick={handleToggleAutoBotOnAway}
-                  title="开启后若你关页面或断线，系统会自动为你开启托管；联回后自动交还并弹出战报"
-                >
-                  {autoBotOnAway ? '📡 断线托管开' : '📡 断线托管关'}
-                </button>
-              )}
-              <button
-                className={`btn btn-sm ${effectiveGodView ? 'btn-gold' : ''}`}
-                disabled={isPvpMatch}
-                title={isPvpMatch ? '真人玩家对决中已禁用透视暗棋，仅对战 AI 模式可开启' : '透视双方暗棋（仅对战 AI 可用）'}
-                onClick={() => {
-                  if (!isPvpMatch) setGodView((v) => !v);
-                }}
-              >
-                {isPvpMatch ? '🔒 透视禁用' : effectiveGodView ? '👁 透视' : '透视暗棋'}
-              </button>
-              {netRole !== 'guest' && (
-                <select
-                  className="speed-select"
-                  value={aiSpeed}
-                  onChange={(e) => setAiSpeed(Number(e.target.value))}
-                  title="AI 行动速度"
-                >
-                  <option value={220}>AI 极快</option>
-                  <option value={520}>AI 正常</option>
-                  <option value={950}>AI 悠闲</option>
-                </select>
-              )}
-              {gameState.turn > 0 && gameState.phase === 'playing' && netRole !== 'guest' && (
-                <button
-                  className="btn btn-sm btn-gold"
-                  onClick={() => void handleSaveCurrentMatch(false)}
-                  title="保存当前对局进度，获取对局序号"
-                >
-                  💾 保存
-                </button>
-              )}
-              <button className="btn btn-sm" onClick={() => setShowRules(true)}>规则</button>
               <button
                 className="btn btn-sm"
-                onClick={() => {
-                  const ended = gameState.phase === 'ended';
-                  handleLeaveRoom(true, ended);
-                  setGameState(null);
-                  setOpeningStep('none');
-                }}
+                onClick={() => setBossKeyActive(true)}
+                title="F2 或 Alt+B 一键切换最高人民法院公报并暂停 AI"
               >
-                返回大厅
+                ⚖️ 老板键
               </button>
+              <div className="top-more-wrap">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showTopMore ? 'btn-primary' : ''}`}
+                  onClick={() => setShowTopMore((v) => !v)}
+                  title="音效、离席托管、推送提醒、AI速度、保存与规则"
+                >
+                  ⚙️ 更多
+                </button>
+                {showTopMore && (
+                  <div className="top-more-menu" onMouseLeave={() => setShowTopMore(false)}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm top-more-item ${officeMode ? 'btn-primary' : ''}`}
+                      onClick={() => { setOfficeMode((v) => !v); setShowTopMore(false); }}
+                    >
+                      {officeMode ? '🔇 已静音（Alt+M）' : '🔊 音效开（Alt+M）'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm top-more-item ${autoBotOnAway ? 'btn-gold' : ''}`}
+                      onClick={() => { handleToggleAutoBotOnAway(); setShowTopMore(false); }}
+                    >
+                      {autoBotOnAway ? '📡 离席自动托管：开' : '📡 离席自动托管：关'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm top-more-item ${pushEnabled || desktopNotify ? 'btn-primary' : ''}`}
+                      onClick={() => { setShowPushModal(true); setShowTopMore(false); }}
+                    >
+                      {pushEnabled ? '🔔 锁屏推送：开' : '🔔 锁屏推送提醒'}
+                    </button>
+                    {!isPvpMatch && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm top-more-item ${effectiveGodView ? 'btn-gold' : ''}`}
+                        onClick={() => { setGodView((v) => !v); setShowTopMore(false); }}
+                      >
+                        {effectiveGodView ? '👁 透视暗棋：开' : '👁 透视暗棋：关'}
+                      </button>
+                    )}
+                    {netRole !== 'guest' && (
+                      <div className="top-more-row">
+                        <span>AI 速度</span>
+                        <select
+                          className="speed-select"
+                          value={aiSpeed}
+                          onChange={(e) => setAiSpeed(Number(e.target.value))}
+                        >
+                          <option value={220}>极快</option>
+                          <option value={520}>正常</option>
+                          <option value={950}>悠闲</option>
+                        </select>
+                      </div>
+                    )}
+                    {gameState.turn > 0 && gameState.phase === 'playing' && netRole !== 'guest' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-gold top-more-item"
+                        onClick={() => { void handleSaveCurrentMatch(false); setShowTopMore(false); }}
+                      >
+                        💾 保存当前对局
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm top-more-item"
+                      onClick={() => { setShowRules(true); setShowTopMore(false); }}
+                    >
+                      📖 规则速查
+                    </button>
+                  </div>
+                )}
+              </div>
               <span
                 className={`mj-draw-chip ${gameState.mahjongWall.length <= 6 ? 'low-wall' : ''}`}
                 title={`麻将第 ${gameState.mahjongRound ?? 1} 局：本局已摸 ${gameState.mahjongDrawCount ?? 0} 张，牌墙剩余 ${gameState.mahjongWall.length} 张；牌墙摸空将流局重新发牌并重置计数`}
@@ -1998,10 +2053,7 @@ export const App: React.FC = () => {
 
           {gameState.phase === 'playing' && gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged && (
             <div className="my-managed-banner">
-              <span>🤖 你当前正在【AI 托管中】，其他玩家可以看到你的托管状态</span>
-              <button className="btn btn-sm btn-gold" onClick={handleToggleSelfBot}>
-                ✋ 取消托管（恢复手操）
-              </button>
+              <span>🤖 当前正在【AI 托管中】（联机时其他玩家可见），随时可点上方「✋ 取消托管」恢复手操</span>
             </div>
           )}
 

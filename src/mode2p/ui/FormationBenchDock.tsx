@@ -11,7 +11,6 @@ interface Props {
   onDispatch: (action: GameAction) => void;
   onToggleHandInspector: () => void;
   showHandInspector: boolean;
-  onToggleManualControl?: () => void;
 }
 
 export const FormationBenchDock: React.FC<Props> = ({
@@ -21,7 +20,6 @@ export const FormationBenchDock: React.FC<Props> = ({
   onDispatch,
   onToggleHandInspector,
   showHandInspector,
-  onToggleManualControl,
 }) => {
   const [slot, setSlot] = useState<'primary' | 'secondary'>('primary');
   const [enemySlot, setEnemySlot] = useState<'primary' | 'secondary'>('primary');
@@ -88,20 +86,6 @@ export const FormationBenchDock: React.FC<Props> = ({
           </span>
         </div>
         <div className="bench-header-actions">
-          {state.phase === 'playing' && onToggleManualControl && (
-            <button
-              type="button"
-              className={`btn btn-sm ${isManualControl ? 'btn-danger' : 'btn-gold'}`}
-              onClick={onToggleManualControl}
-              title={
-                isManualControl
-                  ? '交还给满级 AI 自动执行走棋、出牌与打麻将'
-                  : '暂停本方 AI 自动操作，改为你亲自走棋、出牌与打麻将（切后台/离席自动恢复托管）'
-              }
-            >
-              {isManualControl ? '🤖 切回自动托管' : '✋ 手动接管'}
-            </button>
-          )}
           <span className={`marker-chip status ${me.offTurnSwapUsed ? 'black' : 'red'}`} title="自己回合外触发预备武将技能并立即换将的本轮次数限制">
             ⚡ 回合外切将：{me.offTurnSwapUsed ? '本轮已用' : '可用(1次)'}
           </span>
@@ -119,19 +103,21 @@ export const FormationBenchDock: React.FC<Props> = ({
           >
             {me.autoSwapGenerals ? '🤖 AI自动选将：开' : '🤖 AI自动选将：关'}
           </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() =>
-              onDispatch({
-                type: 'AI_PICK_BENCH_GENERAL',
-                seat: mySeat,
-              })
-            }
-            title="由 AI 根据当前手牌和局势立即为你预约最优武将"
-          >
-            ✨ AI推荐选将
-          </button>
+          {!me.autoSwapGenerals && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onDispatch({
+                  type: 'AI_PICK_BENCH_GENERAL',
+                  seat: mySeat,
+                })
+              }
+              title="由 AI 根据当前手牌和局势立即为你预约最优武将"
+            >
+              ✨ AI推荐选将
+            </button>
+          )}
           <button
             type="button"
             className={`btn btn-sm ${benchCollapsed ? 'btn-primary' : ''}`}

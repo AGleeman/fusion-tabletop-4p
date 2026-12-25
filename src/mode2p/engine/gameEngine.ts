@@ -1,5 +1,6 @@
 import {
   DdzChainState,
+  EffectCardMini,
   EffectKind,
   GameAction,
   GameConfig,
@@ -125,6 +126,21 @@ function addLog(state: GameState, category: LogCategory, text: string): void {
   }
 }
 
+function toEffectCardMini(seatLabel: string, card: SgsCard, winner?: boolean): EffectCardMini {
+  const suitMap: Record<string, string> = {
+    spade: '♠',
+    heart: '♥',
+    club: '♣',
+    diamond: '♦',
+    joker: '🃏',
+    uno: '🌈',
+  };
+  const r = card.rank || 0;
+  const rankStr = r === 1 ? 'A' : r === 11 ? 'J' : r === 12 ? 'Q' : r === 13 ? 'K' : r === 14 ? 'A' : r === 15 ? '2' : r > 0 ? String(r) : '★';
+  const isRed = card.suit === 'heart' || card.suit === 'diamond' || (card.suit === 'uno' && (card.unoColor === 'red' || card.unoColor === 'yellow'));
+  return { seatLabel, suit: suitMap[card.suit] ?? '★', rank: rankStr, name: card.name, isRed, winner };
+}
+
 function emitEffect(
   state: GameState,
   kind: EffectKind,
@@ -132,7 +148,8 @@ function emitEffect(
   toSeat: Seat,
   label: string,
   fromNodeId?: string,
-  toNodeId?: string
+  toNodeId?: string,
+  extra?: { cards?: EffectCardMini[]; subTitle?: string; outcomeText?: string }
 ): void {
   state.lastEffect = {
     id: state.nextLogId++,
@@ -142,6 +159,7 @@ function emitEffect(
     label,
     fromNodeId,
     toNodeId,
+    ...(extra ?? {}),
     timestamp: Date.now(),
   };
 }
@@ -324,7 +342,8 @@ export const B1_HOOKS: B1Hooks<GameState> = {
     executeSingleTargetTrick(state, casterSeat as Seat, targetSeat as Seat, trickCard, Boolean(isUnoReverse)),
   applyTrickZonePick: (state, casterSeat, targetSeat, trickName, zone, delayCardId, reversed, handIndex) =>
     applyTrickZonePick(state, casterSeat as Seat, targetSeat as Seat, trickName, zone, delayCardId, reversed, handIndex),
-  emitEffect: (state, kind, fromSeat, toSeat, label) => emitEffect(state, kind, fromSeat as Seat, toSeat as Seat, label),
+  emitEffect: (state, kind, fromSeat, toSeat, label, extra) =>
+    emitEffect(state, kind, fromSeat as Seat, toSeat as Seat, label, undefined, undefined, extra),
   randNext: (state) => randNext(state),
   getEffectiveHandLimit: (player) => getEffectiveHandLimit(player),
 };
@@ -2456,6 +2475,12 @@ function applyTrickZonePick(
         : Math.floor(randNext(state) * victim.mainHand.length);
     const picked = victim.mainHand.splice(idx, 1)[0];
     syncUnoCalledFlag(victim);
+    const isDiscard = trickName === '过河拆桥' || trickName === '寒冰剑';
+    emitEffect(state, 'card_clash', casterSeat, targetSeat, `${trickName}`, undefined, undefined, {
+      subTitle: `${trickName}${revTag}`,
+      outcomeText: `${SEAT_SHORT[casterSeat]}军 ${isDiscard ? '拆毁' : '夺得'} 目标手牌`,
+      cards: [toEffectCardMini(`${SEAT_SHORT[targetSeat]}军`, picked, !isDiscard)],
+    });
     if (trickName === '过河拆桥') {
       state.mainDiscard.push(picked);
       addLog(state, 'sgs', `${SEAT_SHORT[casterSeat]}军【过河拆桥】弃置 ${SEAT_SHORT[targetSeat]}军 1 张手牌${revTag}`);
@@ -2479,6 +2504,11 @@ function applyTrickZonePick(
       ? Math.max(0, victim.delayTricks.findIndex((d) => d.id === delayCardId))
       : 0;
     const [dt] = victim.delayTricks.splice(idx, 1);
+    emitEffect(state, 'card_clash', casterSeat, targetSeat, `${trickName}`, undefined, undefined, {
+      subTitle: `${trickName}${revTag}`,
+      outcomeText: `${SEAT_SHORT[casterSeat]}军 ${trickName === '过河拆桥' ? '拆除' : '顺走'} 【${dt.name}】`,
+      cards: [toEffectCardMini(`${SEAT_SHORT[targetSeat]}军判定`, dt, true)],
+    });
     if (trickName === '过河拆桥') {
       state.mainDiscard.push(dt);
       addLog(state, 'sgs', `${SEAT_SHORT[casterSeat]}军【过河拆桥】拆除 ${SEAT_SHORT[targetSeat]}军判定区【${dt.name}】${revTag}`);
@@ -2494,6 +2524,11 @@ function applyTrickZonePick(
     const eq = victim.equipment[zone];
     if (!eq) return;
     victim.equipment[zone] = null;
+    emitEffect(state, 'card_clash', casterSeat, targetSeat, `${trickName}`, undefined, undefined, {
+      subTitle: `${trickName}${revTag}`,
+      outcomeText: `${SEAT_SHORT[casterSeat]}军 ${trickName === '过河拆桥' ? '拆弃' : '夺取'} 【${eq.name}】`,
+      cards: [toEffectCardMini(`${SEAT_SHORT[targetSeat]}军装备`, eq, true)],
+    });
     if (trickName === '过河拆桥') state.mainDiscard.push(eq);
     else {
       caster.mainHand.push(eq);
@@ -4739,6 +4774,11 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
         'sgs',
         `🔥 ${SEAT_SHORT[action.seat]}军自选展示手牌 ${formatCardShort(shownCard)}！`
       );
+      emitEffect(state, 'card_clash', action.seat, prompt.casterSeat, `火攻·亮牌`, undefined, undefined, {
+        subTitle: '火攻·亮牌',
+        outcomeText: `等待 ${SEAT_SHORT[prompt.casterSeat]}军 弃同花色牌`,
+        cards: [toEffectCardMini(`${SEAT_SHORT[action.seat]}军`, shownCard)],
+      });
       state.pendingPrompt = {
         kind: 'HUOGONG_DISCARD',
         casterSeat: prompt.casterSeat,
@@ -4776,12 +4816,20 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
       const hadTengjia = target.equipment.armor?.name === '藤甲';
       emitEffect(
         state,
-        'fire_sha',
+        'card_clash',
         action.seat,
         prompt.targetSeat,
-        `🔥 ${SEAT_SHORT[action.seat]}军火攻 ➔ ${SEAT_SHORT[prompt.targetSeat]}军`,
+        `🔥 ${SEAT_SHORT[action.seat]}军火攻引燃`,
         undefined,
-        prompt.targetNodeId
+        prompt.targetNodeId,
+        {
+          subTitle: '火攻·引燃命中！',
+          outcomeText: `${SEAT_SHORT[action.seat]}军 弃同花色点燃火焰伤害`,
+          cards: [
+            toEffectCardMini(`${SEAT_SHORT[prompt.targetSeat]}军展示`, prompt.shownCard, false),
+            toEffectCardMini(`${SEAT_SHORT[action.seat]}军弃置`, disc, true),
+          ],
+        }
       );
       addLog(state, 'sgs', `🔥 ${SEAT_SHORT[action.seat]}军弃置 ${formatCardShort(disc)} 点燃【火攻】！`);
       const hgDamageSource: DamageSourceMeta | undefined = prompt.sourceCard
@@ -4847,6 +4895,11 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
       state.players[action.seat].mainHand.push(picked);
       syncUnoCalledFlag(state.players[action.seat]);
       const cardLabel = formatCardShort(picked);
+      emitEffect(state, 'card_clash', action.seat, action.seat, `五谷丰登·选牌`, undefined, undefined, {
+        subTitle: '五谷丰登·选牌',
+        outcomeText: `${SEAT_SHORT[action.seat]}军 选得 ${picked.name}`,
+        cards: [toEffectCardMini(`${SEAT_SHORT[action.seat]}军`, picked, true)],
+      });
       addLog(state, 'sgs', `🌾 ${SEAT_SHORT[action.seat]}军从【五谷丰登】挑选了 ${cardLabel}`);
       const nextLog = [...(prompt.takenLog ?? []), { seat: action.seat, label: cardLabel }];
       const nextQueue = prompt.queue.slice(1).filter((s) => !state.players[s].eliminated);
@@ -6100,6 +6153,10 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
         'general',
         `👑 ${SEAT_SHORT[action.seat]}军·诸葛亮【观星】完毕：牌堆顶保留 ${topCards.length} 张，牌堆底置入 ${bottomCards.length} 张！`
       );
+      emitEffect(state, 'card_clash', action.seat, action.seat, `观星`, undefined, undefined, {
+        subTitle: '诸葛亮·观星',
+        outcomeText: `牌堆顶保留 ${topCards.length} 张 · 置底 ${bottomCards.length} 张`,
+      });
       processDelayTricksQueue(state, action.seat, prompt.pendingDelays);
       return state;
     }
@@ -6493,6 +6550,7 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
 
       state.pendingPrompt = null;
       let stolenCount = 0;
+      const stolenMinis: EffectCardMini[] = [];
       for (const ts of targets) {
         const ep = state.players[ts];
         const reqIdx = action.handIndices?.[ts];
@@ -6503,6 +6561,7 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
         const stolen = ep.mainHand.splice(idx, 1)[0];
         p.mainHand.push(stolen);
         syncUnoCalledFlag(ep);
+        stolenMinis.push(toEffectCardMini(`${SEAT_SHORT[ts]}军`, stolen, true));
         stolenCount += 1;
       }
       syncUnoCalledFlag(p);
@@ -6510,6 +6569,11 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
       const drawCount = Math.max(0, 4 - stolenCount);
       if (drawCount > 0) drawMainCards(state, action.seat, drawCount);
       if (stolenCount > 0) {
+        emitEffect(state, 'card_clash', action.seat, targets[0], `张辽·突袭`, undefined, undefined, {
+          subTitle: '张辽·突袭',
+          outcomeText: `突袭夺得 ${stolenCount} 张主牌`,
+          cards: stolenMinis.slice(0, 2),
+        });
         addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·张辽【突袭】抽取 ${stolenCount} 张主牌，并摸 ${drawCount} 张主牌！`);
       } else {
         addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·张辽放弃【突袭】，正常摸 ${drawCount} 张主牌`);

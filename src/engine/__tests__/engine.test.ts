@@ -3421,5 +3421,48 @@ describe('Batches 3-5 Generals (100% offline catalog -> 591 generals / 20 packs)
       expect(steps).toBeGreaterThan(10);
     }
   });
+
+  it('emits pindian and card_clash VFX payloads and supports normal-mode AI takeover (4P)', () => {
+    // 1. Pindian VFX payload
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'xunyu',
+      seatGenerals: { 0: 'xunyu', 1: 'caocao', 2: 'guanyu', 3: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 9701),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9701,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    const cHi = makeCard('vfx_hi', '杀', 'spade', 13);
+    const cLo = makeCard('vfx_lo', '闪', 'heart', 2);
+    s.players[0].mainHand = [cHi];
+    s.players[1].mainHand = [cLo];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'quhu', targetSeat: 1 });
+    s = dispatchAction(s, { type: 'RESPOND_PINDIAN', seat: 0, cardId: cHi.id });
+    s = dispatchAction(s, { type: 'RESPOND_PINDIAN', seat: 1, cardId: cLo.id });
+    expect(s.lastEffect?.kind).toBe('pindian');
+    expect(s.lastEffect?.cards?.length).toBe(2);
+    expect(s.lastEffect?.cards?.[0].winner).toBe(true);
+    expect(s.lastEffect?.cards?.[1].winner).toBe(false);
+    expect(s.lastEffect?.outcomeText).toBeTruthy();
+
+    // 2. 五谷丰登 PICK_WUGU_CARD card_clash VFX payload
+    const wCard = makeCard('wg_vfx_1', '桃', 'heart', 3);
+    s.pendingPrompt = { kind: 'WUGU_PICK', sourceSeat: 0, queue: [0, 1], cards: [wCard], takenLog: [] };
+    s = dispatchAction(s, { type: 'PICK_WUGU_CARD', seat: 0, cardId: wCard.id });
+    expect(s.lastEffect?.kind).toBe('card_clash');
+    expect(s.lastEffect?.cards?.[0].name).toBe('桃');
+
+    // 3. Normal-mode AI托管 allows bot controller to drive seat 0
+    s.pendingPrompt = null;
+    s.currentSeat = 0;
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 0, isBot: true });
+    expect(s.players[0].isBot).toBe(true);
+    expect(s.players[0].isManaged).toBe(true);
+    const botAct = computeBotAction(s);
+    expect(botAct).not.toBeNull();
+  });
 });
 

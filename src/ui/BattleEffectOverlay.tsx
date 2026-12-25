@@ -34,7 +34,8 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
       return;
     }
     setActive(effect);
-    const t = window.setTimeout(() => setActive(null), 1350);
+    const ms = effect.kind === 'pindian' ? 2150 : effect.kind === 'card_clash' ? 1750 : 1350;
+    const t = window.setTimeout(() => setActive(null), ms);
     return () => window.clearTimeout(t);
   }, [effect?.id, officeMode]);
 
@@ -55,6 +56,8 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
     fire_sha: '#ea580c',
     thunder_sha: '#0ea5e9',
     duel: '#d97706',
+    pindian: '#f59e0b',
+    card_clash: '#38bdf8',
     shan: '#059669',
     peach: '#e11d48',
     wine: '#d97706',
@@ -138,7 +141,7 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
       </defs>
 
       {/* Directional trajectory ribbon */}
-      {!isSelf && !isMahjongVfx && effectiveKind !== 'thunder_sha' && effectiveKind !== 'duel' && (
+      {!isSelf && !isMahjongVfx && effectiveKind !== 'thunder_sha' && effectiveKind !== 'duel' && effectiveKind !== 'pindian' && effectiveKind !== 'card_clash' && (
         <g>
           <line
             x1={x1}
@@ -557,6 +560,106 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
         );
       })()}
 
+      {/* ============ 拼点对决 Dual-Card Clash ============ */}
+      {effectiveKind === 'pindian' && (() => {
+        const cLeft = active.cards?.[0];
+        const cRight = active.cards?.[1];
+        const renderCard = (c: NonNullable<typeof cLeft>, xOff: number, cls: string) => {
+          const isWin = c.winner === true;
+          const isLose = c.winner === false;
+          const ink = c.isRed ? '#dc2626' : '#0f172a';
+          return (
+            <g transform={`translate(${xOff}, 0)`}>
+              <g className={cls}>
+                <rect x={-62} y={-84} width={124} height={168} rx={12} fill="#fffbeb" stroke={isWin ? '#f59e0b' : '#64748b'} strokeWidth={isWin ? 4.5 : 2.5} />
+                <rect x={-55} y={-77} width={110} height={154} rx={8} fill="none" stroke={isWin ? '#fde68a' : '#cbd5e1'} strokeWidth={1.5} />
+                <rect x={-48} y={-98} width={96} height={24} rx={12} fill="rgba(15,23,42,0.92)" stroke={isWin ? '#fbbf24' : '#94a3b8'} strokeWidth={1.6} />
+                <text y={-82} textAnchor="middle" fontSize="13" fontWeight="800" fill={isWin ? '#fde68a' : '#e2e8f0'}>{c.seatLabel}</text>
+                <text x={-44} y={-50} fontSize="22" fontWeight="900" fill={ink}>{c.suit}</text>
+                <text x={-44} y={-24} fontSize="24" fontWeight="900" fill={ink}>{c.rank}</text>
+                <text y={22} textAnchor="middle" fontSize="24" fontWeight="900" fill="#1c1917" fontFamily="KaiTi, STKaiti, serif">{c.name.slice(0, 4)}</text>
+                {isLose && (
+                  <>
+                    <rect x={-62} y={-84} width={124} height={168} rx={12} fill="rgba(15,23,42,0.34)" />
+                    <line x1={-46} y1={-56} x2={46} y2={56} stroke="rgba(239,68,68,0.82)" strokeWidth={5} strokeLinecap="round" />
+                  </>
+                )}
+                {(isWin || isLose) && (
+                  <g transform="translate(34, 52)">
+                    <circle r={20} fill={isWin ? '#b91c1c' : '#334155'} stroke={isWin ? '#fde047' : '#94a3b8'} strokeWidth={2.5} />
+                    <text y={7} textAnchor="middle" fontSize="22" fontWeight="900" fill={isWin ? '#fef08a' : '#cbd5e1'} fontFamily="KaiTi, STKaiti, serif">
+                      {isWin ? '勝' : '負'}
+                    </text>
+                  </g>
+                )}
+              </g>
+            </g>
+          );
+        };
+        return (
+          <g transform={`translate(${SIZE / 2}, ${SIZE / 2})`}>
+            <rect x={-SIZE / 2} y={-SIZE / 2} width={SIZE} height={SIZE} fill="rgba(15,10,8,0.48)" />
+            <circle r={175} fill={`url(#ink_${active.id})`} className="vfx-burst" />
+            <circle r={126} fill="none" stroke="#fde047" strokeWidth={3} strokeDasharray="14 8" className="vfx-shield-ripple" />
+            {cLeft && renderCard(cLeft, -118, 'vfx-card-left')}
+            {cRight && renderCard(cRight, 118, 'vfx-card-right')}
+            <g className="vfx-slam-in">
+              <circle r={34} fill="rgba(120,53,15,0.94)" stroke="#fde047" strokeWidth={3.5} />
+              <text y={10} textAnchor="middle" fontSize="24" fontWeight="900" fill="#fef08a" fontFamily="KaiTi, STKaiti, serif">VS</text>
+            </g>
+            {active.outcomeText && (
+              <g transform="translate(0, 128)" className="vfx-card-reveal">
+                <rect x={-168} y={-20} width={336} height={40} rx={20} fill="rgba(23,18,14,0.94)" stroke="#f59e0b" strokeWidth={2.4} />
+                <text y={6} textAnchor="middle" fontSize="16" fontWeight="900" fill="#fef3c7" fontFamily="KaiTi, STKaiti, serif">{active.outcomeText}</text>
+              </g>
+            )}
+          </g>
+        );
+      })()}
+
+      {/* ============ 亮牌/选牌/夺牌 Card Reveal & Clash ============ */}
+      {effectiveKind === 'card_clash' && (() => {
+        const cards = active.cards ?? [];
+        return (
+          <g transform={`translate(${SIZE / 2}, ${SIZE / 2})`}>
+            <circle r={135} fill="rgba(56,189,248,0.22)" className="vfx-burst" />
+            <circle r={96} fill="none" stroke="#7dd3fc" strokeWidth={2.8} strokeDasharray="12 6" className="vfx-shield-ripple" />
+            <g className="vfx-card-reveal">
+              {cards.length > 0 ? (
+                cards.map((c, idx) => {
+                  const spread = cards.length === 1 ? 0 : idx === 0 ? -74 : 74;
+                  const rot = cards.length === 1 ? 0 : idx === 0 ? -6 : 6;
+                  const ink = c.isRed ? '#dc2626' : '#0f172a';
+                  return (
+                    <g key={idx} transform={`translate(${spread}, -6) rotate(${rot})`}>
+                      <rect x={-56} y={-74} width={112} height={148} rx={11} fill="#fffbeb" stroke={c.winner ? '#f59e0b' : '#38bdf8'} strokeWidth={c.winner ? 4 : 2.6} />
+                      <rect x={-44} y={-88} width={88} height={22} rx={11} fill="rgba(15,23,42,0.92)" stroke="#7dd3fc" strokeWidth={1.4} />
+                      <text y={-73} textAnchor="middle" fontSize="12" fontWeight="800" fill="#e0f2fe">{c.seatLabel}</text>
+                      <text x={-40} y={-44} fontSize="20" fontWeight="900" fill={ink}>{c.suit}</text>
+                      <text x={-40} y={-20} fontSize="22" fontWeight="900" fill={ink}>{c.rank}</text>
+                      <text y={22} textAnchor="middle" fontSize="22" fontWeight="900" fill="#1c1917" fontFamily="KaiTi, STKaiti, serif">{c.name.slice(0, 4)}</text>
+                    </g>
+                  );
+                })
+              ) : (
+                <g>
+                  <rect x={-86} y={-42} width={172} height={84} rx={14} fill="rgba(15,23,42,0.92)" stroke="#7dd3fc" strokeWidth={3} />
+                  <text y={8} textAnchor="middle" fontSize="28" fontWeight="900" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">
+                    {active.subTitle ?? active.label}
+                  </text>
+                </g>
+              )}
+              {active.outcomeText && (
+                <g transform="translate(0, 108)">
+                  <rect x={-168} y={-19} width={336} height={38} rx={19} fill="rgba(15,23,42,0.94)" stroke="#38bdf8" strokeWidth={2.2} />
+                  <text y={6} textAnchor="middle" fontSize="15" fontWeight="800" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">{active.outcomeText}</text>
+                </g>
+              )}
+            </g>
+          </g>
+        );
+      })()}
+
       {/* Floating who-hit-whom scroll banner at top */}
       <g className="vfx-banner" transform={`translate(${SIZE / 2}, ${52})`}>
         <rect
@@ -577,7 +680,7 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
           fill="#fef3c7"
           fontFamily="KaiTi, STKaiti, serif"
         >
-          {active.label}
+          {active.subTitle ?? active.label}
         </text>
       </g>
     </svg>
