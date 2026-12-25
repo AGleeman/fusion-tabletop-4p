@@ -21,7 +21,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
               <li><strong>张飞【咆哮】/诸葛连弩</strong>：基础走空位仍限 1 次；额外打出【杀】牌可获得 <strong>仅限进攻吃子</strong> 的追击移动。</li>
               <li><strong>延时锦囊 &amp; UNO【跳过】</strong>：【UNO跳过】跳过整回合（延时锦囊留至下回合判定，主牌/军棋/麻将全跳过）；【乐不思蜀】可正常摸弃主牌与麻将，<strong>禁出牌与移棋</strong>；【兵粮寸断】可正常出牌与移棋，<strong>禁摸主牌与摸弃麻将</strong>。判定均支持司马懿/张角改判！</li>
               <li><strong>张辽【突袭】（摸牌阶段）</strong>：少摸 1 张牌，从对手处抽取 1 张主牌。</li>
-              <li><strong>棋子复活（自选位置）</strong>：先选阵亡棋子，再在<strong>本方棋盘范围内点击任意空位（含行营）</strong>放置；若本方棋盘位置已全部占满则无法复活。</li>
+              <li><strong>棋子复活（自选位置）</strong>：先选阵亡棋子，再在<strong>本方棋盘范围内点击任意空位（含行营；地雷仅限复活在本方最后两排）</strong>放置；若没有合法空位则无法复活。</li>
               <li><strong>手牌上限 = 武将血量×2（6/8 张） + UNO叠层</strong>（每喊 1 次 UNO 或<strong>打完手上所有 UNO 牌</strong>，均获得 +1 叠层，上限 +1 且可当桃/酒使用）。</li>
             </ul>
           </section>

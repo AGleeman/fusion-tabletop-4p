@@ -711,14 +711,21 @@ export function resolvePieceCombat(
 
 /**
  * All empty nodes strictly inside `seat`'s own 30-node territory (including 行营 camps and empty HQ).
- * Returns [] when every square in own territory is occupied (piece cannot be revived!).
+ * 地雷（mine）严格遵循军棋规则，仅允许复活到本方最后两排（lr >= 4）。
+ * Returns [] when no eligible square is available (piece cannot be revived!).
  */
 export function getReviveEligibleNodeIds(
   board: BoardState,
   seat: Seat,
-  _kind?: PieceKind
+  kind?: PieceKind
 ): string[] {
-  return TOPOLOGY.campNodesBySeat[seat].filter((n) => !board[n.id]).map((n) => n.id);
+  return TOPOLOGY.campNodesBySeat[seat]
+    .filter((n) => {
+      if (board[n.id]) return false;
+      if (kind === 'mine' && (n.lr ?? 0) < 4) return false;
+      return true;
+    })
+    .map((n) => n.id);
 }
 
 /** AI default revival picker strictly inside `seat`'s own territory (prefers 行营, then back-row normal slots). */

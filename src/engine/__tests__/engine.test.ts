@@ -2904,4 +2904,45 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
     l = dispatchAction(l, { type: 'END_TURN', seat: 1 });
     expect(l.turnPhase).toBe('end_mahjong');
   });
+
+  it('restricts mine revival strictly to back 2 rows (lr >= 4) and excludes mine when back 2 rows are full (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5100),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5100,
+    });
+    const row0Node = TOPOLOGY.campNodesBySeat[0].find((n) => n.lr === 0)!;
+    const backEmptyNode = TOPOLOGY.campNodesBySeat[0].find((n) => n.lr === 4)!;
+    s.board[row0Node.id] = null;
+    s.board[backEmptyNode.id] = null;
+    s.players[0].fallenPieces = ['mine'];
+
+    const mineSlots = getReviveEligibleNodeIds(s.board, 0, 'mine');
+    expect(mineSlots).not.toContain(row0Node.id);
+    expect(mineSlots).toContain(backEmptyNode.id);
+    expect(mineSlots.every((id) => (TOPOLOGY.nodes[id].lr ?? -1) >= 4)).toBe(true);
+
+    // Reject placing mine on row 0 via PLACE_REVIVE_PIECE
+    s.pendingPrompt = { kind: 'REVIVE_NODE_PICK', pickerSeat: 0, targetSeat: 0, pieceKind: 'mine', reason: '桃' };
+    expect(dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: row0Node.id })).toBe(s);
+    expect(s.board[row0Node.id]).toBeNull();
+
+    // Accept placing mine on back 2 rows (lr >= 4)
+    s = dispatchAction(s, { type: 'PLACE_REVIVE_PIECE', seat: 0, targetNodeId: backEmptyNode.id });
+    expect(s.board[backEmptyNode.id]?.kind).toBe('mine');
+
+    // Fill all back 2 rows while keeping row 0 empty -> mine cannot revive at all!
+    for (const n of TOPOLOGY.campNodesBySeat[0]) {
+      if ((n.lr ?? 0) >= 4 && !s.board[n.id]) {
+        s.board[n.id] = { id: `fill_${n.id}`, owner: 0, kind: 'platoon', revealed: false };
+      }
+    }
+    s.players[0].fallenPieces = ['mine', 'engineer'];
+    expect(getReviveEligibleNodeIds(s.board, 0, 'mine')).toEqual([]);
+    expect(getRevivablePieceKinds(s, 0)).not.toContain('mine');
+    expect(getRevivablePieceKinds(s, 0)).toContain('engineer');
+  });
 });

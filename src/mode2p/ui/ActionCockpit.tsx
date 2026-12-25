@@ -1544,7 +1544,7 @@ export const ActionCockpit: React.FC<Props> = ({
           <strong>
             ✨ {prompt.reason}：请在上方棋盘{' '}
             {prompt.targetSeat === mySeat ? '我方' : `${SEAT_SHORT[prompt.targetSeat]}军`}
-            高亮的本方空位（含行营，不可越界）点击放置复活棋子【{PIECE_META[prompt.pieceKind].label}】！
+            高亮的本方空位（{prompt.pieceKind === 'mine' ? '地雷仅限本方最后两排' : '含行营，不可越界'}）点击放置复活棋子【{PIECE_META[prompt.pieceKind].label}】！
           </strong>
         </div>
       )}
