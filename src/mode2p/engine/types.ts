@@ -276,6 +276,7 @@ export interface PlayerState {
   tianxiangUsedThisTurn?: boolean;
   beigeUsedThisTurn?: boolean;
   offTurnSwapUsed?: boolean;
+  autoSwapGenerals?: boolean;
   handLimit: number;
   fallenPieces: PieceKind[];
   chained: boolean;
@@ -729,6 +730,7 @@ export interface GameConfig {
   dualGenerals?: boolean;
   benchMode?: 'all12' | 'split6';
   enemyAutoSwap?: boolean;
+  playerAutoSwap?: boolean;
 }
 
 export interface GameState {
@@ -838,6 +840,8 @@ export type GameAction =
   | { type: 'RESPOND_GUANXING'; seat: Seat; topCardIds: string[]; bottomCardIds: string[] }
   | { type: 'SET_GENERAL'; seat: Seat; generalId: GeneralId }
   | { type: 'QUEUE_GENERAL_SWAP'; seat: Seat; slot: 'primary' | 'secondary'; generalId: GeneralId }
+  | { type: 'TOGGLE_AUTO_SWAP_GENERALS'; seat: Seat; enabled: boolean }
+  | { type: 'AI_PICK_BENCH_GENERAL'; seat: Seat }
   | { type: 'SET_DINGQUE'; seat: Seat; suit: MahjongSuit }
   | { type: 'RESPOND_GUICAI'; seat: Seat; cardId?: string }
   | { type: 'RESPOND_TUXI'; seat: Seat; targetSeats: Seat[]; handIndices?: Partial<Record<Seat, number>> }

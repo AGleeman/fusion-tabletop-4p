@@ -41,6 +41,7 @@ import {
   hasAwakened,
   hasGeneral,
   hasUsedLimited,
+  pickBestGeneralForSeat,
 } from '../gameEngine';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
@@ -2731,5 +2732,46 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
     s = dispatchAction(s, { type: 'PLAY_UNO_CARD', seat: 2, cardId: blueRevOff.id });
     expect(s.turnDirection).toBe(-1);
     expect(s.lastEffect?.kind).toBe('uno_reverse');
+  });
+
+  it('supports AI auto-pick / auto-swap generals (playerAutoSwap, TOGGLE_AUTO_SWAP_GENERALS, AI_PICK_BENCH_GENERAL, manual override) (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: true,
+      playerAutoSwap: true,
+      enemyAutoSwap: true,
+      playerGeneral: 'guanyu',
+      seatGenerals: { 0: 'guanyu', 1: 'caocao', 2: 'liubei', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 5090),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5090,
+    });
+    expect(s.players[0].autoSwapGenerals).toBe(true);
+    const picked = pickBestGeneralForSeat(s, 0, ['guanyu', 'zhangfei', 'zhugeliang', 'simayi'], true);
+    expect(['guanyu', 'zhangfei', 'zhugeliang', 'simayi']).toContain(picked);
+
+    // One-click AI recommendation queues optimal bench general(s) when current pair is suboptimal
+    s.pendingPrompt = null;
+    s.players[0].generalId = 'lumeng';
+    s.players[0].secondaryGeneralId = 'caocao';
+    s = dispatchAction(s, { type: 'AI_PICK_BENCH_GENERAL', seat: 0 });
+    expect(s.players[0].pendingGeneralId || s.players[0].pendingSecondaryGeneralId).toBeTruthy();
+
+    // Manual override replaces queued pick and stays intact across the swap
+    s = dispatchAction(s, { type: 'QUEUE_GENERAL_SWAP', seat: 0, slot: 'primary', generalId: 'zhaoyun' });
+    expect(s.players[0].pendingGeneralId).toBe('zhaoyun');
+    s.pendingPrompt = null;
+    s.players[0].mainHand = [];
+    s.turnFlags.movedPiece = true;
+    s = dispatchAction(s, { type: 'END_TURN', seat: 0 });
+    expect(s.players[0].generalId).toBe('zhaoyun');
+
+    // Toggle off & back on
+    s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: false });
+    expect(s.players[0].autoSwapGenerals).toBe(false);
+    s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: true });
+    expect(s.players[0].autoSwapGenerals).toBe(true);
   });
 });

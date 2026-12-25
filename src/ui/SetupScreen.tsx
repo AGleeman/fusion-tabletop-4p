@@ -65,6 +65,7 @@ interface Props {
             dualGenerals: boolean;
             benchMode: 'all12' | 'split6';
             enemyAutoSwap: boolean;
+            playerAutoSwap?: boolean;
             formation: Record<string, PieceKind>;
             initialPrimary: GeneralId;
             initialSecondary: GeneralId;
@@ -174,6 +175,7 @@ export const SetupScreen: React.FC<Props> = ({
   const [fmDualGenerals, setFmDualGenerals] = useState(true);
   const [fmBenchMode, setFmBenchMode] = useState<'all12' | 'split6'>('all12');
   const [fmEnemyAutoSwap, setFmEnemyAutoSwap] = useState(true);
+  const [fmPlayerAutoSwap, setFmPlayerAutoSwap] = useState(false);
   const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
   const [enabledPacks, setEnabledPacks] = useState<GeneralPack[]>([...ALL_GENERAL_PACKS]);
   const [savedFormations, setSavedFormations] = useState<SavedFormationEntry[]>(() => loadSavedFormations());
@@ -615,6 +617,24 @@ export const SetupScreen: React.FC<Props> = ({
                   {pk}
                 </button>
               ))}
+              <button
+                type="button"
+                className="btn btn-xs btn-gold"
+                onClick={() => {
+                  const available = enabledGeneralIds.filter((gid) => {
+                    if (packFilter !== '全部' && GENERALS[gid].pack !== packFilter) return false;
+                    return !takenBySeat.has(gid) || currentGeneral === gid;
+                  });
+                  const pool = available.length > 0 ? available : enabledGeneralIds.filter((gid) => !takenBySeat.has(gid));
+                  if (pool.length === 0) return;
+                  const alt = pool.filter((gid) => gid !== currentGeneral);
+                  const pickPool = alt.length > 0 ? alt : pool;
+                  handleGeneralPick(pickPool[Math.floor(Math.random() * pickPool.length)]);
+                }}
+                title="随机挑选一名可用的武将（自动避开其他席位已选武将）"
+              >
+                🤖 AI自动选将
+              </button>
               <span className="pack-count-hint">
                 共 {enabledGeneralIds.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将
               </span>
@@ -838,7 +858,7 @@ export const SetupScreen: React.FC<Props> = ({
                     双方随机平分武将池
                   </button>
                 </div>
-                <label className="switch-label" style={{ marginBottom: 10 }}>
+                <label className="switch-label" style={{ marginBottom: 6 }}>
                   <input
                     type="checkbox"
                     checked={fmEnemyAutoSwap}
@@ -846,12 +866,38 @@ export const SetupScreen: React.FC<Props> = ({
                   />
                   <span>允许敌方 AI 根据局势自动轮换武将（单人模式也可随时手动指定敌方武将测试）</span>
                 </label>
+                <label className="switch-label" style={{ marginBottom: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={fmPlayerAutoSwap}
+                    onChange={(e) => setFmPlayerAutoSwap(e.target.checked)}
+                  />
+                  <span>🤖 我方也开启 AI 自动选将（全托管观战，局内可随时开关或手动换将）</span>
+                </label>
 
                 <div className="panel-title-row" style={{ marginTop: 4 }}>
                   <h3>初始主将：{GENERALS[playerGeneral].name}</h3>
                   {fmDualGenerals && (
                     <span className="dq-tag">初始副将：{GENERALS[secondaryGeneral].name}</span>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-gold"
+                    onClick={() => {
+                      const pool = enabledGeneralIds.filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter);
+                      const usePool = pool.length >= 2 ? pool : enabledGeneralIds;
+                      if (usePool.length === 0) return;
+                      const p1 = usePool[Math.floor(Math.random() * usePool.length)];
+                      setPlayerGeneral(p1);
+                      if (fmDualGenerals) {
+                        const rest = usePool.filter((id) => id !== p1);
+                        if (rest.length > 0) setSecondaryGeneral(rest[Math.floor(Math.random() * rest.length)]);
+                      }
+                    }}
+                    title="随机挑选初始主将（双将模式下自动配一名不重复副将）"
+                  >
+                    🤖 AI自动选将
+                  </button>
                 </div>
                 {renderPackToggleBar(false)}
                 <div className="pack-filter-row">
@@ -928,6 +974,7 @@ export const SetupScreen: React.FC<Props> = ({
                         dualGenerals: fmDualGenerals,
                         benchMode: fmBenchMode,
                         enemyAutoSwap: fmEnemyAutoSwap,
+                        playerAutoSwap: fmPlayerAutoSwap,
                         formation: formation2P,
                         initialPrimary: playerGeneral,
                         initialSecondary: secondaryGeneral === playerGeneral

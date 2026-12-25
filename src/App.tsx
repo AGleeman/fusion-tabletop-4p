@@ -15,7 +15,7 @@ import {
   formatSeatLabel,
   isEnemy,
 } from './engine/types';
-import { canBonusAttackWithChess, createInitialState, dispatchAction, getPendingActorSeat, getRemainingChessMoves } from './engine/gameEngine';
+import { canBonusAttackWithChess, createInitialState, dispatchAction, getPendingActorSeat, getRemainingChessMoves, pickBestGeneralForSeat } from './engine/gameEngine';
 import {
   generatePresetFormation,
   getLegalMoves,
@@ -2193,6 +2193,17 @@ export const App: React.FC = () => {
                 <>
                   <p className="dice-note">
                     先手已定（{SEAT_SHORT[gameState.openingDice.winnerSeat]}军率先行动）！所有玩家武将池互斥无重复，选完立即进入麻将定缺：
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-gold"
+                      style={{ marginLeft: 8 }}
+                      onClick={() => {
+                        const pick = pickBestGeneralForSeat(gameState, mySeat, myPool, gameState.openingDice.winnerSeat === mySeat);
+                        if (pick !== 'none') handleDispatch({ type: 'PICK_OPENING_GENERAL', seat: mySeat, generalId: pick });
+                      }}
+                    >
+                      🤖 AI 自动选将
+                    </button>
                   </p>
                   <div className="general-pick-grid">
                     {myPool.map((gid, idx) => {
@@ -2294,6 +2305,21 @@ export const App: React.FC = () => {
               </div>
               <p className="dice-note">
                 先手已定（{SEAT_SHORT[gameState.openingDice.winnerSeat]}军率先行动）！请在倒计时结束前选定本局主将。
+                <button
+                  type="button"
+                  className="btn btn-xs btn-gold"
+                  style={{ marginLeft: 8 }}
+                  onClick={() => {
+                    const pick = pickBestGeneralForSeat(gameState, mySeat, generalCandidates, gameState.openingDice.winnerSeat === mySeat);
+                    if (pick !== 'none') {
+                      handleDispatch({ type: 'SET_GENERAL', seat: mySeat, generalId: pick });
+                      setPickTimeLeft(DINGQUE_PICK_SECONDS);
+                      setOpeningStep('dingque');
+                    }
+                  }}
+                >
+                  🤖 AI 自动选将
+                </button>
               </p>
               <div className="general-pick-grid">
                 {generalCandidates.map((gid, idx) => {

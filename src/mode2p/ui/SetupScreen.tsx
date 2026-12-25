@@ -533,6 +533,24 @@ export const SetupScreen: React.FC<Props> = ({
                   {pk}
                 </button>
               ))}
+              <button
+                type="button"
+                className="btn btn-xs btn-gold"
+                onClick={() => {
+                  const available = enabledGeneralIds.filter((gid) => {
+                    if (packFilter !== '全部' && GENERALS[gid].pack !== packFilter) return false;
+                    return !takenBySeat.has(gid) || currentGeneral === gid;
+                  });
+                  const pool = available.length > 0 ? available : enabledGeneralIds.filter((gid) => !takenBySeat.has(gid));
+                  if (pool.length === 0) return;
+                  const alt = pool.filter((gid) => gid !== currentGeneral);
+                  const pickPool = alt.length > 0 ? alt : pool;
+                  handleGeneralPick(pickPool[Math.floor(Math.random() * pickPool.length)]);
+                }}
+                title="随机挑选一名可用的武将（自动避开其他席位已选武将）"
+              >
+                🤖 AI自动选将
+              </button>
               <span className="pack-count-hint">
                 共 {enabledGeneralIds.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将
               </span>

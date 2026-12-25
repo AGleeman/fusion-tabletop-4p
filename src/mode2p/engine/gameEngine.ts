@@ -364,33 +364,69 @@ function scoreBenchGeneralForTurn(state: GameState, p: PlayerState, gId: General
   }
 }
 
+export function pickBestGeneralForSeat(
+  state: GameState,
+  seat: Seat,
+  candidates: GeneralId[],
+  isMyTurn = true
+): GeneralId {
+  if (candidates.length === 0) return 'none';
+  const pl = state.players[seat];
+  if (!pl) return candidates[0];
+  let best = candidates[0];
+  let bestScore = scoreBenchGeneralForTurn(state, pl, best, isMyTurn);
+  for (let i = 1; i < candidates.length; i++) {
+    const gid = candidates[i];
+    const s = scoreBenchGeneralForTurn(state, pl, gid, isMyTurn);
+    if (s > bestScore) {
+      bestScore = s;
+      best = gid;
+    }
+  }
+  return best;
+}
+
+export function queueAiBestBenchGenerals(
+  state: GameState,
+  pl: PlayerState,
+  isUpcoming: boolean
+): boolean {
+  const bench = pl.generalBench;
+  if (!bench || bench.length < 2) return false;
+  const ranked = [...bench].sort(
+    (a, b) => scoreBenchGeneralForTurn(state, pl, b, isUpcoming) - scoreBenchGeneralForTurn(state, pl, a, isUpcoming)
+  );
+  let queued = false;
+  if (ranked[0] && ranked[0] !== pl.generalId && !(state.dualGenerals && ranked[0] === pl.secondaryGeneralId)) {
+    pl.pendingGeneralId = ranked[0];
+    queued = true;
+  }
+  if (state.dualGenerals) {
+    const effP = pl.pendingGeneralId ?? pl.generalId;
+    const bestSec = ranked.find((id) => id !== effP);
+    if (bestSec && bestSec !== pl.secondaryGeneralId) {
+      pl.pendingSecondaryGeneralId = bestSec;
+      queued = true;
+    }
+  }
+  return queued;
+}
+
 function applyPendingGeneralSwaps(
   state: GameState,
   upcomingSeat: Seat,
   stage: '回合开始' | '回合结束' = '回合开始'
 ): void {
   if (!state.enableGenerals) return;
-  if (state.formationMode && state.enemyAutoSwap) {
+  if (state.formationMode) {
     for (const pl of state.players) {
-      if (pl.eliminated || pl.seat === 0) continue;
+      if (pl.eliminated) continue;
+      const shouldAuto = Boolean(pl.autoSwapGenerals || (state.enemyAutoSwap && pl.seat !== 0 && pl.isBot));
+      if (!shouldAuto) continue;
       if (stage === '回合结束' && pl.seat !== state.currentSeat) continue;
-      const bench = pl.generalBench;
-      if (!bench || bench.length < 2) continue;
       if (pl.pendingGeneralId || pl.pendingSecondaryGeneralId) continue;
       const isUpcoming = stage === '回合开始' && upcomingSeat === pl.seat;
-      const ranked = [...bench].sort(
-        (a, b) => scoreBenchGeneralForTurn(state, pl, b, isUpcoming) - scoreBenchGeneralForTurn(state, pl, a, isUpcoming)
-      );
-      if (ranked[0] && ranked[0] !== pl.generalId && !(state.dualGenerals && ranked[0] === pl.secondaryGeneralId)) {
-        pl.pendingGeneralId = ranked[0];
-      }
-      if (state.dualGenerals) {
-        const effP = pl.pendingGeneralId ?? pl.generalId;
-        const bestSec = ranked.find((id) => id !== effP);
-        if (bestSec && bestSec !== pl.secondaryGeneralId) {
-          pl.pendingSecondaryGeneralId = bestSec;
-        }
-      }
+      queueAiBestBenchGenerals(state, pl, isUpcoming);
     }
   }
   for (const pl of state.players) {
@@ -2062,6 +2098,9 @@ export function createInitialState(config: GameConfig): GameState {
         name: config.seatNames?.[s] ?? SEAT_NAMES[s],
         isBot: config.seatBots ? config.seatBots[s] : (config.formationMode ? true : s !== 0),
         isManaged: false,
+        autoSwapGenerals: Boolean(
+          config.formationMode && ((s === 0 && config.playerAutoSwap) || (s !== 0 && config.enemyAutoSwap))
+        ),
         eliminated: false,
         flagRevealed: false,
         generalId: 'none' as GeneralId,
@@ -5889,6 +5928,47 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
             ? `📋 ${SEAT_SHORT[action.seat]}军预约下回合切换为【${def.name}】（下回合开始前生效）`
             : `↩ ${SEAT_SHORT[action.seat]}军取消了武将更换预约`
         );
+      }
+      return state;
+    }
+
+    // ----- 12a-3. AI Auto-Pick / Auto-Swap Generals (排兵布阵模式) -----
+    case 'TOGGLE_AUTO_SWAP_GENERALS': {
+      if (!state.enableGenerals || !state.formationMode) return prevState;
+      const p = state.players[action.seat];
+      if (!p) return prevState;
+      p.autoSwapGenerals = action.enabled;
+      addLog(
+        state,
+        'general',
+        `🤖 ${SEAT_SHORT[action.seat]}军${action.enabled ? '开启' : '关闭'}了【AI 自动选将】${action.enabled ? '（每回合自动挑选最优武将，手动点击仍可覆盖本轮预约）' : ''}！`
+      );
+      if (action.enabled && !p.pendingGeneralId && !p.pendingSecondaryGeneralId) {
+        if (queueAiBestBenchGenerals(state, p, state.currentSeat === action.seat)) {
+          const nextP = p.pendingGeneralId as GeneralId | null;
+          const nextS = p.pendingSecondaryGeneralId as GeneralId | null;
+          const pickedLabel = nextP ? GENERALS[nextP].name : GENERALS[p.generalId].name;
+          const secLabel = state.dualGenerals && nextS ? ` / 副将【${GENERALS[nextS].name}】` : '';
+          addLog(state, 'general', `🤖 【AI 自动选将】为${SEAT_SHORT[action.seat]}军预约主将【${pickedLabel}】${secLabel}！`);
+        }
+      }
+      return state;
+    }
+
+    case 'AI_PICK_BENCH_GENERAL': {
+      if (!state.enableGenerals || !state.formationMode) return prevState;
+      const p = state.players[action.seat];
+      if (!p) return prevState;
+      p.pendingGeneralId = null;
+      p.pendingSecondaryGeneralId = null;
+      if (queueAiBestBenchGenerals(state, p, state.currentSeat === action.seat)) {
+        const nextP = p.pendingGeneralId as GeneralId | null;
+        const nextS = p.pendingSecondaryGeneralId as GeneralId | null;
+        const pickedLabel = nextP ? GENERALS[nextP].name : GENERALS[p.generalId].name;
+        const secLabel = state.dualGenerals && nextS ? ` / 副将【${GENERALS[nextS].name}】` : '';
+        addLog(state, 'general', `🤖 【AI 推荐选将】为${SEAT_SHORT[action.seat]}军预约主将【${pickedLabel}】${secLabel}！`);
+      } else {
+        addLog(state, 'general', `🤖 【AI 推荐选将】${SEAT_SHORT[action.seat]}军当前阵容已是最优，无需更换`);
       }
       return state;
     }

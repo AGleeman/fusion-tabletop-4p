@@ -13,7 +13,7 @@ import {
   formatSeatLabel,
   isEnemy,
 } from './engine/types';
-import { canBonusAttackWithChess, createInitialState, dispatchAction, getPendingActorSeat, getRemainingChessMoves } from './engine/gameEngine';
+import { canBonusAttackWithChess, createInitialState, dispatchAction, getPendingActorSeat, getRemainingChessMoves, pickBestGeneralForSeat } from './engine/gameEngine';
 import {
   generatePresetFormation,
   getLegalMoves,
@@ -197,6 +197,7 @@ export type TwoPlayerLaunchRequest =
         dualGenerals: boolean;
         benchMode: 'all12' | 'split6';
         enemyAutoSwap: boolean;
+        playerAutoSwap?: boolean;
         formation: Record<string, PieceKind>;
         initialPrimary: GeneralId;
         initialSecondary: GeneralId;
@@ -1174,6 +1175,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         dualGenerals: launch.opts.dualGenerals,
         benchMode: launch.opts.benchMode,
         enemyAutoSwap: launch.opts.enemyAutoSwap,
+        playerAutoSwap: launch.opts.playerAutoSwap,
         playerGeneral: launch.opts.initialPrimary,
         seatGenerals: { 0: launch.opts.initialPrimary },
         seatSecondaryGenerals: launch.opts.dualGenerals ? { 0: launch.opts.initialSecondary } : undefined,
@@ -1923,6 +1925,20 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               </div>
               <p className="dice-note">
                 先手已定（{SEAT_SHORT[gameState.openingDice.winnerSeat]}军率先行动）！选将完毕直接开战（极速麻将无定缺）。
+                <button
+                  type="button"
+                  className="btn btn-xs btn-gold"
+                  style={{ marginLeft: 8 }}
+                  onClick={() => {
+                    const pick = pickBestGeneralForSeat(gameState, mySeat, generalCandidates, gameState.openingDice.winnerSeat === mySeat);
+                    if (pick !== 'none') {
+                      handleDispatch({ type: 'SET_GENERAL', seat: mySeat, generalId: pick });
+                      setOpeningStep('none');
+                    }
+                  }}
+                >
+                  🤖 AI 自动选将
+                </button>
               </p>
               <div className="general-pick-grid">
                 {generalCandidates.map((gid, idx) => {
@@ -2001,6 +2017,17 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 <>
                   <p className="dice-note">
                     先手已定（{SEAT_SHORT[gameState.openingDice.winnerSeat]}军率先行动）！双方武将池互斥无重复，选完立即开战：
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-gold"
+                      style={{ marginLeft: 8 }}
+                      onClick={() => {
+                        const pick = pickBestGeneralForSeat(gameState, mySeat, myPool, gameState.openingDice.winnerSeat === mySeat);
+                        if (pick !== 'none') handleDispatch({ type: 'PICK_OPENING_GENERAL', seat: mySeat, generalId: pick });
+                      }}
+                    >
+                      🤖 AI 自动选将
+                    </button>
                   </p>
                   <div className="general-pick-grid">
                     {myPool.map((gid, idx) => {

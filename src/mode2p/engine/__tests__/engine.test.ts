@@ -33,6 +33,7 @@ import {
   hasGeneral,
   hasUsedLimited,
   isCardUsableAsSha,
+  pickBestGeneralForSeat,
 } from '../gameEngine';
 import { GENERALS, PLAYABLE_GENERAL_IDS, getEnabledGeneralIds } from '../generals';
 import { computeBotAction } from '../../ai/botController';
@@ -1470,5 +1471,44 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Mahjong VFX, UNO Rever
     expect(s.currentSeat).toBe(0);
     expect(s.players[0].generalId).toBe('caocao');
     expect(s.players[0].offTurnSwapUsed).toBe(false);
+  });
+
+  it('supports AI auto-pick / auto-swap generals (playerAutoSwap, TOGGLE_AUTO_SWAP_GENERALS, AI_PICK_BENCH_GENERAL, manual override) (2P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      dualGenerals: false,
+      benchMode: 'all12',
+      playerAutoSwap: true,
+      enemyAutoSwap: true,
+      playerGeneral: 'guanyu',
+      seatGenerals: { 0: 'guanyu', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 6090),
+      firstSeat: 0,
+      seed: 6090,
+    });
+    expect(s.players[0].autoSwapGenerals).toBe(true);
+    const best = pickBestGeneralForSeat(s, 0, ['guanyu', 'sunquan', 'zhugeliang'], true);
+    expect(['guanyu', 'sunquan', 'zhugeliang']).toContain(best);
+
+    // Turning off auto-swap stops automatic queuing
+    s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: false });
+    expect(s.players[0].autoSwapGenerals).toBe(false);
+
+    // One-click AI_PICK_BENCH_GENERAL queues optimal bench general immediately
+    s = dispatchAction(s, { type: 'AI_PICK_BENCH_GENERAL', seat: 0 });
+    expect(s.players[0].pendingGeneralId).toBeTruthy();
+
+    // Manual override beats auto pick on END_TURN
+    s = dispatchAction(s, { type: 'QUEUE_GENERAL_SWAP', seat: 0, slot: 'primary', generalId: 'zhaoyun' });
+    expect(s.players[0].pendingGeneralId).toBe('zhaoyun');
+    s.players[0].mainHand = [];
+    s.turnFlags.movedPiece = true;
+    s = dispatchAction(s, { type: 'END_TURN', seat: 0 });
+    expect(s.players[0].generalId).toBe('zhaoyun');
+
+    // Re-enabling auto-swap immediately queues a recommendation when no pending pick exists
+    s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: true });
+    expect(s.players[0].autoSwapGenerals).toBe(true);
   });
 });

@@ -84,6 +84,33 @@ export const FormationBenchDock: React.FC<Props> = ({
           </span>
           <button
             type="button"
+            className={`btn btn-sm ${me.autoSwapGenerals ? 'btn-gold' : ''}`}
+            onClick={() =>
+              onDispatch({
+                type: 'TOGGLE_AUTO_SWAP_GENERALS',
+                seat: mySeat,
+                enabled: !me.autoSwapGenerals,
+              })
+            }
+            title="开启后 AI 每回合自动为你挑选最优武将（你仍可手动点击覆盖本轮预约）"
+          >
+            {me.autoSwapGenerals ? '🤖 AI自动选将：开' : '🤖 AI自动选将：关'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              onDispatch({
+                type: 'AI_PICK_BENCH_GENERAL',
+                seat: mySeat,
+              })
+            }
+            title="由 AI 根据当前手牌和局势立即为你预约最优武将"
+          >
+            ✨ AI推荐选将
+          </button>
+          <button
+            type="button"
             className={`btn btn-sm ${benchCollapsed ? 'btn-primary' : ''}`}
             onClick={() => setBenchCollapsed((v) => !v)}
           >
@@ -119,6 +146,9 @@ export const FormationBenchDock: React.FC<Props> = ({
               <span className="bench-skill-tags">{activePrimary.skillNames.join(' · ')}</span>
             </div>
             <div className="bench-active-desc">{activePrimary.summary}</div>
+            {me.autoSwapGenerals && (
+              <div className="bench-pending-pill">🤖 已开启 AI 自动选将（手动点击仍可覆盖本轮预约）</div>
+            )}
             {pendingPrimary && (
               <div className="bench-pending-pill">⏳ 下回合切换为：{pendingPrimary.name}（{pendingPrimary.skillNames.join('·')}）</div>
             )}
