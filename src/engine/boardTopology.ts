@@ -485,7 +485,7 @@ export function getLegalMoveMap(
   if (fromNode.isRail) {
     const actsAsEngineer =
       piece.kind === 'engineer' ||
-      (engineerBuffActive && PIECE_META[piece.kind].infantry);
+      (engineerBuffActive && PIECE_META[piece.kind].mobile);
 
     if (actsAsEngineer) {
       // Full BFS across rails (turning freely)

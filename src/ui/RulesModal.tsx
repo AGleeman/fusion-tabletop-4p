@@ -39,7 +39,7 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
           <section>
             <h3>3. 四人斗地主 &amp; 四川血流麻将</h3>
             <ul>
-              <li><strong>飞机</strong>：全体步兵获得空降工兵 BUFF（2回合）；<strong>炸弹/王炸</strong>：倍率 ×2 + 空袭敌子；<strong>无人能接</strong>：同时获 +1 额外移动与 +1 斗地主叠层（可当 杀/闪/酒/桃/麻将摸切）。</li>
+              <li><strong>飞机</strong>：所有可移动棋子<strong>永久工兵化</strong>（铁路任意拐弯 + 可排雷）；<strong>炸弹/王炸</strong>：倍率 ×2 + 空袭敌子（王炸另清延时锦囊）；<strong>顺子（≥5张）</strong>：点选消灭敌方 1 枚前线营外棋子（≥7 张大顺子再摸 2 张）；<strong>三张/三带</strong>：本回合战力临时 +1；<strong>对子/连对</strong>：侦察 1/2 枚暗棋；<strong>单张</strong>：仅获 +1 叠层（不加移动）；其他牌型无人能接另获 +1 额外移动与 +1 叠层（可当 杀/闪/酒/桃/麻将摸切）。</li>
               <li><strong>四川血流麻将（108 张）</strong>：开局定缺，回合结束必打 1 张；每次胡牌发射 <strong>1~2 枚导弹</strong>（仅可摧毁敌方<strong>大本营与行营外</strong>的<strong>非军旗</strong>棋子——第1发及后续任意发、亮旗后均不可攻击军旗、两个大本营及行营内棋子）；<strong>侦察暗棋</strong>对两个大本营一视同仁（均不可侦察，不泄露旗位）；碰完先打 1 张手牌；明/暗/补杠补摸 1 张（支持杠上开花 ×2番）+ 2 张主牌；<strong>牌墙摸空后触发流局，全员重新摸牌并重置右上角摸牌计数</strong>。</li>
             </ul>
           </section>

@@ -189,7 +189,11 @@ export const PlayerPanels: React.FC<Props> = ({
                   <span>麻将:{p.mahjongHand.length}</span>
                   <span className="dq-tag">缺{SUIT_LABEL[p.dingque]}</span>
                   {p.huCount > 0 && <span className="hu-badge">胡×{p.huCount} 🚀</span>}
-                  {p.engineerBuffRounds > 0 && <span className="buff-badge">✈️工兵{p.engineerBuffRounds}</span>}
+                  {p.engineerBuffRounds > 0 && (
+                    <span className="buff-badge">
+                      {p.engineerBuffRounds >= 999 ? '✈️永久工兵' : `✈️工兵${p.engineerBuffRounds}`}
+                    </span>
+                  )}
                   {p.chained && <span className="chain-badge">⛓连环</span>}
                   {skipped && <span className="skip-badge">⊘下回跳过</span>}
                   {p.flagRevealed && !p.eliminated && <span className="flag-badge">🚩明旗</span>}

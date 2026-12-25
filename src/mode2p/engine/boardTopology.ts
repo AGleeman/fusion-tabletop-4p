@@ -437,7 +437,7 @@ export function getLegalMoveMap(
   // 2. Rail travel
   if (fromNode.isRail) {
     const actsAsEngineer =
-      piece.kind === 'engineer' || (engineerBuffActive && PIECE_META[piece.kind].infantry);
+      piece.kind === 'engineer' || (engineerBuffActive && PIECE_META[piece.kind].mobile);
 
     if (actsAsEngineer) {
       const visited = new Set<string>([fromId]);

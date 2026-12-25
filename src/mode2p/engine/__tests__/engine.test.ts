@@ -1878,4 +1878,53 @@ describe('Batch 1 Generals (2P Parity — 85将)', () => {
     }
     expect(sawShelie).toBe(true);
   });
+
+  it('applies rebalanced DDZ rules: permanent airplane buff, single stack-only, triple +1 combat only, straight kill (+2 draw on >=7) (2P)', () => {
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 8601),
+      firstSeat: 0,
+      seed: 8601,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    s.unoActiveColor = 'green';
+    s.turnFlags.movedPiece = false;
+
+    // Airplane -> permanent all-mobile engineer buff (999)
+    const air = [8, 8, 8, 9, 9, 9].map((rk, i) => makeCard(`a2_${i}`, '扑克', 'spade', rk, { category: 'poker' }));
+    s.players[0].mainHand = [...air];
+    s.players[1].mainHand = [];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: air.map((c) => c.id) });
+    expect(s.players[0].engineerBuffRounds).toBe(999);
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+
+    // Single -> +1 stack ONLY, NO +1 extra move
+    const single = makeCard('sg2_1', '杀', 'club', 5);
+    const mvBefore = s.turnFlags.extraMovesRemaining;
+    const stBefore = s.players[0].extraBasicBonus;
+    s.players[0].mainHand = [single];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: [single.id] });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+    expect(s.players[0].extraBasicBonus).toBe(stBefore + 1);
+    expect(s.turnFlags.extraMovesRemaining).toBe(mvBefore);
+
+    // Triple -> +1 combat bonus ONLY (no kill, no draw)
+    const tri = [7, 7, 7].map((rk, i) => makeCard(`tr2_${i}`, '闪', 'heart', rk));
+    s.players[0].mainHand = [...tri];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: tri.map((c) => c.id) });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+    expect(s.pendingPrompt).toBeNull();
+    expect(s.players[0].turnCombatBonus).toBe(1);
+    expect(s.players[0].mainHand.length).toBe(0);
+
+    // 7-card straight -> +2 draw & PICK_OUTSIDE_PIECE
+    const st7 = [3, 4, 5, 6, 7, 8, 9].map((rk, i) => makeCard(`s72_${i}`, '扑克', 'diamond', rk, { category: 'poker' }));
+    s.players[0].mainHand = [...st7];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: st7.map((c) => c.id) });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+    expect(s.players[0].mainHand.length).toBe(2);
+    expect(s.pendingPrompt?.kind).toBe('PICK_OUTSIDE_PIECE');
+  });
 });

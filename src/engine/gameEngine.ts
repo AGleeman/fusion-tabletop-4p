@@ -1883,7 +1883,7 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
   p.wineActive = false;
   p.leBuSiShuActive = false;
   p.bingLiangActive = false;
-  if (p.engineerBuffRounds > 0) {
+  if (p.engineerBuffRounds > 0 && p.engineerBuffRounds < 999) {
     p.engineerBuffRounds -= 1;
     if (p.engineerBuffRounds === 0) {
       addLog(state, 'ddz', `${SEAT_SHORT[cur]}军的【✈️ 空降工兵】BUFF 已结束`);
@@ -2833,15 +2833,20 @@ function resolveWinningDdzChain(state: GameState, chain: DdzChainState): void {
   const winner = chain.lastPlayerSeat;
   const combo = chain.activeCombo;
   state.players[winner].extraBasicBonus += 1;
-  if (winner === state.currentSeat) {
-    state.turnFlags.extraMovesRemaining += 1;
-  } else {
-    state.players[winner].extraChessBonus += 1;
+  const grantMove = combo.type !== 'single';
+  if (grantMove) {
+    if (winner === state.currentSeat) {
+      state.turnFlags.extraMovesRemaining += 1;
+    } else {
+      state.players[winner].extraChessBonus += 1;
+    }
   }
   addLog(
     state,
     'ddz',
-    `🏆 斗地主【${combo.label}】全场无人能接！${SEAT_SHORT[winner]}军默认获得【+1 额外军棋移动】与【+1 斗地主叠层】（当前 ×${state.players[winner].extraBasicBonus}，可当 杀 / 闪 / 桃 / 酒 或麻将摸切）！`
+    grantMove
+      ? `🏆 斗地主【${combo.label}】全场无人能接！${SEAT_SHORT[winner]}军获得【+1 额外军棋移动】与【+1 斗地主叠层】（当前 ×${state.players[winner].extraBasicBonus}，可当 杀 / 闪 / 桃 / 酒 或麻将摸切）！`
+      : `🏆 斗地主【${combo.label}】全场无人能接！${SEAT_SHORT[winner]}军获得【+1 斗地主叠层】（单张不加移动，当前 ×${state.players[winner].extraBasicBonus}）！`
   );
 
   if (combo.type === 'pair' || combo.type === 'pair_straight') {
@@ -2869,17 +2874,28 @@ function resolveWinningDdzChain(state: GameState, chain: DdzChainState): void {
       addLog(state, 'ddz', `🔭 【连对双翼侦察】${SEAT_SHORT[winner]}军连揭敌方 2 枚暗棋！`);
     }
   } else if (combo.type === 'triple' || combo.type === 'triple_one' || combo.type === 'triple_pair') {
+    state.players[winner].turnCombatBonus = (state.players[winner].turnCombatBonus ?? 0) + 1;
+    addLog(
+      state,
+      'ddz',
+      `⚔ ${SEAT_SHORT[winner]}军【${combo.label}】压制生效：本回合战力临时 +1！`
+    );
+  } else if (combo.type === 'straight') {
+    if (combo.length >= 7) {
+      drawMainCards(state, winner, 2);
+      addLog(state, 'ddz', `🃏 ${SEAT_SHORT[winner]}军打出 ${combo.length} 连大顺子，额外摸 2 张主牌！`);
+    }
     if (getPickEligibleNodes(state, winner, 'any_enemy').length > 0) {
       startOrQueueOutsidePicks(state, [
         {
           pickerSeat: winner,
           targetSeat: 'any_enemy',
           count: 1,
-          reason: combo.label,
+          reason: `${combo.label}·长驱直入`,
           damageCards: combo.cards,
         },
       ]);
-      addLog(state, 'ddz', `🎯 ${SEAT_SHORT[winner]}军打出【${combo.label}】，请点选消灭任意敌方 1 枚前线营外棋子（行营与后两排受保护）！`);
+      addLog(state, 'ddz', `🎯 ${SEAT_SHORT[winner]}军【${combo.label}】长驱直入！请点选消灭任意敌方 1 枚前线营外棋子（行营与后两排受保护）！`);
       return;
     }
     addLog(state, 'chess', `🏰 敌方前线营外无目标（行营与后两排受保护），本次【${combo.label}】无额外棋损！`);
@@ -5116,8 +5132,12 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
       state.lastPlayedInfo = `${SEAT_SHORT[action.seat]}军打出斗地主【${combo.label}】`;
 
       if (isAirplaneCombo(combo)) {
-        p.engineerBuffRounds = 2;
-        addLog(state, 'ddz', `✈️ ${SEAT_SHORT[action.seat]}军打出飞机！全体步兵获得【空降工兵】效果 2 回合（铁路任意拐弯 + 可排雷）！`);
+        p.engineerBuffRounds = 999;
+        emitEffect(state, 'card_clash', action.seat, action.seat, '✈️ 飞机·永久工兵化', undefined, undefined, {
+          subTitle: '✈️ 飞机·永久工兵化',
+          outcomeText: `${SEAT_SHORT[action.seat]}军全军所有棋子永久工兵化！`,
+        });
+        addLog(state, 'ddz', `✈️ ${SEAT_SHORT[action.seat]}军打出飞机！所有可移动棋子获得【永久工兵化】（铁路任意拐弯 + 可排雷，本局永久生效）！`);
       }
 
       if (combo.type === 'bomb' || combo.type === 'rocket') {

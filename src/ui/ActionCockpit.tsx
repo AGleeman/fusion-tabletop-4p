@@ -514,7 +514,9 @@ export const ActionCockpit: React.FC<Props> = ({
             </span>
           )}
           {me.engineerBuffRounds > 0 && (
-            <span className="buff-badge">✈️ 全体步兵工兵化 ({me.engineerBuffRounds}回)</span>
+            <span className="buff-badge">
+              {me.engineerBuffRounds >= 999 ? '✈️ 全军永久工兵化' : `✈️ 全体工兵化 (${me.engineerBuffRounds}回)`}
+            </span>
           )}
           {state.currentSeat === mySeat && me.leBuSiShuActive && (
             <span className="skip-badge">🎭 乐不思蜀：禁出牌/禁移棋</span>

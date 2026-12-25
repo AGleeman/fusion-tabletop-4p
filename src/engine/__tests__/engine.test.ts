@@ -368,7 +368,8 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     ];
     s.players[0].mainHand.push(...airCards);
     s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: airCards.map((c) => c.id) });
-    expect(s.players[0].engineerBuffRounds).toBe(2);
+    expect(s.players[0].engineerBuffRounds).toBe(999);
+    expect(s.lastEffect?.subTitle).toBe('✈️ 飞机·永久工兵化');
 
     // Passing DDZ MUST NOT prompt any forced Mahjong discard!
     s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
@@ -1240,6 +1241,29 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     s.players[3].mainHand = [];
     s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: [t1.id, t2.id, t3.id] });
     expect(s.pendingPrompt?.kind).toBe('DDZ_CHAIN');
+    const handBeforeWin = s.players[0].mainHand.length;
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 2 });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 3 });
+    // 三张/三带: NO direct kill, NO extra draw/discard — ONLY +1 temporary combat bonus (+ default move/stack)
+    expect(s.pendingPrompt).toBeNull();
+    expect(s.players[0].turnCombatBonus).toBe(1);
+    expect(s.players[0].mainHand.length).toBe(handBeforeWin);
+
+    // 单张: ONLY +1 stack, NO +1 extra chess move
+    const moveBeforeSingle = s.turnFlags.extraMovesRemaining;
+    const stackBeforeSingle = s.players[0].extraBasicBonus;
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: [tKeep.id] });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 2 });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 3 });
+    expect(s.players[0].extraBasicBonus).toBe(stackBeforeSingle + 1);
+    expect(s.turnFlags.extraMovesRemaining).toBe(moveBeforeSingle);
+
+    // 顺子 (5-card): triggers PICK_OUTSIDE_PIECE; 7-card also draws 2
+    const stCards = [3, 4, 5, 6, 7].map((rk, i) => makeCard(`st_${i}`, '杀', 'spade', rk));
+    s.players[0].mainHand = [...stCards];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: stCards.map((c) => c.id) });
     s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
     s = dispatchAction(s, { type: 'PASS_DDZ', seat: 2 });
     s = dispatchAction(s, { type: 'PASS_DDZ', seat: 3 });
@@ -1251,6 +1275,16 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     s = dispatchAction(s, { type: 'PICK_OUTSIDE_PIECE', seat: 0, targetNodeId: pickWest });
     expect(s.board[pickWest]).toBeNull();
     expect(s.pendingPrompt).toBeNull();
+
+    // 7-card 顺子: draws 2 extra cards + triggers PICK_OUTSIDE_PIECE
+    const st7 = [3, 4, 5, 6, 7, 8, 9].map((rk, i) => makeCard(`st7_${i}`, '闪', 'heart', rk));
+    s.players[0].mainHand = [...st7];
+    s = dispatchAction(s, { type: 'PLAY_DDZ_COMBO', seat: 0, cardIds: st7.map((c) => c.id) });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 1 });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 2 });
+    s = dispatchAction(s, { type: 'PASS_DDZ', seat: 3 });
+    expect(s.players[0].mainHand.length).toBe(2);
+    expect(s.pendingPrompt?.kind).toBe('PICK_OUTSIDE_PIECE');
   });
 });
 
