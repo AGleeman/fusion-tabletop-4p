@@ -1,5 +1,8 @@
-import type { ExpansionActiveSkillSpec, ExpansionGeneralEntry, ExpansionPassiveSpec, ExpImmunityKind } from './expansionSpec';
+import type { ExpansionActiveSkillSpec, ExpansionGeneralEntry, ExpansionPassiveSpec, ExpEffectSpec, ExpImmunityKind } from './expansionSpec';
 import { BATCH2_ENTRIES } from './packBatch2';
+import { BATCH3_ENTRIES } from './packBatch3';
+import { BATCH4_ENTRIES } from './packBatch4';
+import { BATCH5_ENTRIES } from './packBatch5';
 import type { B1Hooks, B1Player, B1State } from './batch1Generals';
 import {
   ALL_EQUIP_SLOTS,
@@ -20,7 +23,12 @@ import {
 } from './batch1Generals';
 import type { GeneralId, SgsCard } from './types';
 
-export const ALL_EXPANSION_ENTRIES: ExpansionGeneralEntry[] = [...BATCH2_ENTRIES];
+export const ALL_EXPANSION_ENTRIES: ExpansionGeneralEntry[] = [
+  ...BATCH2_ENTRIES,
+  ...BATCH3_ENTRIES,
+  ...BATCH4_ENTRIES,
+  ...BATCH5_ENTRIES,
+];
 
 export const EXPANSION_SPECS: Record<string, ExpansionGeneralEntry> = {};
 export const EXPANSION_ACTIVE_SKILLS: Record<string, ExpansionActiveSkillSpec> = {};
@@ -108,6 +116,63 @@ function findCostCards(p: B1Player, spec: ExpansionActiveSkillSpec, cardIds?: st
   return [];
 }
 
+function canApplyExpEffect<S extends B1State<any>>(
+  state: S,
+  p: B1Player,
+  eff: ExpEffectSpec,
+  spec: ExpansionActiveSkillSpec,
+  hooks: B1Hooks<S>,
+  targetSeat?: number
+): boolean {
+  const enemies = state.players.filter((x: B1Player) => !x.eliminated && hooks.isEnemy(p.seat, x.seat));
+  if (enemies.length === 0) return false;
+
+  if (eff.kind === 'convert_yang_yin') {
+    const convKey = spec.conversionKey ?? spec.skillId;
+    const polarity = p.conversionState?.[convKey] ?? 'yang';
+    const sub = polarity === 'yang' ? eff.yangEffect : eff.yinEffect;
+    if (!sub) return false;
+    return canApplyExpEffect(state, p, sub, spec, hooks, targetSeat);
+  }
+
+  const pickedEnemy =
+    targetSeat !== undefined && targetSeat !== p.seat && hooks.isEnemy(p.seat, targetSeat) && state.players[targetSeat] && !state.players[targetSeat].eliminated
+      ? state.players[targetSeat]
+      : enemies.find((x: B1Player) => hooks.getTrickEligibleTargets(state.board, x.seat).length > 0) ?? enemies[0];
+
+  const kind = eff.kind;
+  if (kind === 'damage_enemy' && hooks.getTrickEligibleTargets(state.board, pickedEnemy.seat).length === 0) return false;
+  if (kind === 'aoe_enemies' && !enemies.some((x: B1Player) => hooks.getTrickEligibleTargets(state.board, x.seat).length > 0)) return false;
+  if (kind === 'steal_hand' && pickedEnemy.mainHand.length === 0) return false;
+  if (kind === 'discard_enemy' && pickedEnemy.mainHand.length === 0) return false;
+  if (kind === 'attach_lebusishu') {
+    const ok = enemies.some((x: B1Player) => !x.abolishedJudgeZone && !hasExpansionImmunity(state, x, 'delay', hooks.hasGeneral) && !hasExpansionImmunity(state, x, 'lebusishu', hooks.hasGeneral) && !hooks.hasGeneral(state, x, 'luxun') && !hooks.hasGeneral(state, x, 'lukang') && !x.delayTricks.some((d) => d.name === '乐不思蜀'));
+    if (!ok) return false;
+  }
+  if (kind === 'attach_bingliang') {
+    const ok = enemies.some((x: B1Player) => !x.abolishedJudgeZone && !hasExpansionImmunity(state, x, 'delay', hooks.hasGeneral) && !hooks.hasGeneral(state, x, 'lukang') && !x.delayTricks.some((d) => d.name === '兵粮寸断'));
+    if (!ok) return false;
+  }
+  if (kind === 'pindian_strike' || kind === 'pindian_buff' || kind === 'pindian_steal') {
+    const remainingAfterCost = p.mainHand.length - (spec.cost?.discardCount ?? 0);
+    if (remainingAfterCost <= 0 || pickedEnemy.mainHand.length === 0) return false;
+    if (hooks.hasGeneral(state, pickedEnemy, 'lukang') || hasExpansionImmunity(state, pickedEnemy, 'pindian', hooks.hasGeneral)) return false;
+  }
+  if (kind === 'revive_self' && p.fallenPieces.length === 0) return false;
+  if (kind === 'clear_delay' && p.delayTricks.length === 0) return false;
+  if (kind === 'dismantle_trick' || kind === 'snatch_trick') {
+    if (pickedEnemy.mainHand.length === 0 && !ALL_EQUIP_SLOTS.some((s) => pickedEnemy.equipment[s]) && pickedEnemy.delayTricks.length === 0) {
+      return false;
+    }
+  }
+  if (kind === 'huogong_trick' && (pickedEnemy.mainHand.length === 0 || hooks.getTrickEligibleTargets(state.board, pickedEnemy.seat).length === 0)) {
+    return false;
+  }
+  if (kind === 'recast_all_hand' && p.mainHand.length === 0) return false;
+  if (kind === 'extra_turn' && getSkillFlag<boolean>(p, 'isExtraTurn', false)) return false;
+  return true;
+}
+
 /**
  * Single-source-of-truth validator shared by executeExpansionSkill, pickExpansionBotSkill, and ActionCockpit UI.
  */
@@ -147,44 +212,7 @@ export function canUseExpansionSkill<S extends B1State<any>>(
     }
   }
 
-  // Effect target checks
-  const enemies = state.players.filter((x: B1Player) => !x.eliminated && hooks.isEnemy(p.seat, x.seat));
-  if (enemies.length === 0) return false;
-  const eff = spec.effect.kind;
-  const pickedEnemy =
-    targetSeat !== undefined && targetSeat !== p.seat && hooks.isEnemy(p.seat, targetSeat) && state.players[targetSeat] && !state.players[targetSeat].eliminated
-      ? state.players[targetSeat]
-      : enemies.find((x: B1Player) => hooks.getTrickEligibleTargets(state.board, x.seat).length > 0) ?? enemies[0];
-
-  if (eff === 'damage_enemy' && hooks.getTrickEligibleTargets(state.board, pickedEnemy.seat).length === 0) return false;
-  if (eff === 'aoe_enemies' && !enemies.some((x: B1Player) => hooks.getTrickEligibleTargets(state.board, x.seat).length > 0)) return false;
-  if (eff === 'steal_hand' && pickedEnemy.mainHand.length === 0) return false;
-  if (eff === 'discard_enemy' && pickedEnemy.mainHand.length === 0) return false;
-  if (eff === 'attach_lebusishu') {
-    const ok = enemies.some((x: B1Player) => !x.abolishedJudgeZone && !hasExpansionImmunity(state, x, 'delay', hooks.hasGeneral) && !hasExpansionImmunity(state, x, 'lebusishu', hooks.hasGeneral) && !hooks.hasGeneral(state, x, 'luxun') && !hooks.hasGeneral(state, x, 'lukang') && !x.delayTricks.some((d) => d.name === '乐不思蜀'));
-    if (!ok) return false;
-  }
-  if (eff === 'attach_bingliang') {
-    const ok = enemies.some((x: B1Player) => !x.abolishedJudgeZone && !hasExpansionImmunity(state, x, 'delay', hooks.hasGeneral) && !hooks.hasGeneral(state, x, 'lukang') && !x.delayTricks.some((d) => d.name === '兵粮寸断'));
-    if (!ok) return false;
-  }
-  if (eff === 'pindian_strike' || eff === 'pindian_buff' || eff === 'pindian_steal') {
-    const remainingAfterCost = p.mainHand.length - (spec.cost?.discardCount ?? 0);
-    if (remainingAfterCost <= 0 || pickedEnemy.mainHand.length === 0) return false;
-    if (hooks.hasGeneral(state, pickedEnemy, 'lukang') || hasExpansionImmunity(state, pickedEnemy, 'pindian', hooks.hasGeneral)) return false;
-  }
-  if (eff === 'revive_self' && p.fallenPieces.length === 0) return false;
-  if (eff === 'clear_delay' && p.delayTricks.length === 0) return false;
-  if (eff === 'dismantle_trick' || eff === 'snatch_trick') {
-    if (pickedEnemy.mainHand.length === 0 && !ALL_EQUIP_SLOTS.some((s) => pickedEnemy.equipment[s]) && pickedEnemy.delayTricks.length === 0) {
-      return false;
-    }
-  }
-  if (eff === 'huogong_trick' && (pickedEnemy.mainHand.length === 0 || hooks.getTrickEligibleTargets(state.board, pickedEnemy.seat).length === 0)) {
-    return false;
-  }
-  if (eff === 'recast_all_hand' && p.mainHand.length === 0) return false;
-  return true;
+  return canApplyExpEffect(state, p, spec.effect, spec, hooks, targetSeat);
 }
 
 function applyExpEffect<S extends B1State<any>>(
@@ -402,6 +430,7 @@ function applyExpEffect<S extends B1State<any>>(
       if (eff.markerKey) {
         for (let i = 0; i < (eff.count ?? 1); i++) addMarkerCard(p, eff.markerKey, makeMk(state, eff.markerKey));
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军【${spec.label}】获得「${eff.markerKey}」×${eff.count ?? 1}！`);
+        evaluateExpansionMissions(state, p, hooks);
       }
       break;
     case 'extra_turn':
@@ -410,6 +439,22 @@ function applyExpEffect<S extends B1State<any>>(
         hooks.addLog(state, 'general', `⚡ ${hooks.seatShort(seat)}军【${spec.label}】获得 1 个额外回合！`);
       }
       break;
+    case 'convert_yang_yin': {
+      const convKey = spec.conversionKey ?? spec.skillId;
+      const cur = p.conversionState?.[convKey] ?? 'yang';
+      const sub = cur === 'yang' ? eff.yangEffect : eff.yinEffect;
+      if (sub) {
+        applyExpEffect(state, p, { ...spec, effect: sub }, targetSeat, secondTargetSeat, hooks);
+      }
+      const next: 'yang' | 'yin' = cur === 'yang' ? 'yin' : 'yang';
+      p.conversionState = { ...(p.conversionState ?? {}), [convKey]: next };
+      hooks.addLog(
+        state,
+        'general',
+        `☯ ${hooks.seatShort(seat)}军【${spec.label}】转换技切换：${cur === 'yang' ? '阳' : '阴'} → ${next === 'yang' ? '阳' : '阴'}！`
+      );
+      break;
+    }
     default:
       break;
   }
@@ -525,6 +570,58 @@ export function resolveExpansionPindianCallback<S extends B1State<any>>(
   }
 }
 
+function initConversionAndMissionStates<S extends B1State<any>>(state: S, p: B1Player, hooks: B1Hooks<S>): void {
+  const gids = [p.generalId, p.secondaryGeneralId, p.zuociAvatarGeneralId];
+  for (const id of gids) {
+    if (!id || id === 'none') continue;
+    const entry = EXPANSION_SPECS[id];
+    if (!entry || !hooks.hasGeneral(state, p, id)) continue;
+    for (const sk of entry.activeSkills ?? []) {
+      if (sk.isConversion && sk.conversionKey) {
+        if (!p.conversionState?.[sk.conversionKey]) {
+          p.conversionState = { ...(p.conversionState ?? {}), [sk.conversionKey]: 'yang' };
+        }
+      }
+    }
+    const ms = entry.passive?.mission;
+    if (ms && !p.missionState?.[ms.key]) {
+      p.missionState = { ...(p.missionState ?? {}), [ms.key]: 'active' };
+    }
+  }
+}
+
+export function evaluateExpansionMissions<S extends B1State<any>>(state: S, p: B1Player, hooks: B1Hooks<S>): void {
+  if (!p || p.eliminated) return;
+  for (const ps of getActiveExpansionPassives(state, p, hooks.hasGeneral)) {
+    const ms = ps.mission;
+    if (!ms) continue;
+    if (!p.missionState?.[ms.key]) {
+      p.missionState = { ...(p.missionState ?? {}), [ms.key]: 'active' };
+    }
+    if (p.missionState[ms.key] !== 'active') continue;
+    const kills = getSkillFlag<number>(p, 'expMissionKills', 0);
+    const markerMet = ms.succeedOnMarker !== undefined && markerCount(p, ms.succeedOnMarker.key) >= ms.succeedOnMarker.min;
+    const killsMet = ms.succeedOnKills !== undefined && kills >= ms.succeedOnKills;
+    if (markerMet || killsMet) {
+      p.missionState = { ...(p.missionState ?? {}), [ms.key]: 'succeeded' };
+      if (ms.rewardDraw) hooks.drawMainCards(state, p.seat, ms.rewardDraw);
+      if (ms.rewardCombatBonus) p.turnCombatBonus = (p.turnCombatBonus ?? 0) + ms.rewardCombatBonus;
+      if (ms.rewardRevive && p.fallenPieces.length > 0 && !state.pendingPrompt) {
+        hooks.requestOrReviveFallenPiece(state, p.seat, p.seat, ms.label);
+      }
+      hooks.addLog(state, 'general', `📜✨ ${hooks.seatShort(p.seat)}军使命【${ms.label}】成功！`);
+    } else if (ms.failOnFallen !== undefined && p.fallenPieces.length >= ms.failOnFallen) {
+      p.missionState = { ...(p.missionState ?? {}), [ms.key]: 'failed' };
+      if (ms.failPenaltyDiscard && p.mainHand.length > 0) {
+        const drop = p.mainHand.splice(0, Math.min(ms.failPenaltyDiscard, p.mainHand.length));
+        state.mainDiscard.push(...drop);
+        hooks.syncUnoCalledFlag(p);
+      }
+      hooks.addLog(state, 'general', `📜💀 ${hooks.seatShort(p.seat)}军使命【${ms.label}】失败！`);
+    }
+  }
+}
+
 // ===== Passive & Lifecycle Hooks =====
 export function initExpansionMarkers<S extends B1State<any>>(state: S, hooks: B1Hooks<S>): void {
   for (const p of state.players) {
@@ -536,6 +633,7 @@ export function initExpansionMarkers<S extends B1State<any>>(state: S, hooks: B1
         }
       }
     }
+    initConversionAndMissionStates(state, p, hooks);
   }
 }
 
@@ -543,6 +641,7 @@ export function onTurnStartExpansion<S extends B1State<any>>(state: S, cur: numb
   const p = state.players[cur];
   if (!p || p.eliminated) return;
   setSkillFlag(p, 'expUsesMap', {});
+  initConversionAndMissionStates(state, p, hooks);
   for (const ps of getActiveExpansionPassives(state, p, hooks.hasGeneral)) {
     for (const mk of ps.initMarkers ?? []) {
       if (markerCount(p, mk.key) === 0) {
@@ -586,6 +685,7 @@ export function onTurnStartExpansion<S extends B1State<any>>(state: S, cur: numb
       }
     }
   }
+  evaluateExpansionMissions(state, p, hooks);
 }
 
 export function onDrawPhaseExpansion<S extends B1State<any>>(state: S, cur: number, hooks: B1Hooks<S>): number {
@@ -610,6 +710,7 @@ export function onTurnEndExpansion<S extends B1State<any>>(state: S, cur: number
       if (ep) ep.chained = true;
     }
   }
+  evaluateExpansionMissions(state, p, hooks);
 }
 
 export function onPieceLostExpansion<S extends B1State<any>>(
@@ -648,6 +749,7 @@ export function onPieceLostExpansion<S extends B1State<any>>(
     }
   }
   if (killer && !killer.eliminated) {
+    setSkillFlag(killer, 'expMissionKills', getSkillFlag<number>(killer, 'expMissionKills', 0) + 1);
     for (const ps of getActiveExpansionPassives(state, killer, hooks.hasGeneral)) {
       if (ps.onEnemyKilled?.draw) hooks.drawMainCards(state, killer.seat, ps.onEnemyKilled.draw);
       if (ps.onEnemyKilled?.steal && owner.mainHand.length > 0) {
@@ -661,7 +763,9 @@ export function onPieceLostExpansion<S extends B1State<any>>(
       }
       if (ps.onEnemyKilled?.addMarker) addMarkerCard(killer, ps.onEnemyKilled.addMarker, makeMk(state, ps.onEnemyKilled.addMarker));
     }
+    evaluateExpansionMissions(state, killer, hooks);
   }
+  evaluateExpansionMissions(state, owner, hooks);
 }
 
 export function onPlayCardExpansion<S extends B1State<any>>(

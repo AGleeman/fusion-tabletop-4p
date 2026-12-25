@@ -1,9 +1,18 @@
 import { GeneralDef, GeneralId, GeneralPack } from './types';
 import { BATCH2_ENTRIES } from './packBatch2';
+import { BATCH3_ENTRIES } from './packBatch3';
+import { BATCH4_ENTRIES } from './packBatch4';
+import { BATCH5_ENTRIES } from './packBatch5';
 
-export const GENERAL_PACKS = ['全部', '标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原'] as const;
+export const GENERAL_PACKS = [
+  '全部', '标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原',
+  'SP', '江山', '始计', '谋', '势', '封印', '魔', '海外', '线上',
+] as const;
 export type GeneralPackFilter = (typeof GENERAL_PACKS)[number];
-export const ALL_GENERAL_PACKS: GeneralPack[] = ['标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原'];
+export const ALL_GENERAL_PACKS: GeneralPack[] = [
+  '标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原',
+  'SP', '江山', '始计', '谋', '势', '封印', '魔', '海外', '线上',
+];
 
 export function getEnabledGeneralIds(enabledPacks?: GeneralPack[]): GeneralId[] {
   if (!enabledPacks || enabledPacks.length === 0) return [...PLAYABLE_GENERAL_IDS];
@@ -1048,18 +1057,38 @@ export const GENERAL_PACK_COLOR: Record<GeneralPack, string> = {
   界: '#ef4444',
   将: '#eab308',
   原: '#14b8a6',
+  SP: '#f43f5e',
+  江山: '#d97706',
+  始计: '#06b6d4',
+  谋: '#8b5cf6',
+  势: '#10b981',
+  封印: '#ec4899',
+  魔: '#991b1b',
+  海外: '#2563eb',
+  线上: '#0ea5e9',
 };
 
-// Merge Batch 2 (界 58 + 将 55 + 原 16 = 129 new generals -> 214 total!)
-for (const entry of BATCH2_ENTRIES) {
+// Merge Batches 2-5 (界/将/原 + 标准补/SP/江山 + 始计/谋/势/封印 + 魔/海外/线上 -> 591 total!)
+for (const entry of [...BATCH2_ENTRIES, ...BATCH3_ENTRIES, ...BATCH4_ENTRIES, ...BATCH5_ENTRIES]) {
   GENERALS[entry.def.id] = entry.def;
   if (!PLAYABLE_GENERAL_IDS.includes(entry.def.id)) {
     PLAYABLE_GENERAL_IDS.push(entry.def.id);
   }
   for (const lk of entry.def.limitedSkills ?? []) {
-    if (!LIMITED_SKILL_LABEL[lk]) LIMITED_SKILL_LABEL[lk] = lk.replace(/^jie_/, '');
+    if (!LIMITED_SKILL_LABEL[lk]) {
+      const matched = entry.activeSkills?.find((s) => s.isLimited && s.limitedKey === lk);
+      LIMITED_SKILL_LABEL[lk] = matched ? matched.label : lk.replace(/^jie_/, '');
+    }
   }
   for (const ak of entry.def.awakeningSkills ?? []) {
-    if (!AWAKENING_SKILL_LABEL[ak]) AWAKENING_SKILL_LABEL[ak] = ak.replace(/^jie_/, '');
+    if (!AWAKENING_SKILL_LABEL[ak]) {
+      AWAKENING_SKILL_LABEL[ak] = entry.passive?.onTurnStart?.awake?.label ?? ak.replace(/^jie_/, '');
+    }
+  }
+  for (const ck of entry.def.conversionSkills ?? []) {
+    if (!CONVERSION_SKILL_LABEL[ck]) {
+      const matched = entry.activeSkills?.find((s) => s.isConversion && s.conversionKey === ck);
+      CONVERSION_SKILL_LABEL[ck] = matched ? matched.label : ck;
+    }
   }
 }

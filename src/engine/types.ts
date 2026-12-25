@@ -182,7 +182,27 @@ export interface MahjongClaimOption {
 // ===== Generals (Batch 1: 标准25 + 风火林山阴雷 + 12神将 + 钟会 = 85将) =====
 export type GeneralId = string;
 
-export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '阴' | '雷' | '神' | '界' | '将' | '原';
+export type GeneralPack =
+  | '标准'
+  | '风'
+  | '火'
+  | '林'
+  | '山'
+  | '阴'
+  | '雷'
+  | '神'
+  | '界'
+  | '将'
+  | '原'
+  | 'SP'
+  | '江山'
+  | '始计'
+  | '谋'
+  | '势'
+  | '封印'
+  | '魔'
+  | '海外'
+  | '线上';
 
 export type EquipSlot = 'weapon' | 'armor' | 'horsePlus' | 'horseMinus';
 
@@ -191,7 +211,7 @@ export type GeneralSkillId = string;
 export interface GeneralDef {
   id: GeneralId;
   name: string;
-  kingdom: '魏' | '蜀' | '吴' | '群' | '神';
+  kingdom: '魏' | '蜀' | '吴' | '群' | '神' | '晋' | '魔' | '西';
   gender: 'male' | 'female';
   pack: GeneralPack;
   handLimit: number; // 主手牌上限（按武将原版体力上限×2）

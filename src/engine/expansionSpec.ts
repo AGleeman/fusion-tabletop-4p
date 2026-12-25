@@ -153,6 +153,17 @@ export interface ExpansionPassiveSpec {
     addMarker?: string;
     reviveIfTwo?: boolean;
   };
+  mission?: {
+    key: string;
+    label: string;
+    succeedOnMarker?: { key: string; min: number };
+    succeedOnKills?: number;
+    failOnFallen?: number;
+    rewardDraw?: number;
+    rewardCombatBonus?: number;
+    rewardRevive?: boolean;
+    failPenaltyDiscard?: number;
+  };
 }
 
 export interface ExpansionGeneralEntry {

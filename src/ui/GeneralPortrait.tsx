@@ -14,6 +14,9 @@ const KINGDOM_BG: Record<string, [string, string, string]> = {
   '吴': ['#1c4d3a', '#0c271d', '#34d399'],
   '群': ['#443a2e', '#241e17', '#d8b263'],
   '神': ['#4c1d95', '#1f103d', '#f59e0b'],
+  '晋': ['#581c87', '#2e1065', '#c084fc'],
+  '魔': ['#7f1d1d', '#1c0a0a', '#ef4444'],
+  '西': ['#1e3a8a', '#172554', '#fbbf24'],
 };
 
 function PortraitArt({ id }: { id: GeneralId }) {

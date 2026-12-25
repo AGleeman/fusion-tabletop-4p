@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CONVERSION_SKILL_LABEL, GENERALS } from '../engine/generals';
+import { AWAKENING_SKILL_LABEL, CONVERSION_SKILL_LABEL, GENERALS, LIMITED_SKILL_LABEL } from '../engine/generals';
 import { EquipSlot, GeneralId, SgsCard } from '../engine/types';
 
 export interface MarkerBarPlayerLike {
@@ -52,6 +52,22 @@ const PILE_ICON: Record<string, string> = {
   勇: '🔥',
   军: '🪖',
   计: '🧠',
+  策: '📜',
+  佐: '⭐',
+  灵: '🌿',
+  围: '⚔',
+  库: '🏛',
+  备: '🛡',
+  著: '📖',
+  志: '🔥',
+  伏: '👁',
+  魔: '😈',
+  勋: '🏅',
+  骨: '💀',
+  甲: '🛡',
+  道: '☯',
+  傀: '🎭',
+  影: '🌸',
 };
 
 const SLOT_ZH: Record<EquipSlot, string> = {
@@ -142,7 +158,7 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
     for (const lk of GENERALS[gid as GeneralId]?.limitedSkills ?? []) {
       if (seenLim.has(lk)) continue;
       seenLim.add(lk);
-      limitedBadges.push({ key: lk, label: lk.replace(/^jie_/, ''), used: limitedUsed.includes(lk) });
+      limitedBadges.push({ key: lk, label: LIMITED_SKILL_LABEL[lk] ?? lk.replace(/^jie_/, ''), used: limitedUsed.includes(lk) });
     }
   }
 
@@ -188,7 +204,8 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
       if (seenAwk.has(ak)) continue;
       seenAwk.add(ak);
       const done = awakened.includes(ak);
-      awakeningBadges.push({ key: ak, label: done ? `${ak.replace(/^jie_/, '')}已觉醒` : ak.replace(/^jie_/, ''), done });
+      const akLabel = AWAKENING_SKILL_LABEL[ak] ?? ak.replace(/^jie_/, '');
+      awakeningBadges.push({ key: ak, label: done ? `${akLabel}已觉醒` : akLabel, done });
     }
   }
 
@@ -197,9 +214,17 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
     label: `${CONVERSION_SKILL_LABEL[k] ?? k}·${st === 'yang' ? '阳' : '阴'}`,
     state: st,
   }));
+  const missionLabelMap = new Map<string, string>();
+  for (const gid of [player.generalId, player.secondaryGeneralId]) {
+    if (!gid || gid === 'none') continue;
+    const gd = GENERALS[gid as GeneralId];
+    for (const mk of gd?.missionSkills ?? []) {
+      missionLabelMap.set(mk, gd?.skillNames?.[0] ?? mk);
+    }
+  }
   const missionBadges = Object.entries(player.missionState ?? {}).map(([k, st]) => ({
     key: k,
-    label: `${k}·${st === 'succeeded' ? '成' : st === 'failed' ? '败' : '行'}`,
+    label: `${missionLabelMap.get(k) ?? k}·${st === 'succeeded' ? '成' : st === 'failed' ? '败' : '行'}`,
     state: st,
   }));
   const abolishedSlots = player.abolishedEquipSlots ?? [];

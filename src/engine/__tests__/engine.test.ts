@@ -2571,7 +2571,7 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
 
   it('filters general pools, benches, and zuoci avatar strictly to enabledPacks: ["标准"] (4P)', () => {
     const stdIds = new Set(getEnabledGeneralIds(['标准']));
-    expect(stdIds.size).toBe(25);
+    expect(stdIds.size).toBe(30);
     for (const id of stdIds) {
       expect(GENERALS[id].pack).toBe('标准');
     }
@@ -2950,20 +2950,37 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
 });
 
 describe('Batch 1 Generals (标准25 + 风火林山阴雷 + 12神将 + 钟会 = 85将)', () => {
-  it('registers all 214 playable generals with valid genders and toggleable 11 packs (4P)', () => {
-    expect(PLAYABLE_GENERAL_IDS.length).toBe(214);
-    expect(ALL_GENERAL_PACKS).toEqual(['标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原']);
+  it('registers all 591 playable generals with valid genders, kingdoms, and toggleable 20 packs (4P)', () => {
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(591);
+    expect(ALL_GENERAL_PACKS).toEqual([
+      '标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原',
+      'SP', '江山', '始计', '谋', '势', '封印', '魔', '海外', '线上',
+    ]);
+    const names = new Set<string>();
     for (const id of PLAYABLE_GENERAL_IDS) {
-      expect(['male', 'female']).toContain(GENERALS[id].gender);
-      expect(GENERALS[id].skillNames.length).toBeGreaterThan(0);
+      const g = GENERALS[id];
+      expect(names.has(g.name)).toBe(false);
+      names.add(g.name);
+      expect(['male', 'female']).toContain(g.gender);
+      expect(['魏', '蜀', '吴', '群', '神', '晋', '魔', '西']).toContain(g.kingdom);
+      expect(g.skillNames.length).toBeGreaterThan(0);
     }
-    expect(getEnabledGeneralIds(['标准']).length).toBe(25);
+    expect(getEnabledGeneralIds(['标准']).length).toBe(30);
     expect(getEnabledGeneralIds(['阴']).length).toBe(7);
     expect(getEnabledGeneralIds(['雷']).length).toBe(8);
     expect(getEnabledGeneralIds(['神']).length).toBe(12);
     expect(getEnabledGeneralIds(['界']).length).toBe(58);
     expect(getEnabledGeneralIds(['将']).length).toBe(56);
     expect(getEnabledGeneralIds(['原']).length).toBe(16);
+    expect(getEnabledGeneralIds(['SP']).length).toBe(126);
+    expect(getEnabledGeneralIds(['江山']).length).toBe(44);
+    expect(getEnabledGeneralIds(['始计']).length).toBe(30);
+    expect(getEnabledGeneralIds(['谋']).length).toBe(27);
+    expect(getEnabledGeneralIds(['势']).length).toBe(9);
+    expect(getEnabledGeneralIds(['封印']).length).toBe(52);
+    expect(getEnabledGeneralIds(['魔']).length).toBe(36);
+    expect(getEnabledGeneralIds(['海外']).length).toBe(4);
+    expect(getEnabledGeneralIds(['线上']).length).toBe(44);
     expect(getEnabledGeneralIds(['阴', '神']).length).toBe(19);
   });
 
@@ -3322,3 +3339,87 @@ describe('Batch 2 Generals (界限突破 58 + 一将成名 55 + 原创之魂 16 
     }
   });
 });
+
+describe('Batches 3-5 Generals (100% offline catalog -> 591 generals / 20 packs)', () => {
+  it('supports convert_yang_yin polarity switch (势于吉【道转】) and mission lifecycle (王凌【谋立】) in 4P', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'shi_yuji',
+      seatGenerals: { 0: 'shi_yuji', 1: 'sj_wangling', 2: 'mou_huangzhong', 3: 'mo_caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 9501),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9501,
+    });
+    expect(s.players[0].conversionState?.shi_daozhuan).toBe('yang');
+    expect(s.players[1].missionState?.sj_mouli).toBe('active');
+    const handBefore = s.players[0].mainHand.length;
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'exp_shi_yuji_daozhuan' });
+    expect(s.players[0].conversionState?.shi_daozhuan).toBe('yin');
+    expect(s.players[0].mainHand.length).toBe(handBefore + 2);
+
+    // 王凌 mission succeeds when collecting 3 备 markers
+    s.players[1].markerPiles = {
+      备: [
+        makeCard('wl_1', '杀', 'spade', 2),
+        makeCard('wl_2', '闪', 'heart', 3),
+        makeCard('wl_3', '桃', 'diamond', 4),
+      ],
+    };
+    s.currentSeat = 1;
+    s = dispatchAction(s, { type: 'END_TURN', seat: 1 });
+    // After 王凌 starts or finishes turn, mission transitions to succeeded
+    let wl = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'sj_wangling',
+      seatGenerals: { 0: 'sj_wangling', 1: 'hw_caesar', 2: 'fy_majun', 3: 'xs_caomao' },
+      southFormation: generatePresetFormation(0, 'balanced', 9502),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9502,
+    });
+    wl.players[0].markerPiles = {
+      备: [
+        makeCard('wl2_1', '杀', 'spade', 2),
+        makeCard('wl2_2', '闪', 'heart', 3),
+        makeCard('wl2_3', '桃', 'diamond', 4),
+      ],
+    };
+    wl = dispatchAction(wl, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'exp_sj_wangling_xingqi' });
+    wl = dispatchAction(wl, { type: 'END_TURN', seat: 0 });
+    expect(wl.players[0].missionState?.sj_mouli).toBe('succeeded');
+  });
+
+  it('runs 4P bot stress across SP/江山/始计/谋/势/封印/魔/海外/线上 with zero rejected actions', () => {
+    const sets: Array<[string, string, string, string]> = [
+      ['sp_guanyinping', 'sp_quyi', 'js_liuyan', 'js_wenyang'],
+      ['sj_sheng_guojia', 'sj_sheng_taishici', 'mou_sunquan', 'mou_lvbu'],
+      ['shi_zhonghui', 'shi_yuji', 'fy_majun', 'fy_simahui'],
+      ['mo_caocao', 'mo_lvbu', 'hw_caesar', 'xs_caomao'],
+      ['std_yiji', 'std_gongsunzan', 'std_panfeng', 'xs_wuhu'],
+    ];
+    for (const [g0, g1, g2, g3] of sets) {
+      let s = createInitialState({
+        enableGenerals: true,
+        playerGeneral: g0,
+        seatGenerals: { 0: g0, 1: g1, 2: g2, 3: g3 },
+        southFormation: generatePresetFormation(0, 'balanced', 9600),
+        southDingque: 'wan',
+        firstSeat: 0,
+        seed: 9600,
+      });
+      s.players.forEach((p) => { p.isBot = true; });
+      let steps = 0;
+      for (let i = 0; i < 80 && s.phase === 'playing'; i++) {
+        const act = computeBotAction(s);
+        if (!act) break;
+        const next = dispatchAction(s, act);
+        expect(next).not.toBe(s);
+        s = next;
+        steps++;
+      }
+      expect(steps).toBeGreaterThan(10);
+    }
+  });
+});
+
