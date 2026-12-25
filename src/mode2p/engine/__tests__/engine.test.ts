@@ -1511,4 +1511,106 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Mahjong VFX, UNO Rever
     s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: true });
     expect(s.players[0].autoSwapGenerals).toBe(true);
   });
+
+  it('enforces exact UNO跳过, 乐不思蜀, and 兵粮寸断 rules (2P)', () => {
+    // 1. UNO 跳过: delays stay queued until next unskipped turn, no main/mahjong draw or chess move
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 6095),
+      firstSeat: 0,
+      seed: 6095,
+    });
+    s.players[1].delayTricks = [
+      makeCard('dt2_bl', '兵粮寸断', 'spade', 4, { category: 'delay' }),
+      makeCard('dt2_le', '乐不思蜀', 'club', 6, { category: 'delay' }),
+      makeCard('dt2_sd', '闪电', 'spade', 1, { category: 'delay' }),
+    ];
+    const s1Hand = s.players[1].mainHand.length;
+    const s1Mj = s.players[1].mahjongHand.length;
+    s.skipSeats = [1];
+    s.turnFlags.movedPiece = true;
+    s.players[0].mainHand = [];
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: s.players[0].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = s.pendingPrompt.options.find((o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(s.currentSeat).toBe(0); // Seat 1 skipped back to Seat 0!
+    expect(s.players[1].delayTricks).toHaveLength(3); // All 3 delay tricks deferred!
+    expect(s.players[1].mainHand).toHaveLength(s1Hand);
+    expect(s.players[1].mahjongHand).toHaveLength(s1Mj);
+
+    // 2. 兵粮寸断 hit: skips main draw AND mahjong draw/discard; allows card play & chess move
+    let b = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 6096),
+      firstSeat: 0,
+      seed: 6096,
+    });
+    b.players[1].isBot = false;
+    b.players[1].delayTricks = [makeCard('bl2_hit', '兵粮寸断', 'spade', 4, { category: 'delay' })];
+    const b1Hand = b.players[1].mainHand.length;
+    const b1Mj = b.players[1].mahjongHand.length;
+    b.mainDeck.push(makeCard('bl2_bad', '杀', 'heart', 7)); // non-club -> hit
+    b.turnFlags.movedPiece = true;
+    b.players[0].mainHand = [];
+    b.turnPhase = 'end_mahjong';
+    b = dispatchAction(b, { type: 'DISCARD_MAHJONG', seat: 0, tileId: b.players[0].mahjongHand[0].id });
+    while (b.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = b.pendingPrompt.options.find((o) => b.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !b.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      b = dispatchAction(b, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(b.currentSeat).toBe(1);
+    expect(b.players[1].bingLiangActive).toBe(true);
+    expect(b.players[1].mainHand).toHaveLength(b1Hand);
+    expect(b.players[1].mahjongHand).toHaveLength(b1Mj);
+    b.players[1].extraBasicBonus = 1;
+    expect(dispatchAction(b, { type: 'CONVERT_BONUS_TO_MOQIE', seat: 1 })).toBe(b);
+    expect(dispatchAction(b, { type: 'SELF_MAHJONG_ACTION', seat: 1, action: 'zimo_hu' })).toBe(b);
+    const eFrom = getOutsideCampNonFlagNodes(b.board, 1).find((id) => getLegalMoves(b.board, id, 1, false).some((t) => !b.board[t]))!;
+    const eTo = getLegalMoves(b.board, eFrom, 1, false).find((t) => !b.board[t])!;
+    b = dispatchAction(b, { type: 'MOVE_PIECE', seat: 1, fromId: eFrom, toId: eTo });
+    expect(b.turnFlags.movedPiece).toBe(true);
+    b.players[1].mainHand = [];
+    b = dispatchAction(b, { type: 'END_TURN', seat: 1 });
+    expect(b.currentSeat).toBe(0);
+    expect(b.players[1].mahjongHand).toHaveLength(b1Mj);
+    expect(b.players[1].bingLiangActive).toBe(false);
+
+    // 3. 乐不思蜀 hit: draws main cards + mahjong tile normally, blocks ALL chess moves & card plays, allows end_mahjong
+    let l = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 6097),
+      firstSeat: 0,
+      seed: 6097,
+    });
+    l.players[1].isBot = false;
+    l.players[1].delayTricks = [makeCard('le2_hit', '乐不思蜀', 'spade', 6, { category: 'delay' })];
+    const l1Hand = l.players[1].mainHand.length;
+    const l1Mj = l.players[1].mahjongHand.length;
+    l.mainDeck.push(makeCard('le2_bad', '杀', 'club', 7)); // non-heart -> hit
+    l.turnFlags.movedPiece = true;
+    l.players[0].mainHand = [];
+    l.turnPhase = 'end_mahjong';
+    l = dispatchAction(l, { type: 'DISCARD_MAHJONG', seat: 0, tileId: l.players[0].mahjongHand[0].id });
+    while (l.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = l.pendingPrompt.options.find((o) => l.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !l.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      l = dispatchAction(l, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(l.currentSeat).toBe(1);
+    expect(l.players[1].leBuSiShuActive).toBe(true);
+    expect(l.players[1].mainHand).toHaveLength(l1Hand + 4);
+    expect(l.players[1].mahjongHand).toHaveLength(l1Mj + 1);
+    expect(getRemainingChessMoves(l, 1)).toBe(0);
+    const lFrom = getOutsideCampNonFlagNodes(l.board, 1).find((id) => getLegalMoves(l.board, id, 1, false).some((t) => !l.board[t]))!;
+    const lTo = getLegalMoves(l.board, lFrom, 1, false).find((t) => !l.board[t])!;
+    expect(dispatchAction(l, { type: 'MOVE_PIECE', seat: 1, fromId: lFrom, toId: lTo })).toBe(l);
+    l.players[1].mainHand = [];
+    l = dispatchAction(l, { type: 'END_TURN', seat: 1 });
+    expect(l.turnPhase).toBe('end_mahjong');
+  });
 });

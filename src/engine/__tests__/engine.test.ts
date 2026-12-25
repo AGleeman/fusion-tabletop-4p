@@ -1366,7 +1366,7 @@ describe('Unlimited 【杀】 Chess Moves & Bug Fixes', () => {
     expect(s.board[toId]?.id).toBe('ql_atk');
   });
 
-  it('enforces 【乐不思蜀】 on MOVE_PIECE 【杀】, USE_DDZ_STACK, and USE_GENERAL_SKILL while still allowing empty moves', () => {
+  it('enforces 【乐不思蜀】 on ALL MOVE_PIECE (empty & attack), card plays, USE_DDZ_STACK, and USE_GENERAL_SKILL while allowing normal main/mahjong draw & discard', () => {
     let s = createInitialState({
       enableGenerals: true,
       playerGeneral: 'zhangliao',
@@ -1390,22 +1390,28 @@ describe('Unlimited 【杀】 Chess Moves & Bug Fixes', () => {
     s.board[toId] = { id: 'lb_en', owner: 1, kind: 'platoon', revealed: true };
     s.board[emptyId] = null;
 
-    // Cannot use DDZ stack, moqie conversion, or general skill under 乐不思蜀
+    // Cannot move chess, play cards, use DDZ stack, moqie conversion, or general skill under 乐不思蜀
+    expect(getRemainingChessMoves(s, 0)).toBe(0);
+    expect(getValidEndTurnStatus(s, 0).missingChess).toBe(false);
     expect(dispatchAction(s, { type: 'USE_DDZ_STACK', seat: 0, effect: 'wine' })).toBe(s);
     expect(dispatchAction(s, { type: 'CONVERT_BONUS_TO_MOQIE', seat: 0 })).toBe(s);
     expect(dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'tuxi' })).toBe(s);
 
-    // Attacking enemy under 乐不思蜀 must NOT spend 【杀】 or extraBasicBonus; piece retreats!
-    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId, toId, shaCardId: sha.id });
+    // Attacking enemy under 乐不思蜀 is strictly rejected
+    expect(dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId, toId, shaCardId: sha.id })).toBe(s);
     expect(s.players[0].mainHand.some((c) => c.id === sha.id)).toBe(true);
     expect(s.players[0].extraBasicBonus).toBe(2);
     expect(s.board[toId]?.id).toBe('lb_en');
 
-    // Empty-square tactical move IS still allowed
+    // Empty-square tactical move is ALSO blocked under 乐不思蜀
     s.turnFlags.movedPiece = false;
     s.turnFlags.baseMovesUsed = 0;
-    s = dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId: nodeId(11, 6), toId: emptyId });
-    expect(s.board[emptyId]).not.toBeNull();
+    expect(dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId: nodeId(11, 6), toId: emptyId })).toBe(s);
+    expect(s.board[emptyId]).toBeNull();
+
+    // END_TURN still succeeds without moving chess -> enters end_mahjong normally!
+    s = dispatchAction(s, { type: 'END_TURN', seat: 0 });
+    expect(s.turnPhase).toBe('end_mahjong');
   });
 
   it('rejects 过河拆桥/顺手牵羊 on empty targets and checks 【八卦阵】 during 借刀杀人 clash', () => {
@@ -2773,5 +2779,109 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
     expect(s.players[0].autoSwapGenerals).toBe(false);
     s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: true });
     expect(s.players[0].autoSwapGenerals).toBe(true);
+  });
+
+  it('enforces exact UNO跳过, 乐不思蜀, and 兵粮寸断 rules (4P)', () => {
+    // 1. UNO 跳过: delays stay queued (兵粮寸断/乐不思蜀/闪电) until next real turn, no draw/chess/mahjong on skipped seat
+    let s = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5095),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5095,
+    });
+    s.players[1].delayTricks = [
+      makeCard('dt_bl', '兵粮寸断', 'spade', 4, { category: 'delay' }),
+      makeCard('dt_le', '乐不思蜀', 'club', 6, { category: 'delay' }),
+      makeCard('dt_sd', '闪电', 'spade', 1, { category: 'delay' }),
+    ];
+    const seat1HandBefore = s.players[1].mainHand.length;
+    const seat1MjBefore = s.players[1].mahjongHand.length;
+    s.skipSeats = [1];
+    s.turnFlags.movedPiece = true;
+    s.players[0].mainHand = [];
+    s.turnPhase = 'end_mahjong';
+    s = dispatchAction(s, { type: 'DISCARD_MAHJONG', seat: 0, tileId: s.players[0].mahjongHand[0].id });
+    while (s.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = s.pendingPrompt.options.find((o) => s.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !s.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      s = dispatchAction(s, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(s.currentSeat).toBe(2); // Seat 1 skipped cleanly!
+    expect(s.players[1].delayTricks).toHaveLength(3); // All 3 delay tricks deferred!
+    expect(s.players[1].mainHand).toHaveLength(seat1HandBefore);
+    expect(s.players[1].mahjongHand).toHaveLength(seat1MjBefore);
+
+    // 2. 兵粮寸断 hit: skips BOTH main draw AND mahjong draw/discard, allows playing cards & moving chess!
+    let b = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5096),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5096,
+    });
+    b.players[1].isBot = false;
+    b.players[1].delayTricks = [makeCard('bl_hit', '兵粮寸断', 'spade', 4, { category: 'delay' })];
+    const s1Hand = b.players[1].mainHand.length;
+    const s1Mj = b.players[1].mahjongHand.length;
+    b.mainDeck.push(makeCard('bl_judge_bad', '杀', 'heart', 7)); // non-club -> hit!
+    b.turnFlags.movedPiece = true;
+    b.players[0].mainHand = [];
+    b.turnPhase = 'end_mahjong';
+    b = dispatchAction(b, { type: 'DISCARD_MAHJONG', seat: 0, tileId: b.players[0].mahjongHand[0].id });
+    while (b.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = b.pendingPrompt.options.find((o) => b.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !b.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      b = dispatchAction(b, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(b.currentSeat).toBe(1);
+    expect(b.players[1].bingLiangActive).toBe(true);
+    expect(b.players[1].mainHand).toHaveLength(s1Hand); // skipped 4 main cards
+    expect(b.players[1].mahjongHand).toHaveLength(s1Mj); // skipped 1 mahjong tile!
+    b.players[1].extraBasicBonus = 1;
+    expect(dispatchAction(b, { type: 'CONVERT_BONUS_TO_MOQIE', seat: 1 })).toBe(b);
+    expect(dispatchAction(b, { type: 'SELF_MAHJONG_ACTION', seat: 1, action: 'zimo_hu' })).toBe(b);
+    // Still allowed to move chess!
+    const eFrom = getOutsideCampNonFlagNodes(b.board, 1).find((id) => getLegalMoves(b.board, id, 1, false).some((t) => !b.board[t]))!;
+    const eTo = getLegalMoves(b.board, eFrom, 1, false).find((t) => !b.board[t])!;
+    b = dispatchAction(b, { type: 'MOVE_PIECE', seat: 1, fromId: eFrom, toId: eTo });
+    expect(b.turnFlags.movedPiece).toBe(true);
+    // END_TURN skips end_mahjong and advances straight to Seat 2 without discarding any mahjong tile!
+    b.players[1].mainHand = [];
+    b = dispatchAction(b, { type: 'END_TURN', seat: 1 });
+    expect(b.currentSeat).toBe(2);
+    expect(b.players[1].mahjongHand).toHaveLength(s1Mj);
+    expect(b.players[1].bingLiangActive).toBe(false);
+
+    // 3. 乐不思蜀 hit: draws main cards + mahjong tile normally, blocks chess moves, allows end_mahjong!
+    let l = createInitialState({
+      enableGenerals: false,
+      playerGeneral: 'none',
+      southFormation: generatePresetFormation(0, 'balanced', 5097),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 5097,
+    });
+    l.players[1].isBot = false;
+    l.players[1].delayTricks = [makeCard('le_hit', '乐不思蜀', 'spade', 6, { category: 'delay' })];
+    const lHand = l.players[1].mainHand.length;
+    const lMj = l.players[1].mahjongHand.length;
+    l.mainDeck.push(makeCard('le_judge_bad', '杀', 'club', 7)); // non-heart -> hit!
+    l.turnFlags.movedPiece = true;
+    l.players[0].mainHand = [];
+    l.turnPhase = 'end_mahjong';
+    l = dispatchAction(l, { type: 'DISCARD_MAHJONG', seat: 0, tileId: l.players[0].mahjongHand[0].id });
+    while (l.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const cs = l.pendingPrompt.options.find((o) => l.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !l.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      l = dispatchAction(l, { type: 'CLAIM_MAHJONG', seat: cs, decision: 'pass' });
+    }
+    expect(l.currentSeat).toBe(1);
+    expect(l.players[1].leBuSiShuActive).toBe(true);
+    expect(l.players[1].mainHand).toHaveLength(lHand + 4); // drew 4 main cards normally!
+    expect(l.players[1].mahjongHand).toHaveLength(lMj + 1); // drew 1 mahjong tile normally!
+    expect(getRemainingChessMoves(l, 1)).toBe(0);
+    l.players[1].mainHand = [];
+    l = dispatchAction(l, { type: 'END_TURN', seat: 1 });
+    expect(l.turnPhase).toBe('end_mahjong');
   });
 });

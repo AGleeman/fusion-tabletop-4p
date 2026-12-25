@@ -826,6 +826,7 @@ export function getTurnBaseMoveBudget(_state: GameState, _seat: Seat): number {
 }
 
 export function getRemainingChessMoves(state: GameState, seat: Seat): number {
+  if (seat === state.currentSeat && state.players[seat]?.leBuSiShuActive) return 0;
   return Math.max(0, getTurnBaseMoveBudget(state, seat) - state.turnFlags.baseMovesUsed) + state.turnFlags.extraMovesRemaining;
 }
 
@@ -1732,7 +1733,7 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
     const skipIdx = state.skipSeats.indexOf(cur);
     if (skipIdx !== -1) {
       state.skipSeats.splice(skipIdx, 1);
-      addLog(state, 'uno', `⊘ ${SEAT_SHORT[cur]}军被【UNO 跳过】剥夺本回合！`);
+      addLog(state, 'uno', `⊘ ${SEAT_SHORT[cur]}军被【UNO 跳过】剥夺本回合（延时锦囊保留至下回合，主牌/军棋/麻将均跳过）！`);
       cur = nextSeat(cur, state.turnDirection);
       continue;
     }
@@ -1844,15 +1845,17 @@ function startTurnDrawPhase(state: GameState, cur: Seat): void {
   const p = state.players[cur];
   if (p.eliminated) return;
 
-  drawMahjongTile(state, cur);
-  if (!hasAnyLegalMove(state.board, cur, p.engineerBuffRounds > 0)) {
+  if (!hasAnyLegalMove(state.board, cur, p.engineerBuffRounds > 0) || p.leBuSiShuActive) {
     state.turnFlags.movedPiece = true;
   }
 
   if (p.bingLiangActive) {
-    addLog(state, 'sgs', `🌾 ${SEAT_SHORT[cur]}军受【兵粮寸断】影响，本回合跳过摸 4 张主牌！`);
+    state.turnFlags.discardedMahjong = true;
+    addLog(state, 'sgs', `🌾 ${SEAT_SHORT[cur]}军受【兵粮寸断】影响，本回合跳过摸 4 张主牌与麻将摸弃（可正常出牌与移动军棋）！`);
     return;
   }
+
+  drawMahjongTile(state, cur);
 
   // 孙坚 / 孙策(觉醒)【英魂】
   if (state.enableGenerals && (hasGeneral(state, p, 'sunjian') || (hasGeneral(state, p, 'sunce') && hasAwakened(p, 'hunzi'))) && p.fallenPieces.length >= 2) {
@@ -1989,13 +1992,13 @@ function resolveDelayTrickJudge(
       '乐不思蜀',
       judgeCard,
       hit,
-      hit ? '非红桃！本回合无法出主牌' : '红桃天过！判定失效',
+      hit ? '非红桃！本回合无法出主牌与移动军棋（可正常摸弃主牌与摸弃麻将）' : '红桃天过！判定失效',
       replacedBySeat,
       replacedCard
     );
     if (hit) {
       p.leBuSiShuActive = true;
-      addLog(state, 'sgs', `🎭 ${SEAT_SHORT[cur]}军【乐不思蜀】判定 ${formatCardShort(judgeCard)}${repNote} → 生效！无法主动出主牌（仍须移军棋与出麻将！）`);
+      addLog(state, 'sgs', `🎭 ${SEAT_SHORT[cur]}军【乐不思蜀】判定 ${formatCardShort(judgeCard)}${repNote} → 生效！本回合无法出主牌与移动军棋（可正常摸弃主牌与摸弃麻将）！`);
     } else {
       addLog(state, 'sgs', `🎭 ${SEAT_SHORT[cur]}军【乐不思蜀】判定 ${formatCardShort(judgeCard)}${repNote} → 失效！`);
     }
@@ -2008,13 +2011,13 @@ function resolveDelayTrickJudge(
       '兵粮寸断',
       judgeCard,
       hit,
-      hit ? '非梅花！跳过摸 4 张主牌' : '梅花天过！判定失效',
+      hit ? '非梅花！本回合跳过摸主牌与摸弃麻将（可正常出牌与移动军棋）' : '梅花天过！判定失效',
       replacedBySeat,
       replacedCard
     );
     if (hit) {
       p.bingLiangActive = true;
-      addLog(state, 'sgs', `🌾 ${SEAT_SHORT[cur]}军【兵粮寸断】判定 ${formatCardShort(judgeCard)}${repNote} → 生效！跳过本回合 4 张主牌摸牌！`);
+      addLog(state, 'sgs', `🌾 ${SEAT_SHORT[cur]}军【兵粮寸断】判定 ${formatCardShort(judgeCard)}${repNote} → 生效！本回合跳过摸 4 张主牌与麻将摸弃（可正常出牌与移动军棋）！`);
     } else {
       addLog(state, 'sgs', `🌾 ${SEAT_SHORT[cur]}军【兵粮寸断】判定 ${formatCardShort(judgeCard)}${repNote} → 失效！`);
     }
@@ -2070,6 +2073,8 @@ function processDelayTricksQueue(state: GameState, cur: Seat, remainingDelays: S
 function finishCurrentTurn(state: GameState): void {
   if (state.phase === 'ended') return;
   const curP = state.players[state.currentSeat];
+  curP.leBuSiShuActive = false;
+  curP.bingLiangActive = false;
   // 斗地主无人能接奖励跨回合保留并可叠加（满2层可无杀出杀！）
   if (state.turnFlags.extraMovesRemaining > 0) {
     curP.extraChessBonus += state.turnFlags.extraMovesRemaining;
@@ -3355,7 +3360,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (state.pendingPrompt || state.turnPhase !== 'action') return prevState;
       if (action.seat !== state.currentSeat) return prevState;
       const p = state.players[action.seat];
-      if (p.eliminated) return prevState;
+      if (p.eliminated || p.leBuSiShuActive) return prevState;
 
       const legal = getLegalMoves(state.board, action.fromId, action.seat, p.engineerBuffRounds > 0);
       if (!legal.includes(action.toId)) return prevState;
@@ -4891,7 +4896,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
     case 'CONVERT_BONUS_TO_MOQIE': {
       if (state.pendingPrompt || state.turnPhase !== 'action' || action.seat !== state.currentSeat) return prevState;
       const p = state.players[action.seat];
-      if (p.leBuSiShuActive || p.extraBasicBonus <= 0 || p.mahjongHand.length === 0) return prevState;
+      if (p.leBuSiShuActive || p.bingLiangActive || p.extraBasicBonus <= 0 || p.mahjongHand.length === 0) return prevState;
       p.extraBasicBonus -= 1;
       addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军消耗 1 层【斗地主叠层】进行【额外麻将换牌】：请先打出 1 张麻将，随后摸入 1 张新牌（可自摸胡！）`);
       state.pendingPrompt = {
@@ -4940,7 +4945,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       }
 
       if (action.effect === 'moqie') {
-        if (p.mahjongHand.length === 0) return prevState;
+        if (p.bingLiangActive || p.mahjongHand.length === 0) return prevState;
         p.extraBasicBonus -= 1;
         addLog(state, 'mahjong', `🀄 ${SEAT_SHORT[action.seat]}军消耗 1 层【斗地主叠层】进行【额外麻将换牌】：请先打出 1 张麻将，随后摸入 1 张新牌（可自摸胡！）`);
         state.pendingPrompt = {
@@ -5171,6 +5176,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
 
       if (prompt) return prevState;
       if (action.seat !== state.currentSeat) return prevState;
+      if (p.bingLiangActive) return prevState;
       if (state.turnPhase !== 'end_mahjong') return prevState;
       if (state.turnFlags.discardedMahjong) return prevState;
 
@@ -5202,6 +5208,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
 
     // ----- 10. Self Mahjong Action (also supports 自摸胡 during extra moqie, 杠上开花 & 回合结束阶段!) -----
     case 'SELF_MAHJONG_ACTION': {
+      if (action.seat === state.currentSeat && state.players[action.seat]?.bingLiangActive) return prevState;
       const isMoqieHu =
         action.action === 'zimo_hu' &&
         state.pendingPrompt?.kind === 'MAHJONG_MOQIE_DISCARD' &&
@@ -6024,7 +6031,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (action.seat !== state.currentSeat) return prevState;
       const p = state.players[action.seat];
 
-      if (!state.turnFlags.movedPiece && hasAnyLegalMove(state.board, action.seat, p.engineerBuffRounds > 0)) {
+      if (!p.leBuSiShuActive && !state.turnFlags.movedPiece && hasAnyLegalMove(state.board, action.seat, p.engineerBuffRounds > 0)) {
         return prevState;
       }
 
@@ -6068,8 +6075,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         }
       }
 
-      // Enter mandatory End-Phase Mahjong discard (no skill can skip!)
-      if (!state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
+      // Enter mandatory End-Phase Mahjong discard (skipped only under 兵粮寸断!)
+      if (!p.bingLiangActive && !state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
         if (state.formationMode) {
           applyPendingGeneralSwaps(state, nextSeat(state.currentSeat, state.turnDirection), '回合结束');
         }
@@ -6109,8 +6116,8 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       );
       triggerGuzheng(state, p.seat, droppedCards);
 
-      // Enter mandatory End-Phase Mahjong discard (no skill can skip!)
-      if (!state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
+      // Enter mandatory End-Phase Mahjong discard (skipped only under 兵粮寸断!)
+      if (!p.bingLiangActive && !state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
         if (state.formationMode) {
           applyPendingGeneralSwaps(state, nextSeat(state.currentSeat, state.turnDirection), '回合结束');
         }
@@ -6384,8 +6391,8 @@ export function getValidEndTurnStatus(state: GameState, seat: Seat): {
 } {
   const p = state.players[seat];
   const missingChess =
-    !state.turnFlags.movedPiece && hasAnyLegalMove(state.board, seat, p.engineerBuffRounds > 0);
-  const missingMahjong = !state.turnFlags.discardedMahjong && p.mahjongHand.length > 0;
+    !p.leBuSiShuActive && !state.turnFlags.movedPiece && hasAnyLegalMove(state.board, seat, p.engineerBuffRounds > 0);
+  const missingMahjong = !p.bingLiangActive && !state.turnFlags.discardedMahjong && p.mahjongHand.length > 0;
   const inEndMahjong = seat === state.currentSeat && state.turnPhase === 'end_mahjong';
   return {
     canEnd: !state.pendingPrompt && seat === state.currentSeat && state.turnPhase === 'action' && !missingChess,

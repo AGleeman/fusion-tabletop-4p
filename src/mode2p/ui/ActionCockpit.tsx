@@ -508,6 +508,12 @@ export const ActionCockpit: React.FC<Props> = ({
           {me.engineerBuffRounds > 0 && (
             <span className="buff-badge">✈️ 全体步兵工兵化 ({me.engineerBuffRounds}回)</span>
           )}
+          {state.currentSeat === mySeat && me.leBuSiShuActive && (
+            <span className="skip-badge">🎭 乐不思蜀：禁出牌/禁移棋</span>
+          )}
+          {state.currentSeat === mySeat && me.bingLiangActive && (
+            <span className="skip-badge">🌾 兵粮寸断：禁摸牌/禁摸弃麻将</span>
+          )}
           {me.chained && <span className="chain-badge">⛓ 我方连环</span>}
           {me.wineActive && <span className="wine-badge">🍶 酒强化(师长以下+1级)</span>}
         </div>
@@ -515,10 +521,10 @@ export const ActionCockpit: React.FC<Props> = ({
         <div className="checklist-row">
           {(() => {
             const remMoves = state.currentSeat === mySeat ? getRemainingChessMoves(state, mySeat) : 0;
+            const leLocked = state.currentSeat === mySeat && me.leBuSiShuActive;
             return (
-              <span className={`check-pill ${state.turnFlags.movedPiece ? 'done' : ''}`}>
-                {state.turnFlags.movedPiece ? '✓' : '○'} 军棋移动
-                {remMoves > 0 && ` (可移${remMoves}次)`}
+              <span className={`check-pill ${leLocked || state.turnFlags.movedPiece ? 'done' : ''}`}>
+                {leLocked ? '🎭 禁移棋(乐)' : `${state.turnFlags.movedPiece ? '✓' : '○'} 军棋移动${remMoves > 0 ? ` (可移${remMoves}次)` : ''}`}
               </span>
             );
           })()}
@@ -528,8 +534,10 @@ export const ActionCockpit: React.FC<Props> = ({
           <span className={`check-pill ${!state.turnFlags.usedWineThisTurn ? 'free' : ''}`}>
             🍶 酒:{state.turnFlags.usedWineThisTurn ? '0/1' : '1/1'}
           </span>
-          <span className={`check-pill ${state.turnFlags.discardedMahjong ? 'done' : ''}`}>
-            {state.turnFlags.discardedMahjong ? '✓' : '○'} 麻将出牌
+          <span className={`check-pill ${(state.currentSeat === mySeat && me.bingLiangActive) || state.turnFlags.discardedMahjong ? 'done' : ''}`}>
+            {state.currentSeat === mySeat && me.bingLiangActive
+              ? '🌾 免麻将(兵)'
+              : `${state.turnFlags.discardedMahjong ? '✓' : '○'} 麻将出牌`}
           </span>
           <button
             className={`btn btn-sm ${endStatus.canEnd ? 'btn-primary' : ''}`}
@@ -545,10 +553,18 @@ export const ActionCockpit: React.FC<Props> = ({
                   ? '请在下方打出 1 张麻将牌以结束回合'
                   : endStatus.missingChess
                     ? '请先移动 1 枚军棋'
-                    : '结束出牌阶段 → 自选弃牌（按武将上限）→ 回合结束阶段打 1 张麻将'
+                    : me.bingLiangActive
+                      ? '结束出牌阶段 → 自选弃牌（兵粮寸断跳过麻将摸弃）'
+                      : '结束出牌阶段 → 自选弃牌（按武将上限）→ 回合结束阶段打 1 张麻将'
             }
           >
-            {isMyDiscardHand ? '弃牌阶段…' : endStatus.inEndMahjong ? '等待打麻将…' : '结束出牌 → 弃牌/打麻将'}
+            {isMyDiscardHand
+              ? '弃牌阶段…'
+              : endStatus.inEndMahjong
+                ? '等待打麻将…'
+                : me.bingLiangActive
+                  ? '结束出牌 → 弃牌/过回合'
+                  : '结束出牌 → 弃牌/打麻将'}
           </button>
         </div>
       </div>
@@ -848,8 +864,9 @@ export const ActionCockpit: React.FC<Props> = ({
           </button>
           <button
             className="btn btn-xs"
+            disabled={me.bingLiangActive}
             onClick={() => onDispatch({ type: 'USE_DDZ_STACK', seat: mySeat, effect: 'moqie' })}
-            title="消耗 1 层进行额外麻将换牌（先打 1 张再摸 1 张，保持 11 张可自摸胡！）"
+            title={me.bingLiangActive ? '兵粮寸断生效期间不可摸弃麻将' : '消耗 1 层进行额外麻将换牌（先打 1 张再摸 1 张，保持 11 张可自摸胡！）'}
           >
             🀄 换牌摸切 (-1)
           </button>
@@ -2268,7 +2285,7 @@ export const ActionCockpit: React.FC<Props> = ({
             </div>
 
             <div className="hand-actions">
-              {(isMyMainTurn || isMyEndMahjong) && selfMj.canZimoHu && (
+              {!me.bingLiangActive && (isMyMainTurn || isMyEndMahjong) && selfMj.canZimoHu && (
                 <button
                   className="btn btn-sm btn-danger"
                   onClick={() => onDispatch({ type: 'SELF_MAHJONG_ACTION', seat: mySeat, action: 'zimo_hu' })}
@@ -2276,7 +2293,7 @@ export const ActionCockpit: React.FC<Props> = ({
                   自摸胡！（亮出胡牌 · 🚀{selfMj.huResult.fan >= 4 ? '2枚' : '1枚'}导弹 · {selfMj.huResult.fan}番）
                 </button>
               )}
-              {isMyMainTurn &&
+              {!me.bingLiangActive && isMyMainTurn &&
                 selfMj.anGangKeys.map((k) => (
                   <button
                     key={k}
@@ -2286,7 +2303,7 @@ export const ActionCockpit: React.FC<Props> = ({
                     暗杠 {formatTileKey(k)} (+2主牌)
                   </button>
                 ))}
-              {isMyMainTurn &&
+              {!me.bingLiangActive && isMyMainTurn &&
                 selfMj.buGangKeys.map((k) => (
                   <button
                     key={k}

@@ -648,14 +648,16 @@ export function computeBotAction(state: GameState): GameAction | null {
 
   // Self-draw Mahjong Hu / An-Gang / Bu-Gang
   const selfMj = getSelfActions(p, state.turnFlags.gangKaiPending);
-  if (selfMj.canZimoHu) {
-    return { type: 'SELF_MAHJONG_ACTION', seat, action: 'zimo_hu' };
-  }
-  if (selfMj.anGangKeys.length > 0) {
-    return { type: 'SELF_MAHJONG_ACTION', seat, action: 'an_gang', tileKey: selfMj.anGangKeys[0] };
-  }
-  if (selfMj.buGangKeys.length > 0) {
-    return { type: 'SELF_MAHJONG_ACTION', seat, action: 'bu_gang', tileKey: selfMj.buGangKeys[0] };
+  if (!p.bingLiangActive) {
+    if (selfMj.canZimoHu) {
+      return { type: 'SELF_MAHJONG_ACTION', seat, action: 'zimo_hu' };
+    }
+    if (selfMj.anGangKeys.length > 0) {
+      return { type: 'SELF_MAHJONG_ACTION', seat, action: 'an_gang', tileKey: selfMj.anGangKeys[0] };
+    }
+    if (selfMj.buGangKeys.length > 0) {
+      return { type: 'SELF_MAHJONG_ACTION', seat, action: 'bu_gang', tileKey: selfMj.buGangKeys[0] };
+    }
   }
 
   // Mandatory军棋 move or attack-only bonus move (张飞/连弩/曹操蓄杀)
@@ -857,7 +859,7 @@ export function computeBotAction(state: GameState): GameAction | null {
       if (getRevivablePieceKinds(state, seat).length > 0 || (allyBot && getRevivablePieceKinds(state, allyBot.seat).length > 0)) {
         return { type: 'USE_DDZ_STACK', seat, effect: 'peach' };
       }
-      if (!p.hasHu && p.mahjongHand.length % 3 === 2 && p.extraBasicBonus >= 2) {
+      if (!p.bingLiangActive && !p.hasHu && p.mahjongHand.length % 3 === 2 && p.extraBasicBonus >= 2) {
         return { type: 'USE_DDZ_STACK', seat, effect: 'moqie' };
       }
     }
