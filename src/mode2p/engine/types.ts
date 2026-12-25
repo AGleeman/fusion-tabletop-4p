@@ -539,7 +539,8 @@ export interface SacrificePiecePrompt {
     | { type: 'yili'; targetSeat?: Seat }
     | { type: 'longnu' }
     | { type: 'yeyan_big'; targetSeat: Seat }
-    | { type: 'wumou' };
+    | { type: 'wumou' }
+    | { type: 'exp_skill'; skillId: string; targetSeat?: Seat };
 }
 
 export interface PindianPickPrompt {
@@ -553,7 +554,8 @@ export interface PindianPickPrompt {
     | { type: 'quhu'; initiatorSeat: Seat; targetSeat: Seat }
     | { type: 'tianyi'; initiatorSeat: Seat; targetSeat: Seat }
     | { type: 'lieren'; initiatorSeat: Seat; targetSeat: Seat }
-    | { type: 'zhiti'; initiatorSeat: Seat; targetSeat: Seat };
+    | { type: 'zhiti'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'exp_pindian'; skillId: string; initiatorSeat: Seat; targetSeat: Seat; onWin: 'damage' | 'steal' | 'buff' | 'draw2'; onLose?: 'self_damage' | 'none' };
 }
 
 export type PendingPrompt =

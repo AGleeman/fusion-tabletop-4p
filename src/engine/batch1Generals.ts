@@ -1,5 +1,20 @@
 import { PIECE_META } from './types';
 import type { BoardState, EquipSlot, GeneralId, GeneralSkillId, PieceKind, SgsCard } from './types';
+import {
+  executeExpansionSkill,
+  getExpansionCombatBonus,
+  getExpansionHandLimitDelta,
+  hasExpansionImmunity,
+  initExpansionMarkers,
+  onDrawPhaseExpansion,
+  onEquipLostExpansion,
+  onPieceLostExpansion,
+  onTurnEndExpansion,
+  onTurnStartExpansion,
+  resolveExpansionPindianCallback,
+  resolveExpansionSacrificeCallback,
+  scoreExpansionBenchGeneral,
+} from './expansionRunner';
 
 /**
  * Minimal structural interface satisfied by BOTH 4P and 2P PlayerState.
@@ -235,6 +250,7 @@ export function onEquipmentLostB1<S extends B1State<any>>(
     hooks.drawMainCards(state, owner.seat, 2);
     hooks.addLog(state, 'general', `👑 ${hooks.seatShort(owner.seat)}军·孙尚香【枭姬】失去装备，摸 2 张主牌！`);
   }
+  onEquipLostExpansion(state, owner, hooks);
 }
 
 export function flipPlayerOverB1<S extends B1State<any>>(
@@ -266,7 +282,8 @@ export function requestOrSacrificeOwnPiece<S extends B1State<any>>(
     | { type: 'yili'; targetSeat?: number }
     | { type: 'longnu' }
     | { type: 'yeyan_big'; targetSeat: number }
-    | { type: 'wumou' },
+    | { type: 'wumou' }
+    | { type: 'exp_skill'; skillId: string; targetSeat?: number },
   hooks: B1Hooks<S>
 ): boolean {
   const eligible = getOwnSacrificeEligibleNodes(state.board, seat);
@@ -315,9 +332,13 @@ export function handlePickSacrificePiece<S extends B1State<any>>(
 function resolveSacrificeCallback<S extends B1State<any>>(
   state: S,
   seat: number,
-  cb: { type: 'kurou' } | { type: 'yili'; targetSeat?: number } | { type: 'longnu' } | { type: 'yeyan_big'; targetSeat: number } | { type: 'wumou' },
+  cb: { type: 'kurou' } | { type: 'yili'; targetSeat?: number } | { type: 'longnu' } | { type: 'yeyan_big'; targetSeat: number } | { type: 'wumou' } | { type: 'exp_skill'; skillId: string; targetSeat?: number },
   hooks: B1Hooks<S>
 ): void {
+  if (cb.type === 'exp_skill') {
+    resolveExpansionSacrificeCallback(state, seat, cb.skillId, cb.targetSeat, hooks);
+    return;
+  }
   const p = state.players[seat];
   if (cb.type === 'kurou') {
     hooks.drawMainCards(state, seat, 2);
@@ -366,14 +387,15 @@ export function startPindianB1<S extends B1State<any>>(
     | { type: 'quhu'; initiatorSeat: number; targetSeat: number }
     | { type: 'tianyi'; initiatorSeat: number; targetSeat: number }
     | { type: 'lieren'; initiatorSeat: number; targetSeat: number }
-    | { type: 'zhiti'; initiatorSeat: number; targetSeat: number },
+    | { type: 'zhiti'; initiatorSeat: number; targetSeat: number }
+    | { type: 'exp_pindian'; skillId: string; initiatorSeat: number; targetSeat: number; onWin: 'damage' | 'steal' | 'buff' | 'draw2'; onLose?: 'self_damage' | 'none' },
   hooks: B1Hooks<S>,
   preferredInitiatorCardId?: string
 ): boolean | 'pending' {
   const initP = state.players[initiatorSeat];
   const tgtP = state.players[targetSeat];
   if (!initP || !tgtP || initP.eliminated || tgtP.eliminated) return false;
-  if (hooks.hasGeneral(state, tgtP, 'lukang')) {
+  if (hooks.hasGeneral(state, tgtP, 'lukang') || hasExpansionImmunity(state, tgtP, 'pindian', hooks.hasGeneral)) {
     hooks.addLog(state, 'general', `👑 ${hooks.seatShort(targetSeat)}军·陆抗【谦节】免疫拼点！`);
     return false;
   }
@@ -483,7 +505,9 @@ function finalizePindianB1<S extends B1State<any>>(
   skillName: string,
   cardA: SgsCard,
   cardB: SgsCard,
-  cb: { type: 'quhu' | 'tianyi' | 'lieren' | 'zhiti'; initiatorSeat: number; targetSeat: number },
+  cb:
+    | { type: 'quhu' | 'tianyi' | 'lieren' | 'zhiti'; initiatorSeat: number; targetSeat: number }
+    | { type: 'exp_pindian'; skillId: string; initiatorSeat: number; targetSeat: number; onWin: 'damage' | 'steal' | 'buff' | 'draw2'; onLose?: 'self_damage' | 'none' },
   hooks: B1Hooks<S>
 ): boolean {
   const a = state.players[seatA];
@@ -533,6 +557,8 @@ function finalizePindianB1<S extends B1State<any>>(
       hooks.syncUnoCalledFlag(b);
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seatA)}军·祝融【烈刃】拼点胜出，夺得 ${hooks.formatCard(stolen)}！`);
     }
+  } else if (cb.type === 'exp_pindian') {
+    resolveExpansionPindianCallback(state, seatA, seatB, win, cb, hooks);
   }
   return win;
 }
@@ -552,6 +578,7 @@ export function getBatch1HandLimitDelta<S extends B1State<any>>(p: B1Player, all
   if (p.fallenPieces.length > 0 && allPlayers?.some((x) => !x.eliminated && x.team !== p.team && (x.generalId === 'shengzhangliao' || x.secondaryGeneralId === 'shengzhangliao'))) {
     delta -= 1;
   }
+  delta += getExpansionHandLimitDelta(p);
   return delta;
 }
 
@@ -580,6 +607,11 @@ export function getBatch1CombatBonus<S extends B1State<any>>(
   if (getSkillFlag<boolean>(def, 'kuangfengMarked', false)) {
     bonus += 1;
     notes.push('狂风+1');
+  }
+  const expB = getExpansionCombatBonus(state, atk, def, hooks);
+  if (expB.bonus !== 0) {
+    bonus += expB.bonus;
+    notes.push(...expB.notes);
   }
   return { bonus, notes };
 }
@@ -613,6 +645,7 @@ export function initBatch1GameMarkers<S extends B1State<any>>(state: S, hooks: B
       setSkillFlag(p, 'yingOwnerSeat', p.seat);
     }
   }
+  initExpansionMarkers(state, hooks);
 }
 
 export function onTurnStartBatch1<S extends B1State<any>>(state: S, cur: number, hooks: B1Hooks<S>): void {
@@ -698,6 +731,7 @@ export function onTurnStartBatch1<S extends B1State<any>>(state: S, cur: number,
     markAwakenedB1(p, 'baiyin');
     hooks.addLog(state, 'general', `👑⚡ ${hooks.seatShort(cur)}军·神司马懿「忍」达 4 枚，觉醒【拜印】！解锁【极略】！`);
   }
+  onTurnStartExpansion(state, cur, hooks);
 }
 
 export function onDrawPhaseBatch1<S extends B1State<any>>(
@@ -774,6 +808,7 @@ export function onDrawPhaseBatch1<S extends B1State<any>>(
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(cur)}军·神赵云【绝境】额外摸 ${extra} 张！`);
     }
   }
+  drawDelta += onDrawPhaseExpansion(state, cur, hooks);
   return { handled: false, drawDelta };
 }
 
@@ -871,6 +906,7 @@ export function onTurnEndBatch1<S extends B1State<any>>(state: S, cur: number, h
     p.extraTurnsQueued = (p.extraTurnsQueued ?? 0) + 1;
     hooks.addLog(state, 'general', `👑⚡ ${hooks.seatShort(cur)}军·神司马懿【连破】击杀过敌子，获得 1 个额外回合！`);
   }
+  onTurnEndExpansion(state, cur, hooks);
 }
 
 export function onPieceLostBatch1<S extends B1State<any>>(
@@ -947,6 +983,7 @@ export function onPieceLostBatch1<S extends B1State<any>>(
   if (hooks.hasGeneral(state, owner, 'shenglvbu')) addMarkerCard(owner, '暴怒', makeVirtualMarker(state, '暴怒', 'spade'));
   if (hooks.hasGeneral(state, owner, 'shengsimayi')) addMarkerCard(owner, '忍', makeVirtualMarker(state, '忍', 'spade'));
   if (hooks.hasGeneral(state, owner, 'shengluxun')) addMarkerCard(owner, '军略', makeVirtualMarker(state, '军略', 'spade'));
+  onPieceLostExpansion(state, owner, killerSeat, hooks);
 }
 
 export function onDiscardPhaseBatch1<S extends B1State<any>>(
@@ -1658,8 +1695,12 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神甘宁【劫营】将「营」交予 ${hooks.seatShort(enemySeat)}军，其回合结束收回并夺牌！`);
       return 'handled';
     }
-    default:
+    default: {
+      const expRes = executeExpansionSkill(state, p, skill, cardIds, targetSeat, secondTargetSeat, usedSet, hooks);
+      if (expRes === 'handled') return 'handled';
+      if (expRes === 'rejected') return 'rejected';
       return 'not_batch1';
+    }
   }
 }
 
@@ -1712,6 +1753,6 @@ export function scoreBatch1BenchGeneral(gId: GeneralId, isMyTurn: boolean): numb
     case 'shengluxun': return isMyTurn ? 96 : 72;
     case 'shengzhangliao': return isMyTurn ? 94 : 78;
     case 'shengganning': return isMyTurn ? 96 : 68;
-    default: return null;
+    default: return scoreExpansionBenchGeneral(gId, isMyTurn);
   }
 }

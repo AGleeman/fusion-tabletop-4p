@@ -41,6 +41,7 @@ import {
 } from '../engine/gameEngine';
 import { MarkerBar } from './MarkerBar';
 import { ACTIVE_SKILL_UI_DEFS } from '../engine/generalSkillsMeta';
+import { canExpansionCardAs } from '../engine/expansionRunner';
 import {
   getMobileNonFlagNodes,
   getNonFlagNodes,
@@ -1674,9 +1675,9 @@ export const ActionCockpit: React.FC<Props> = ({
                 const isSzy = state.enableGenerals && hasGeneral(state, me, 'shengzhaoyun');
                 const isBlk = c.suit === 'spade' || c.suit === 'club' || (c.suit === 'uno' && (c.unoColor === 'blue' || c.unoColor === 'green'));
                 if (prompt.reason === 'shan') {
-                  return c.name === '闪' || (isZy && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) || (isZj && isBlk) || (isSzy && c.suit === 'club');
+                  return c.name === '闪' || (isZy && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) || (isZj && isBlk) || (isSzy && c.suit === 'club') || canExpansionCardAs(state, me, c, 'shan', hasGeneral);
                 }
-                return isCardUsableAsSha(state, mySeat, c) || (isZy && c.name === '闪') || (isSzy && c.suit === 'diamond');
+                return isCardUsableAsSha(state, mySeat, c) || (isZy && c.name === '闪') || (isSzy && c.suit === 'diamond') || canExpansionCardAs(state, me, c, 'sha', hasGeneral);
               })
               .slice(0, 6)
               .map((c) => (

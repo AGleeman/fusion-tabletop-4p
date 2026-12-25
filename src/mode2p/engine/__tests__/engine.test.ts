@@ -808,7 +808,7 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     });
     expect(s.formationMode).toBe(true);
     expect(s.players[0].generalBench?.length).toBe(PLAYABLE_GENERAL_IDS.length);
-    expect(PLAYABLE_GENERAL_IDS.length).toBe(85);
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(214);
     expect(s.players[0].generalId).toBe('guanyu');
 
     // Queue swap to 张辽 mid-turn (even while paused!) — must NOT apply immediately
@@ -1667,9 +1667,9 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Mahjong VFX, UNO Rever
 });
 
 describe('Batch 1 Generals (2P Parity — 85将)', () => {
-  it('supports 85 playable generals, camp sacrifice, interactive pindian, self-target 离间, and bot stress (2P)', () => {
-    expect(PLAYABLE_GENERAL_IDS.length).toBe(85);
-    expect(ALL_GENERAL_PACKS.length).toBe(9);
+  it('supports 214 playable generals, camp sacrifice, interactive pindian, self-target 离间, and bot stress (2P)', () => {
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(214);
+    expect(ALL_GENERAL_PACKS.length).toBe(11);
     for (const id of PLAYABLE_GENERAL_IDS) {
       expect(['male', 'female']).toContain(GENERALS[id].gender);
     }
@@ -1706,8 +1706,8 @@ describe('Batch 1 Generals (2P Parity — 85将)', () => {
     dc = dispatchAction(dc, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'lijian', cardIds: [dcDrop.id], targetSeat: 0, secondTargetSeat: 1 });
     expect(dc.pendingPrompt?.kind).toBe('SGS_RESPONSE');
 
-    // 2P bot stress across new generals
-    for (const [g0, g1] of [['shenglvbu', 'shengzhaoyun'], ['xuyou', 'zhangxiu'], ['diaochan', 'luji']] as const) {
+    // 2P bot stress across Batch 1 + Batch 2 (界/将/原) generals
+    for (const [g0, g1] of [['shenglvbu', 'shengzhaoyun'], ['jie_huanggai', 'jie_lukang'], ['liru', 'zhangchunhua'], ['jikang', 'qinmi']] as const) {
       let b = createInitialState({
         enableGenerals: true,
         playerGeneral: g0,

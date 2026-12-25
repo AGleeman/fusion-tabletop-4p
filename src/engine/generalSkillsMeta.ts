@@ -1,4 +1,5 @@
 import type { GeneralId, GeneralSkillId, SgsCard } from './types';
+import { ALL_EXPANSION_ENTRIES } from './expansionRunner';
 
 export function getLostHpEquivalent(fallenCount: number): number {
   return Math.min(4, Math.max(0, fallenCount));
@@ -154,3 +155,32 @@ export const ACTIVE_SKILL_UI_DEFS: ActiveSkillUiDef[] = [
   { gid: 'shengganning', skill: 'poxi', label: '魄袭', tip: '检视敌手牌弃最多4张异花色牌并按自身弃牌数触发效果' },
   { gid: 'shengganning', skill: 'jieying', label: '劫营', tip: '将「营」交给敌方，其回合结束收回并夺取至多3张手牌', checkDisabled: (me) => (me.markerPiles?.['营']?.length ?? 0) === 0 },
 ];
+
+// Auto-register all Batch 2+ data-driven active skills (single source of truth!)
+for (const entry of ALL_EXPANSION_ENTRIES) {
+  for (const sk of entry.activeSkills ?? []) {
+    SKILL_OWNER_MAP[sk.skillId] = sk.gid;
+    ACTIVE_SKILL_UI_DEFS.push({
+      gid: sk.gid,
+      skill: sk.skillId,
+      label: sk.label,
+      tip: sk.tip,
+      isLimited: sk.isLimited,
+      isConversion: sk.isConversion,
+      is4pOnly: sk.is4pOnly,
+      allowsSelfTarget: sk.allowsSelfTarget,
+      repeatable: (sk.maxUsesPerTurn ?? 1) > 1,
+      checkDisabled: (me) => {
+        if (sk.isLimited && sk.limitedKey && (me.usedLimitedSkills ?? []).includes(sk.limitedKey)) return true;
+        if (sk.requiresAwakened && !(me.awakenedSkills ?? []).includes(sk.requiresAwakened)) return true;
+        if (sk.cost?.consumeMarker && (me.markerPiles?.[sk.cost.consumeMarker.key]?.length ?? 0) < sk.cost.consumeMarker.count) return true;
+        if (sk.cost?.discardCount && me.mainHand.length < sk.cost.discardCount) return true;
+        if (sk.cost?.discardSuit && !me.mainHand.some((c) => c.suit === sk.cost!.discardSuit)) return true;
+        if (sk.cost?.discardColor === 'red' && !me.mainHand.some((c) => c.suit === 'heart' || c.suit === 'diamond')) return true;
+        if (sk.cost?.discardColor === 'black' && !me.mainHand.some((c) => c.suit === 'spade' || c.suit === 'club')) return true;
+        if (sk.cost?.abolishEquipSlot && (me.abolishedEquipSlots?.length ?? 0) >= 4) return true;
+        return false;
+      },
+    });
+  }
+}

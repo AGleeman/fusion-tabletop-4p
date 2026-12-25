@@ -180,167 +180,13 @@ export interface MahjongClaimOption {
 }
 
 // ===== Generals (Batch 1: 标准25 + 风火林山阴雷 + 12神将 + 钟会 = 85将) =====
-export type GeneralId =
-  | 'none'
-  // 标准 (25)
-  | 'caocao'
-  | 'simayi'
-  | 'guojia'
-  | 'zhangliao'
-  | 'liubei'
-  | 'guanyu'
-  | 'zhangfei'
-  | 'zhugeliang'
-  | 'zhaoyun'
-  | 'lumeng'
-  | 'huangyueying'
-  | 'sunquan'
-  | 'xiahoudun'
-  | 'xuchu'
-  | 'zhenji'
-  | 'machao'
-  | 'ganning'
-  | 'huanggai'
-  | 'zhouyu'
-  | 'daqiao'
-  | 'luxun'
-  | 'sunshangxiang'
-  | 'huatuo'
-  | 'lvbu'
-  | 'diaochan'
-  // 风 (8)
-  | 'xiahouyuan'
-  | 'caoren'
-  | 'huangzhong'
-  | 'weiyan'
-  | 'xiaoqiao'
-  | 'zhoutai'
-  | 'zhangjiao'
-  | 'yuji'
-  // 火 (8)
-  | 'dianwei'
-  | 'xunyu'
-  | 'wolong'
-  | 'pangtong'
-  | 'taishici'
-  | 'yuanshao'
-  | 'yanliangwenchou'
-  | 'pangde'
-  // 林 (8)
-  | 'xuhuang'
-  | 'caopi'
-  | 'menghuo'
-  | 'zhurong'
-  | 'sunjian'
-  | 'lusu'
-  | 'dongzhuo'
-  | 'jiaxu'
-  // 山 (8)
-  | 'zhanghe'
-  | 'dengai'
-  | 'jiangwei'
-  | 'liushan'
-  | 'sunce'
-  | 'zhangzhaozhanghong'
-  | 'zuoci'
-  | 'caiwenji'
-  // 阴 (7)
-  | 'wangji'
-  | 'kuailiangkuaiyue'
-  | 'wangping'
-  | 'yanyan'
-  | 'luji'
-  | 'xuyou'
-  | 'luzhi'
-  // 雷 (8)
-  | 'haozhao'
-  | 'guanqiujian'
-  | 'chendao'
-  | 'zhugezhan'
-  | 'lukang'
-  | 'zhoufei'
-  | 'yuanshu'
-  | 'zhangxiu'
-  // 神 (12)
-  | 'shengguanyu'
-  | 'shenglumeng'
-  | 'shengzhouyu'
-  | 'shengzhugeliang'
-  | 'shengcaocao'
-  | 'shenglvbu'
-  | 'shengzhaoyun'
-  | 'shengsimayi'
-  | 'shengliubei'
-  | 'shengluxun'
-  | 'shengzhangliao'
-  | 'shengganning'
-  // 一将成名 (1)
-  | 'zhonghui';
+export type GeneralId = string;
 
-export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '阴' | '雷' | '神' | '将';
+export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '阴' | '雷' | '神' | '界' | '将' | '原';
 
 export type EquipSlot = 'weapon' | 'armor' | 'horsePlus' | 'horseMinus';
 
-export type GeneralSkillId =
-  | 'rende'
-  | 'zhiheng'
-  | 'tuxi'
-  | 'shensu'
-  | 'jushou'
-  | 'guhuo'
-  | 'qiangxi'
-  | 'quhu'
-  | 'huoji'
-  | 'lianhuan'
-  | 'tianyi'
-  | 'luanji'
-  | 'shuangxiong'
-  | 'duanliang'
-  | 'dimeng'
-  | 'luanwu'
-  | 'qiaobian'
-  | 'jixi'
-  | 'tiaoxin'
-  | 'paiyi'
-  // 标准补全
-  | 'luoyi'
-  | 'qixi'
-  | 'kurou'
-  | 'fanjian'
-  | 'guose'
-  | 'jieyin'
-  | 'qingnang'
-  | 'lijian'
-  | 'jijiang'
-  // 阴
-  | 'shenshi'
-  | 'feijun'
-  | 'yili'
-  | 'chenglue'
-  | 'zhenliang'
-  // 雷
-  | 'qingce'
-  | 'wanglie'
-  | 'zuilun'
-  | 'jueyan'
-  | 'huairou'
-  | 'kongsheng'
-  | 'xiongluan'
-  // 神
-  | 'gongxin'
-  | 'yeyan'
-  | 'qixing'
-  | 'kuangfeng'
-  | 'dawu'
-  | 'wuqian'
-  | 'shenfen'
-  | 'jilue'
-  | 'longnu'
-  | 'cuike'
-  | 'zhanhuo'
-  | 'duorui'
-  | 'poxi'
-  | 'jieying';
+export type GeneralSkillId = string;
 
 export interface GeneralDef {
   id: GeneralId;
@@ -719,7 +565,8 @@ export interface SacrificePiecePrompt {
     | { type: 'yili'; targetSeat?: Seat }
     | { type: 'longnu' }
     | { type: 'yeyan_big'; targetSeat: Seat }
-    | { type: 'wumou' };
+    | { type: 'wumou' }
+    | { type: 'exp_skill'; skillId: string; targetSeat?: Seat };
 }
 
 export interface PindianPickPrompt {
@@ -733,7 +580,8 @@ export interface PindianPickPrompt {
     | { type: 'quhu'; initiatorSeat: Seat; targetSeat: Seat }
     | { type: 'tianyi'; initiatorSeat: Seat; targetSeat: Seat }
     | { type: 'lieren'; initiatorSeat: Seat; targetSeat: Seat }
-    | { type: 'zhiti'; initiatorSeat: Seat; targetSeat: Seat };
+    | { type: 'zhiti'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'exp_pindian'; skillId: string; initiatorSeat: Seat; targetSeat: Seat; onWin: 'damage' | 'steal' | 'buff' | 'draw2'; onLose?: 'self_damage' | 'none' };
 }
 
 export interface GeneralSkillPrompt {

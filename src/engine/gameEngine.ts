@@ -90,6 +90,13 @@ import {
   tryShengzhugeliangDawu,
 } from './batch1Generals';
 import { SKILL_OWNER_MAP } from './generalSkillsMeta';
+import {
+  canExpansionCardAs,
+  hasExpansionImmunity,
+  isExpansionUnblockable,
+  isExpansionWushuang,
+  onPlayCardExpansion,
+} from './expansionRunner';
 
 // ===== Pure Deterministic RNG & Clone =====
 function randNext(state: GameState): number {
@@ -266,6 +273,7 @@ export function canCardBeWuxie(state: GameState, player: PlayerState, card: SgsC
   if (card.name === '无懈可击') return true;
   if (hasGeneral(state, player, 'wolong') && isBlackCard(card)) return true;
   if (hasGeneral(state, player, 'shengzhaoyun') && card.suit === 'spade') return true;
+  if (canExpansionCardAs(state, player, card, 'wuxie', hasGeneral)) return true;
   return false;
 }
 
@@ -299,7 +307,7 @@ function runPindian(state: GameState, seatA: Seat, seatB: Seat, preferredCardAId
   return res === true;
 }
 
-const B1_HOOKS: B1Hooks<GameState> = {
+export const B1_HOOKS: B1Hooks<GameState> = {
   hasGeneral: (state, player, id) => hasGeneral(state, player, id),
   isEnemy: (a, b) => isEnemy(a as Seat, b as Seat),
   seatShort: (seat) => SEAT_SHORT[seat as Seat] ?? String(seat),
@@ -531,6 +539,7 @@ export function isCardUsableAsSha(state: GameState, seat: Seat, card: SgsCard): 
   if (hasGeneral(state, pl, 'shengzhaoyun') && card.suit === 'diamond') return true;
   if (hasGeneral(state, pl, 'shengliubei') && getSkillFlag(pl, 'longnuMode', null) === 'fire_sha' && isRedCard(card)) return true;
   if (hasGeneral(state, pl, 'shengliubei') && getSkillFlag(pl, 'longnuMode', null) === 'thunder_sha' && card.category === 'trick') return true;
+  if (canExpansionCardAs(state, pl, card, 'sha', hasGeneral)) return true;
   return false;
 }
 
@@ -1386,7 +1395,8 @@ export function getFlagRescueOptions(
     (c) =>
       c.name === '桃' ||
       (hasGeneral(state, p, 'huatuo') && responderSeat !== state.currentSeat && isRedCard(c)) ||
-      (hasGeneral(state, p, 'shengzhaoyun') && c.suit === 'heart')
+      (hasGeneral(state, p, 'shengzhaoyun') && c.suit === 'heart') ||
+      canExpansionCardAs(state, p, c, 'peach', hasGeneral)
   );
   const wineCards = responderSeat === dyingSeat ? p.mainHand.filter((c) => c.name === '酒') : [];
   const canDdzStack = p.extraBasicBonus >= 1;
@@ -2591,7 +2601,7 @@ function executeSingleTargetTrick(
       duelSourceNodeId,
       duelTargetNodeId
     );
-    const isWushuang = hasGeneral(state, caster, 'lvbu') || (hasGeneral(state, caster, 'shenglvbu') && getSkillFlag<boolean>(caster, 'wuqianActive', false));
+    const isWushuang = hasGeneral(state, caster, 'lvbu') || (hasGeneral(state, caster, 'shenglvbu') && getSkillFlag<boolean>(caster, 'wuqianActive', false)) || isExpansionWushuang(state, caster, hasGeneral);
     state.pendingPrompt = {
       kind: 'SGS_RESPONSE',
       targetSeat: victimSeat,
@@ -2656,8 +2666,8 @@ function executeSingleTargetTrick(
   }
 
   if (card.name === '过河拆桥' || card.name === '顺手牵羊') {
-    if (card.name === '顺手牵羊' && hasGeneral(state, victim, 'luxun')) {
-      addLog(state, 'general', `👑 ${SEAT_SHORT[victimSeat]}军·陆逊【谦逊】免疫【顺手牵羊】！`);
+    if (card.name === '顺手牵羊' && (hasGeneral(state, victim, 'luxun') || hasExpansionImmunity(state, victim, 'shunshou', hasGeneral))) {
+      addLog(state, 'general', `👑 ${SEAT_SHORT[victimSeat]}军【谦逊/奇才】免疫【顺手牵羊】！`);
       return;
     }
     const zoneCount = getTargetZoneItemCount(victim);
@@ -2764,13 +2774,13 @@ function executeSingleTargetTrick(
   }
 
   if (card.category === 'delay') {
-    if (victim.abolishedJudgeZone || hasGeneral(state, victim, 'lukang')) {
+    if (victim.abolishedJudgeZone || hasGeneral(state, victim, 'lukang') || hasExpansionImmunity(state, victim, 'delay', hasGeneral)) {
       addLog(state, 'general', `🚫 ${SEAT_SHORT[victimSeat]}军判定区已废除或【谦节】，免疫【${card.name}】！`);
       state.mainDiscard.push(card);
       return;
     }
-    if (card.name === '乐不思蜀' && hasGeneral(state, victim, 'luxun')) {
-      addLog(state, 'general', `👑 ${SEAT_SHORT[victimSeat]}军·陆逊【谦逊】免疫【乐不思蜀】！`);
+    if (card.name === '乐不思蜀' && (hasGeneral(state, victim, 'luxun') || hasExpansionImmunity(state, victim, 'lebusishu', hasGeneral))) {
+      addLog(state, 'general', `👑 ${SEAT_SHORT[victimSeat]}军【谦逊】免疫【乐不思蜀】！`);
       state.mainDiscard.push(card);
       return;
     }
@@ -3776,7 +3786,7 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
       if (isWanglieUnblock) setSkillFlag(p, 'wanglieActive', false);
       const isXiongluanUnblock = getSkillFlag<number | undefined>(p, 'xiongluanTarget', undefined) === targetSeat;
 
-      if ((hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) || isLiegongUnblock || isTieqiUnblock || isWanglieUnblock || isXiongluanUnblock) {
+      if ((hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) || isLiegongUnblock || isTieqiUnblock || isWanglieUnblock || isXiongluanUnblock || isExpansionUnblockable(state, p, target, hasGeneral)) {
         if (hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) {
           state.turnFlags.usedZhangFeiUnblock = true;
           addLog(state, 'general', `👑 张飞【咆哮】首张【杀】不可被【闪】响应！`);
@@ -3893,7 +3903,7 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
 
       addLog(state, 'sgs', `⚔ ${SEAT_SHORT[action.seat]}军出 ${formatCardShort(chosenSha)}${unoMod.tag}${wineBoost ? '(酒+1级<师长)' : ''} 进攻 ${SEAT_SHORT[targetSeat]}军军棋！`);
       emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
-      const isWushuangAtk = hasGeneral(state, p, 'lvbu') || (hasGeneral(state, p, 'shenglvbu') && getSkillFlag<boolean>(p, 'wuqianActive', false));
+      const isWushuangAtk = hasGeneral(state, p, 'lvbu') || (hasGeneral(state, p, 'shenglvbu') && getSkillFlag<boolean>(p, 'wuqianActive', false)) || isExpansionWushuang(state, p, hasGeneral);
       const sgsResp: SgsResponsePrompt = {
         kind: 'SGS_RESPONSE',
         targetSeat,
@@ -4066,6 +4076,7 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
           addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·神吕布【无谋】消耗 1 枚「暴怒」`);
         }
       }
+      onPlayCardExpansion(state, p, card, B1_HOOKS);
 
       if (card.name === '无中生有' || card.name === '桃园结义' || card.name === '五谷丰登' || card.name === '南蛮入侵' || card.name === '万箭齐发') {
         const wuxieSeat = findWuxieResponder(state, p.seat);
@@ -4303,12 +4314,14 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
               (c.name === '闪' ||
                 (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) ||
                 (isZhenji && isBlackCard(c)) ||
-                (isShengZhaoyun && c.suit === 'club'));
+                (isShengZhaoyun && c.suit === 'club') ||
+                canExpansionCardAs(state, target, c, 'shan', hasGeneral));
             const validSha =
               prompt.reason === 'sha' &&
               (isCardUsableAsSha(state, action.seat, c) ||
                 (isZhaoyun && c.name === '闪') ||
-                (isShengZhaoyun && c.suit === 'diamond'));
+                (isShengZhaoyun && c.suit === 'diamond') ||
+                canExpansionCardAs(state, target, c, 'sha', hasGeneral));
             if (validShan || validSha) {
               target.mainHand.splice(idx, 1);
               state.mainDiscard.push(c);
@@ -5572,6 +5585,8 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
             label = '急救·红牌';
           } else if (hasGeneral(state, responder, 'shengzhaoyun') && c.suit === 'heart') {
             label = '龙魂·红桃桃';
+          } else if (canExpansionCardAs(state, responder, c, 'peach', hasGeneral)) {
+            label = '急救·红牌';
           } else if ((c.name === '酒' || (hasGeneral(state, responder, 'dongzhuo') && c.suit === 'spade')) && isSelf) {
             usedWine = true;
             label = c.name === '酒' ? '酒' : '酒池·黑桃';

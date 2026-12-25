@@ -1,8 +1,9 @@
 import { GeneralDef, GeneralId, GeneralPack } from './types';
+import { BATCH2_ENTRIES } from './packBatch2';
 
-export const GENERAL_PACKS = ['全部', '标准', '风', '火', '林', '山', '阴', '雷', '神', '将'] as const;
+export const GENERAL_PACKS = ['全部', '标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原'] as const;
 export type GeneralPackFilter = (typeof GENERAL_PACKS)[number];
-export const ALL_GENERAL_PACKS: GeneralPack[] = ['标准', '风', '火', '林', '山', '阴', '雷', '神', '将'];
+export const ALL_GENERAL_PACKS: GeneralPack[] = ['标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原'];
 
 export function getEnabledGeneralIds(enabledPacks?: GeneralPack[]): GeneralId[] {
   if (!enabledPacks || enabledPacks.length === 0) return [...PLAYABLE_GENERAL_IDS];
@@ -1044,5 +1045,21 @@ export const GENERAL_PACK_COLOR: Record<GeneralPack, string> = {
   阴: '#38bdf8',
   雷: '#6366f1',
   神: '#f59e0b',
+  界: '#ef4444',
   将: '#eab308',
+  原: '#14b8a6',
 };
+
+// Merge Batch 2 (界 58 + 将 55 + 原 16 = 129 new generals -> 214 total!)
+for (const entry of BATCH2_ENTRIES) {
+  GENERALS[entry.def.id] = entry.def;
+  if (!PLAYABLE_GENERAL_IDS.includes(entry.def.id)) {
+    PLAYABLE_GENERAL_IDS.push(entry.def.id);
+  }
+  for (const lk of entry.def.limitedSkills ?? []) {
+    if (!LIMITED_SKILL_LABEL[lk]) LIMITED_SKILL_LABEL[lk] = lk.replace(/^jie_/, '');
+  }
+  for (const ak of entry.def.awakeningSkills ?? []) {
+    if (!AWAKENING_SKILL_LABEL[ak]) AWAKENING_SKILL_LABEL[ak] = ak.replace(/^jie_/, '');
+  }
+}

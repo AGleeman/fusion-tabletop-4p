@@ -177,6 +177,7 @@ export const SetupScreen: React.FC<Props> = ({
   const [fmEnemyAutoSwap, setFmEnemyAutoSwap] = useState(true);
   const [fmPlayerAutoSwap, setFmPlayerAutoSwap] = useState(false);
   const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
+  const [searchQuery, setSearchQuery] = useState('');
   const [enabledPacks, setEnabledPacks] = useState<GeneralPack[]>([...ALL_GENERAL_PACKS]);
   const [savedFormations, setSavedFormations] = useState<SavedFormationEntry[]>(() => loadSavedFormations());
   const [formationSaveName, setFormationSaveName] = useState('');
@@ -635,12 +636,31 @@ export const SetupScreen: React.FC<Props> = ({
               >
                 🤖 AI自动选将
               </button>
+              <input
+                type="search"
+                className="gen-search-input"
+                placeholder="搜武将/技能…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
               <span className="pack-count-hint">
-                共 {enabledGeneralIds.filter((id) => packFilter === '全部' || GENERALS[id].pack === packFilter).length} 将
+                共 {enabledGeneralIds.filter((id) => {
+                  if (packFilter !== '全部' && GENERALS[id].pack !== packFilter) return false;
+                  const q = searchQuery.trim();
+                  if (!q) return true;
+                  const g = GENERALS[id];
+                  return g.name.includes(q) || g.skillNames.some((s) => s.includes(q)) || g.summary.includes(q);
+                }).length} 将
               </span>
             </div>
             <div className="general-grid">
-              {enabledGeneralIds.filter((gid) => packFilter === '全部' || GENERALS[gid].pack === packFilter).map((gid) => {
+              {enabledGeneralIds.filter((gid) => {
+                if (packFilter !== '全部' && GENERALS[gid].pack !== packFilter) return false;
+                const q = searchQuery.trim();
+                if (!q) return true;
+                const g = GENERALS[gid];
+                return g.name.includes(q) || g.skillNames.some((s) => s.includes(q)) || g.summary.includes(q);
+              }).map((gid) => {
                 const g = GENERALS[gid];
                 const active = currentGeneral === gid;
                 const takenSeat = takenBySeat.get(gid);

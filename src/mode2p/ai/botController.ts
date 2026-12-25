@@ -9,6 +9,7 @@ import {
   TOPOLOGY,
 } from '../engine/boardTopology';
 import {
+  B1_HOOKS,
   canAttackWithChess,
   canBonusAttackWithChess,
   canCardBeWuxie,
@@ -29,6 +30,7 @@ import {
 } from '../engine/gameEngine';
 import { findBeatingCombos, findBestProactiveCombo } from '../engine/doudizhu';
 import { pickBatch1ActiveSkill, pickBestPindianCardId, pickWeakestSacrificeNode } from '../../ai/batch1BotHelper';
+import { canExpansionCardAs, pickExpansionBotSkill } from '../../engine/expansionRunner';
 import { canPlayAsUno, chooseBestUnoColor } from '../engine/uno';
 import { getSelfActions, getTingTiles } from '../engine/mahjong';
 
@@ -623,11 +625,12 @@ export function computeBotAction(state: GameState): GameAction | null {
             c.name === '闪' ||
             (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) ||
             (isZhenji && isBlk(c)) ||
-            (isShengZhaoyun && c.suit === 'club')
+            (isShengZhaoyun && c.suit === 'club') ||
+            canExpansionCardAs(state, p, c, 'shan', hasGeneral)
           );
         }
         if (prompt.reason === 'sha') {
-          return isCardUsableAsSha(state, seat, c) || (isZhaoyun && c.name === '闪') || (isShengZhaoyun && c.suit === 'diamond');
+          return isCardUsableAsSha(state, seat, c) || (isZhaoyun && c.name === '闪') || (isShengZhaoyun && c.suit === 'diamond') || canExpansionCardAs(state, p, c, 'sha', hasGeneral);
         }
         return false;
       });
@@ -835,6 +838,24 @@ export function computeBotAction(state: GameState): GameAction | null {
         cardIds: b1Skill.cardIds,
         targetSeat: b1Skill.targetSeat as Seat | undefined,
         secondTargetSeat: b1Skill.secondTargetSeat as Seat | undefined,
+      };
+    }
+    const expSkill = pickExpansionBotSkill(
+      state,
+      p,
+      usedSkills,
+      hasGeneral,
+      (a, b) => isEnemy(a as Seat, b as Seat),
+      (ts) => getTrickEligibleTargets(state.board, ts as Seat).length > 0,
+      B1_HOOKS
+    );
+    if (expSkill) {
+      return {
+        type: 'USE_GENERAL_SKILL',
+        seat,
+        skill: expSkill.skill,
+        cardIds: expSkill.cardIds,
+        targetSeat: expSkill.targetSeat as Seat | undefined,
       };
     }
   }

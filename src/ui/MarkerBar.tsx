@@ -40,6 +40,18 @@ const PILE_ICON: Record<string, string> = {
   忍: '🥷',
   军略: '🧭',
   营: '⛺',
+  醇: '🍶',
+  嗣: '⚔',
+  撰: '📜',
+  司: '🛡',
+  鉴: '🔍',
+  琴: '🎵',
+  卦: '☯',
+  玺: '👑',
+  箭: '🏹',
+  勇: '🔥',
+  军: '🪖',
+  计: '🧠',
 };
 
 const SLOT_ZH: Record<EquipSlot, string> = {
@@ -123,6 +135,16 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
   if (hasId('shengluxun')) {
     limitedBadges.push({ key: 'zhanhuo', label: '绽火', used: limitedUsed.includes('zhanhuo') });
   }
+  // Auto-add Batch 2+ limited skills from GENERALS metadata
+  const seenLim = new Set(limitedBadges.map((x) => x.key));
+  for (const gid of [player.generalId, player.secondaryGeneralId]) {
+    if (!gid || gid === 'none') continue;
+    for (const lk of GENERALS[gid as GeneralId]?.limitedSkills ?? []) {
+      if (seenLim.has(lk)) continue;
+      seenLim.add(lk);
+      limitedBadges.push({ key: lk, label: lk.replace(/^jie_/, ''), used: limitedUsed.includes(lk) });
+    }
+  }
 
   const awakeningBadges: Array<{ key: string; label: string; done: boolean }> = [];
   if (hasId('zhonghui')) {
@@ -157,6 +179,17 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
     const nLen = player.markerPiles?.['忍']?.length ?? 0;
     const done = awakened.includes('baiyin');
     awakeningBadges.push({ key: 'baiyin', label: done ? '拜印已觉醒' : `拜印(忍${nLen}/4)`, done });
+  }
+  // Auto-add Batch 2+ awakening skills from GENERALS metadata
+  const seenAwk = new Set(awakeningBadges.map((x) => x.key));
+  for (const gid of [player.generalId, player.secondaryGeneralId]) {
+    if (!gid || gid === 'none') continue;
+    for (const ak of GENERALS[gid as GeneralId]?.awakeningSkills ?? []) {
+      if (seenAwk.has(ak)) continue;
+      seenAwk.add(ak);
+      const done = awakened.includes(ak);
+      awakeningBadges.push({ key: ak, label: done ? `${ak.replace(/^jie_/, '')}已觉醒` : ak.replace(/^jie_/, ''), done });
+    }
   }
 
   const conversionBadges = Object.entries(player.conversionState ?? {}).map(([k, st]) => ({

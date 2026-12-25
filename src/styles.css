@@ -5033,3 +5033,21 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
   font-size: 10px;
   opacity: 0.85;
 }
+.gen-search-input {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 12px;
+  min-width: 128px;
+  max-width: 170px;
+}
+.gen-search-input::placeholder {
+  color: rgba(203, 213, 225, 0.65);
+}
+.general-grid {
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}

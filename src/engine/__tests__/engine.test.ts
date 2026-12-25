@@ -639,6 +639,8 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     const duel = makeCard('t_duel', '决斗', 'spade', 1, { category: 'trick' });
     const rev1 = makeCard('u_rev_1', 'UNO反转', 'uno', 0, { unoColor: 'red', unoAction: 'reverse' });
     g.turnPhase = 'action';
+    g.unoActiveColor = 'red';
+    g.unoTopCard = null;
     g.players[0].mainHand.push(duel);
     g.players[1].mainHand.push(rev1);
     g = dispatchAction(g, { type: 'PLAY_SGS_CARD', seat: 0, cardId: duel.id, targetSeat: 1 });
@@ -2948,9 +2950,9 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
 });
 
 describe('Batch 1 Generals (标准25 + 风火林山阴雷 + 12神将 + 钟会 = 85将)', () => {
-  it('registers all 85 playable generals with valid genders and toggleable packs (4P)', () => {
-    expect(PLAYABLE_GENERAL_IDS.length).toBe(85);
-    expect(ALL_GENERAL_PACKS).toEqual(['标准', '风', '火', '林', '山', '阴', '雷', '神', '将']);
+  it('registers all 214 playable generals with valid genders and toggleable 11 packs (4P)', () => {
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(214);
+    expect(ALL_GENERAL_PACKS).toEqual(['标准', '风', '火', '林', '山', '阴', '雷', '神', '界', '将', '原']);
     for (const id of PLAYABLE_GENERAL_IDS) {
       expect(['male', 'female']).toContain(GENERALS[id].gender);
       expect(GENERALS[id].skillNames.length).toBeGreaterThan(0);
@@ -2959,6 +2961,9 @@ describe('Batch 1 Generals (标准25 + 风火林山阴雷 + 12神将 + 钟会 = 
     expect(getEnabledGeneralIds(['阴']).length).toBe(7);
     expect(getEnabledGeneralIds(['雷']).length).toBe(8);
     expect(getEnabledGeneralIds(['神']).length).toBe(12);
+    expect(getEnabledGeneralIds(['界']).length).toBe(58);
+    expect(getEnabledGeneralIds(['将']).length).toBe(56);
+    expect(getEnabledGeneralIds(['原']).length).toBe(16);
     expect(getEnabledGeneralIds(['阴', '神']).length).toBe(19);
   });
 
@@ -3205,6 +3210,103 @@ describe('Batch 1 Generals (标准25 + 风火林山阴雷 + 12神将 + 钟会 = 
         southDingque: 'wan',
         firstSeat: 0,
         seed: 7200,
+      });
+      s.players.forEach((p) => { p.isBot = true; });
+      let steps = 0;
+      for (let i = 0; i < 80 && s.phase === 'playing'; i++) {
+        const act = computeBotAction(s);
+        if (!act) break;
+        const next = dispatchAction(s, act);
+        expect(next).not.toBe(s);
+        s = next;
+        steps++;
+      }
+      expect(steps).toBeGreaterThan(10);
+    }
+  });
+});
+
+describe('Batch 2 Generals (界限突破 58 + 一将成名 55 + 原创之魂 16 -> 214将)', () => {
+  it('supports 界黄盖 camp sacrifice, 界陆抗 abolished slot, 界貂蝉 self-target, 蔡邕 markers, 李儒 limited skill (4P)', () => {
+    // 界黄盖【界苦肉】 sacrifice inside camp -> draws 3 + bonus move/sha
+    let jhg = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'jie_huanggai',
+      seatGenerals: { 0: 'jie_huanggai', 1: 'jie_caocao', 2: 'jie_liubei', 3: 'jie_sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 9101),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9101,
+    });
+    const campNode = TOPOLOGY.campNodesBySeat[0].find((n) => n.kind === 'camp')!;
+    jhg.board[campNode.id] = { id: 'jhg_camp', owner: 0, kind: 'platoon', revealed: true };
+    const before = jhg.players[0].mainHand.length;
+    jhg = dispatchAction(jhg, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'exp_jie_huanggai_kurou' });
+    expect(jhg.pendingPrompt?.kind).toBe('SACRIFICE_PIECE_PICK');
+    jhg = dispatchAction(jhg, { type: 'PICK_SACRIFICE_PIECE', seat: 0, targetNodeId: campNode.id });
+    expect(jhg.board[campNode.id]).toBeNull();
+    expect(jhg.players[0].mainHand.length).toBe(before + 3);
+    expect(jhg.turnFlags.extraMovesRemaining).toBeGreaterThanOrEqual(1);
+
+    // 界陆抗【界决堰】 abolishes weapon slot
+    let jlk = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'jie_lukang',
+      seatGenerals: { 0: 'jie_lukang', 1: 'caoxiu', 2: 'xusheng', 3: 'caiyong' },
+      southFormation: generatePresetFormation(0, 'balanced', 9102),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9102,
+    });
+    jlk = dispatchAction(jlk, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'exp_jie_lukang_jueyan' });
+    expect(jlk.players[0].abolishedEquipSlots).toContain('weapon');
+
+    // 界貂蝉【界离间】 self-target duel
+    let jdc = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'jie_diaochan',
+      seatGenerals: { 0: 'jie_diaochan', 1: 'liru', 2: 'caozhi', 3: 'jikang' },
+      southFormation: generatePresetFormation(0, 'balanced', 9103),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9103,
+    });
+    const dcCard = makeCard('jdc_c1', '桃', 'heart', 3);
+    jdc.players[0].mainHand = [dcCard];
+    jdc = dispatchAction(jdc, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'exp_jie_diaochan_lijian', cardIds: [dcCard.id], targetSeat: 0, secondTargetSeat: 1 });
+    expect(jdc.pendingPrompt?.kind).toBe('SGS_RESPONSE');
+
+    // 蔡邕【辟撰】 init marker & 李儒【焚城】 limited skill
+    let lr = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'liru',
+      seatGenerals: { 0: 'liru', 1: 'caiyong', 2: 'qinmi', 3: 'xushi' },
+      southFormation: generatePresetFormation(0, 'balanced', 9104),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9104,
+    });
+    expect(lr.players[1].markerPiles?.['撰']?.length).toBeGreaterThanOrEqual(1);
+    lr = dispatchAction(lr, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'exp_liru_fencheng' });
+    expect(lr.players[0].usedLimitedSkills).toContain('fencheng');
+  });
+
+  it('runs 4P bot stress simulation across 界/将/原 generals with zero rejected actions or deadlocks', () => {
+    const sets: Array<[string, string, string, string]> = [
+      ['jie_caocao', 'jie_guanyu', 'jie_sunquan', 'jie_lvbu'],
+      ['caozhi', 'zhangchunhua', 'xusheng', 'liru'],
+      ['jikang', 'qinmi', 'xushi', 'caojie'],
+      ['jie_lukang', 'jie_sunliang', 'guanxingzhangbao', 'zhangrang'],
+    ];
+    for (const [g0, g1, g2, g3] of sets) {
+      let s = createInitialState({
+        enableGenerals: true,
+        playerGeneral: g0,
+        seatGenerals: { 0: g0, 1: g1, 2: g2, 3: g3 },
+        southFormation: generatePresetFormation(0, 'balanced', 9200),
+        southDingque: 'wan',
+        firstSeat: 0,
+        seed: 9200,
       });
       s.players.forEach((p) => { p.isBot = true; });
       let steps = 0;
