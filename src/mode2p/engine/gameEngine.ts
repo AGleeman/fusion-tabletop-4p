@@ -3319,7 +3319,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
 
 function dispatchActionInner(prevState: GameState, action: GameAction): GameState {
   if (prevState.phase === 'ended') return prevState;
-  if (prevState.pausedBy && action.type !== 'TOGGLE_PAUSE' && action.type !== 'TOGGLE_SEAT_BOT' && action.type !== 'QUEUE_GENERAL_SWAP') {
+  if (prevState.pausedBy && action.type !== 'TOGGLE_PAUSE' && action.type !== 'TOGGLE_SEAT_BOT' && action.type !== 'QUEUE_GENERAL_SWAP' && action.type !== 'TOGGLE_AUTO_SWAP_GENERALS') {
     return prevState;
   }
   const state = cloneState(prevState);
@@ -6531,9 +6531,13 @@ function dispatchActionInner(prevState: GameState, action: GameAction): GameStat
       addLog(
         state,
         'system',
-        action.isBot
-          ? `🤖 ${SEAT_SHORT[action.seat]}军开启了 AI 托管（正在托管中）`
-          : `✋ ${SEAT_SHORT[action.seat]}军已取消托管，恢复手动操作`
+        state.formationMode
+          ? action.isBot
+            ? `🤖 ${SEAT_SHORT[action.seat]}军恢复了排兵布阵【AI 自动托管】`
+            : `✋ ${SEAT_SHORT[action.seat]}军开启了排兵布阵【手动接管】，改由玩家亲自操作`
+          : action.isBot
+            ? `🤖 ${SEAT_SHORT[action.seat]}军开启了 AI 托管（正在托管中）`
+            : `✋ ${SEAT_SHORT[action.seat]}军已取消托管，恢复手动操作`
       );
       return state;
     }

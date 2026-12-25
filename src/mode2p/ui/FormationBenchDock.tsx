@@ -11,6 +11,7 @@ interface Props {
   onDispatch: (action: GameAction) => void;
   onToggleHandInspector: () => void;
   showHandInspector: boolean;
+  onToggleManualControl?: () => void;
 }
 
 export const FormationBenchDock: React.FC<Props> = ({
@@ -20,6 +21,7 @@ export const FormationBenchDock: React.FC<Props> = ({
   onDispatch,
   onToggleHandInspector,
   showHandInspector,
+  onToggleManualControl,
 }) => {
   const [slot, setSlot] = useState<'primary' | 'secondary'>('primary');
   const [enemySlot, setEnemySlot] = useState<'primary' | 'secondary'>('primary');
@@ -28,6 +30,7 @@ export const FormationBenchDock: React.FC<Props> = ({
   const [benchCollapsed, setBenchCollapsed] = useState(false);
 
   const me = state.players[mySeat];
+  const isManualControl = !me.isBot;
   const enemySeat: Seat = mySeat === 0 ? 1 : 0;
   const enemy = state.players[enemySeat];
 
@@ -75,10 +78,30 @@ export const FormationBenchDock: React.FC<Props> = ({
         <div className="bench-title-group">
           <strong>♟️ 排兵布阵 · 挂机换将台（{state.dualGenerals ? '双将测试模式' : '单将轮换模式'}）</strong>
           <span className="bench-sub">
-            双方操作由满级 AI 自动执行 · <strong>回合开始、回合结束，或触发预备武将技能时立即换将</strong>（回合外技能切将每轮限 1 次）
+            {isManualControl ? (
+              <strong>✋ 当前已手动接管操作（可亲自走棋、出牌、打麻将；切后台或离席将自动恢复 AI 托管）</strong>
+            ) : (
+              <>
+                双方操作由满级 AI 自动执行 · <strong>回合开始、回合结束，或触发预备武将技能时立即换将</strong>（回合外技能切将每轮限 1 次） · 离席自动托管
+              </>
+            )}
           </span>
         </div>
         <div className="bench-header-actions">
+          {state.phase === 'playing' && onToggleManualControl && (
+            <button
+              type="button"
+              className={`btn btn-sm ${isManualControl ? 'btn-danger' : 'btn-gold'}`}
+              onClick={onToggleManualControl}
+              title={
+                isManualControl
+                  ? '交还给满级 AI 自动执行走棋、出牌与打麻将'
+                  : '暂停本方 AI 自动操作，改为你亲自走棋、出牌与打麻将（切后台/离席自动恢复托管）'
+              }
+            >
+              {isManualControl ? '🤖 切回自动托管' : '✋ 手动接管'}
+            </button>
+          )}
           <span className={`marker-chip status ${me.offTurnSwapUsed ? 'black' : 'red'}`} title="自己回合外触发预备武将技能并立即换将的本轮次数限制">
             ⚡ 回合外切将：{me.offTurnSwapUsed ? '本轮已用' : '可用(1次)'}
           </span>
@@ -116,13 +139,15 @@ export const FormationBenchDock: React.FC<Props> = ({
           >
             {benchCollapsed ? '🔽 展开选将池' : '🔼 收起选将池'}
           </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${showHandInspector ? 'btn-gold' : ''}`}
-            onClick={onToggleHandInspector}
-          >
-            {showHandInspector ? '隐藏手牌/麻将详情' : '👁 查看当前手牌与麻将'}
-          </button>
+          {!isManualControl && (
+            <button
+              type="button"
+              className={`btn btn-sm ${showHandInspector ? 'btn-gold' : ''}`}
+              onClick={onToggleHandInspector}
+            >
+              {showHandInspector ? '隐藏手牌/麻将详情' : '👁 查看当前手牌与麻将'}
+            </button>
+          )}
           {isSolo && (
             <button
               type="button"

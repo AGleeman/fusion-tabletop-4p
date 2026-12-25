@@ -303,6 +303,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const hostPeerIdRef = useRef<string>('host');
   const bannerTimerRef = useRef<number | null>(null);
   const autoBotOnAwayRef = useRef(autoBotOnAway);
+  const formationAwayAutoRef = useRef(false);
   const syncedAutoBotKeyRef = useRef<string | null>(null);
   const pendingRecapRoomRef = useRef<string | null>(null);
   const lastTurnPushKeyRef = useRef<string>('');
@@ -649,7 +650,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             setDisconnectedSeats((prev) => prev.filter((x) => x !== rejoinSeat));
             const curGame = gameStateRef.current;
             if (curGame) {
-              if (curGame.players[rejoinSeat].isBot) {
+              if (curGame.players[rejoinSeat].isBot && !curGame.formationMode) {
                 applyAndBroadcastHostAction({ type: 'TOGGLE_SEAT_BOT', seat: rejoinSeat, isBot: false });
               } else {
                 session.sendTo(peerId, { type: 'GAME_STATE_SYNC', state: curGame });
@@ -743,7 +744,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         const curLobby = lobbyRef.current;
         if (curGame && curGame.phase !== 'ended') {
           setDisconnectedSeats((prev) => (prev.includes(seat) ? prev : [...prev, seat]));
-          const shouldAutoBot = Boolean(curLobby?.slots[seat]?.autoBotOnAway);
+          const shouldAutoBot = Boolean(curGame.formationMode || curLobby?.slots[seat]?.autoBotOnAway);
           if (curLobby) {
             const nextSlots = curLobby.slots.map((s) =>
               s.seat === seat ? { ...s, connected: false, peerId: undefined } : s
@@ -752,6 +753,9 @@ export const App: React.FC<TwoPlayerAppProps> = ({
           }
           if (shouldAutoBot && !curGame.players[seat].isBot) {
             applyAndBroadcastHostAction({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
+          }
+          if (curGame.formationMode && !curGame.players[seat].autoSwapGenerals) {
+            applyAndBroadcastHostAction({ type: 'TOGGLE_AUTO_SWAP_GENERALS', seat, enabled: true });
           }
           return;
         }
@@ -833,13 +837,16 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       let restoredGame = snapGame ? (JSON.parse(JSON.stringify(snapGame)) as GameState) : null;
       const wasMySeatBot = Boolean(restoredGame?.players[resolvedSeat]?.isBot);
       if (restoredGame) {
-        if (restoredGame.players[resolvedSeat].isBot) {
+        if (restoredGame.players[resolvedSeat].isBot && !restoredGame.formationMode) {
           restoredGame = dispatchAction(restoredGame, { type: 'TOGGLE_SEAT_BOT', seat: resolvedSeat, isBot: false });
         }
         if (restoredGame.phase === 'playing' && nextLobby) {
           for (const os of offlineSeats) {
-            if (nextLobby.slots[os]?.autoBotOnAway && !restoredGame.players[os].isBot) {
+            if ((restoredGame.formationMode || nextLobby.slots[os]?.autoBotOnAway) && !restoredGame.players[os].isBot) {
               restoredGame = dispatchAction(restoredGame, { type: 'TOGGLE_SEAT_BOT', seat: os, isBot: true });
+            }
+            if (restoredGame.formationMode && !restoredGame.players[os].autoSwapGenerals) {
+              restoredGame = dispatchAction(restoredGame, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: os, enabled: true });
             }
           }
         }
@@ -1065,6 +1072,95 @@ export const App: React.FC<TwoPlayerAppProps> = ({
     }
   }, [handleDispatch, tryBuildAndShowRecap]);
 
+  const handleToggleFormationManual = useCallback(() => {
+    const cur = gameStateRef.current;
+    if (!cur || cur.phase !== 'playing' || !cur.formationMode) return;
+    const seat = mySeatRef.current;
+    const nextBot = !cur.players[seat].isBot;
+    setSelectedPieceNodeId(null);
+    setBoardTargetSession(null);
+    setPlayerTargetSession(null);
+    if (nextBot) {
+      const code = lobbyRef.current?.roomCode;
+      if (code && cur.turn > 0) {
+        const lastLogId = cur.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+        saveAwayBaseline({
+          roomCode: code,
+          mySeat: seat,
+          turn: cur.turn,
+          lastLogId,
+          wasAutoBot: true,
+          pieceCountsBySeat: captureBoardPieceCounts(cur.board),
+          savedAt: Date.now(),
+        });
+      }
+      handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
+    } else {
+      handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: false });
+    }
+  }, [handleDispatch]);
+
+  // 排兵布阵模式离席（切后台/锁屏/关闭页面）自动开启 AI 托管与 AI 自动选将（单机与联机均生效）
+  useEffect(() => {
+    const triggerFormationAwayAuto = () => {
+      const cur = gameStateRef.current;
+      if (!cur || !cur.formationMode || cur.phase !== 'playing') return;
+      const seat = mySeatRef.current;
+      const me = cur.players[seat];
+      if (!me || me.eliminated) return;
+      let changed = false;
+      if (!me.isBot) {
+        const code = lobbyRef.current?.roomCode;
+        if (code && cur.turn > 0) {
+          const lastLogId = cur.logs.reduce((m, e) => (e.id > m ? e.id : m), 0);
+          saveAwayBaseline({
+            roomCode: code,
+            mySeat: seat,
+            turn: cur.turn,
+            lastLogId,
+            wasAutoBot: true,
+            pieceCountsBySeat: captureBoardPieceCounts(cur.board),
+            savedAt: Date.now(),
+          });
+        }
+        handleDispatch({ type: 'TOGGLE_SEAT_BOT', seat, isBot: true });
+        setSelectedPieceNodeId(null);
+        setBoardTargetSession(null);
+        setPlayerTargetSession(null);
+        changed = true;
+      }
+      if (!me.autoSwapGenerals) {
+        handleDispatch({ type: 'TOGGLE_AUTO_SWAP_GENERALS', seat, enabled: true });
+        changed = true;
+      }
+      if (changed) {
+        formationAwayAutoRef.current = true;
+      }
+    };
+
+    const onVisChange = () => {
+      if (document.hidden) {
+        triggerFormationAwayAuto();
+      } else if (formationAwayAutoRef.current) {
+        formationAwayAutoRef.current = false;
+        flashReconnectBanner(
+          '🤖 检测到离席，排兵布阵已自动开启 AI 托管与自动选将；随时可点「✋ 手动接管」恢复手操',
+          4500
+        );
+      }
+    };
+    const onPageHide = () => {
+      triggerFormationAwayAuto();
+    };
+
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [handleDispatch, flashReconnectBanner]);
+
   const handleToggleAutoBotOnAway = useCallback(() => {
     setAutoBotOnAway((prev) => {
       const next = !prev;
@@ -1206,7 +1302,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       });
     } else if (launch.mode === 'resume_solo') {
       const cloned = JSON.parse(JSON.stringify(launch.save.state)) as GameState;
-      cloned.players[0].isBot = false;
+      cloned.players[0].isBot = Boolean(cloned.formationMode);
       cloned.players[1].isBot = true;
       setSavedMatchCode(launch.save.code);
       setMySeat(0);
@@ -1378,6 +1474,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
   const handleNodeClick = (nodeId: string) => {
     if (!gameState) return;
+    if (gameState.formationMode && gameState.players[mySeat].isBot) return;
     if (boardTargetSession) {
       if (!targetHighlightIds.has(nodeId)) return;
       const piece = gameState.board[nodeId];
@@ -1606,7 +1703,9 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                 <span className={`turn-chip ${gameState.currentSeat === mySeat ? 'is-my-turn' : 'is-other-turn'}`}>
                   第 {gameState.turn} 回合 ·{' '}
                   {gameState.currentSeat === mySeat
-                    ? `🟢 你的回合（${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '🤖 托管中' : gameState.turnPhase === 'end_mahjong' ? '结束打麻将' : '出牌阶段'}）`
+                    ? gameState.formationMode
+                      ? `🟢 你的回合（${gameState.players[mySeat].isBot ? '🤖 自动操作中' : '✋ 手动接管中'}）`
+                      : `🟢 你的回合（${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '🤖 托管中' : gameState.turnPhase === 'end_mahjong' ? '结束打麻将' : '出牌阶段'}）`
                     : `⏳ ${formatSeatLabel(gameState.currentSeat, mySeat, gameState.players[gameState.currentSeat].isBot, gameState.players[gameState.currentSeat].name)}${gameState.players[gameState.currentSeat].isBot && gameState.players[gameState.currentSeat].isManaged ? '（🤖 正在托管中）' : ''}`}
                 </span>
               )}
@@ -1670,14 +1769,37 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   {gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? '✋ 取消托管' : '🤖 托管自己'}
                 </button>
               )}
-              {netRole !== 'solo' && (
+              {gameState.phase === 'playing' && gameState.formationMode && (
                 <button
-                  className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
-                  onClick={handleToggleAutoBotOnAway}
-                  title="开启后若你关页面或断线，系统会自动为你开启托管；联回后自动交还并弹出战报"
+                  className={`btn btn-sm ${gameState.players[mySeat].isBot ? 'btn-gold' : 'btn-danger'}`}
+                  onClick={handleToggleFormationManual}
+                  title={
+                    gameState.players[mySeat].isBot
+                      ? '暂停本方 AI 自动操作，改为你亲自走棋、出牌与打麻将（切后台/离席自动恢复托管）'
+                      : '交还给满级 AI 自动执行走棋、出牌与打麻将'
+                  }
                 >
-                  {autoBotOnAway ? '📡 断线托管开' : '📡 断线托管关'}
+                  {gameState.players[mySeat].isBot ? '✋ 手动接管' : '🤖 恢复自动'}
                 </button>
+              )}
+              {netRole !== 'solo' && (
+                gameState.formationMode ? (
+                  <button
+                    className="btn btn-sm btn-gold"
+                    disabled
+                    title="排兵布阵模式已默认开启离席自动托管（含 AI 自动选将）"
+                  >
+                    📡 离席自动托管开
+                  </button>
+                ) : (
+                  <button
+                    className={`btn btn-sm ${autoBotOnAway ? 'btn-gold' : ''}`}
+                    onClick={handleToggleAutoBotOnAway}
+                    title="开启后若你关页面或断线，系统会自动为你开启托管；联回后自动交还并弹出战报"
+                  >
+                    {autoBotOnAway ? '📡 断线托管开' : '📡 断线托管关'}
+                  </button>
+                )
               )}
               <button
                 className={`btn btn-sm ${effectiveGodView ? 'btn-gold' : ''}`}
@@ -1727,7 +1849,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
           {reconnectBanner && <div className="reconnect-banner">{reconnectBanner}</div>}
 
-          {gameState.phase === 'playing' && gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged && (
+          {gameState.phase === 'playing' && !gameState.formationMode && gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged && (
             <div className="my-managed-banner">
               <span>🤖 你当前正在【AI 托管中】，对方可以看到你的托管状态</span>
               <button className="btn btn-sm btn-gold" onClick={handleToggleSelfBot}>
@@ -1736,10 +1858,19 @@ export const App: React.FC<TwoPlayerAppProps> = ({
             </div>
           )}
 
+          {gameState.phase === 'playing' && gameState.formationMode && !gameState.players[mySeat].isBot && (
+            <div className="my-managed-banner">
+              <span>✋ 当前处于排兵布阵【手动接管】状态（可亲自走棋/出牌/打麻将；切后台或离席将自动恢复托管）</span>
+              <button className="btn btn-sm btn-gold" onClick={handleToggleFormationManual}>
+                🤖 切回自动托管
+              </button>
+            </div>
+          )}
+
           {netRole === 'host' && disconnectedSeats.length > 0 && (
             <div className="disconnect-banner">
               {disconnectedSeats.map((ds) => {
-                const isBotOn = Boolean(lobbyState?.slots[ds]?.autoBotOnAway || gameState.players[ds].isBot);
+                const isBotOn = Boolean(gameState.formationMode || lobbyState?.slots[ds]?.autoBotOnAway || gameState.players[ds].isBot);
                 return (
                   <span key={ds} className="disc-item">
                     {isBotOn
@@ -1794,16 +1925,8 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               )}
 
               {gameState.formationMode ? (
-                <>
-                  <FormationBenchDock
-                    state={gameState}
-                    mySeat={mySeat}
-                    isSolo={netRole === 'solo'}
-                    onDispatch={handleDispatch}
-                    showHandInspector={showFormationHands}
-                    onToggleHandInspector={() => setShowFormationHands((v) => !v)}
-                  />
-                  {showFormationHands && (
+                !gameState.players[mySeat].isBot ? (
+                  <>
                     <ActionCockpit
                       state={gameState}
                       mySeat={mySeat}
@@ -1821,8 +1944,48 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                       onInspect={setInspectInfo}
                       officeMode={false}
                     />
-                  )}
-                </>
+                    <FormationBenchDock
+                      state={gameState}
+                      mySeat={mySeat}
+                      isSolo={netRole === 'solo'}
+                      onDispatch={handleDispatch}
+                      showHandInspector={showFormationHands}
+                      onToggleHandInspector={() => setShowFormationHands((v) => !v)}
+                      onToggleManualControl={handleToggleFormationManual}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <FormationBenchDock
+                      state={gameState}
+                      mySeat={mySeat}
+                      isSolo={netRole === 'solo'}
+                      onDispatch={handleDispatch}
+                      showHandInspector={showFormationHands}
+                      onToggleHandInspector={() => setShowFormationHands((v) => !v)}
+                      onToggleManualControl={handleToggleFormationManual}
+                    />
+                    {showFormationHands && (
+                      <ActionCockpit
+                        state={gameState}
+                        mySeat={mySeat}
+                        onDispatch={handleDispatch}
+                        onSelectShaCards={setSelectedShaCardIds}
+                        onArmDdzSha={setDdzShaArmed}
+                        boardTargetSession={boardTargetSession}
+                        onStartBoardTargeting={(session) => { setSelectedPieceNodeId(null); setPlayerTargetSession(null); setBoardTargetSession(session); }}
+                        onCancelBoardTargeting={() => setBoardTargetSession(null)}
+                        playerTargetSession={playerTargetSession}
+                        onStartPlayerTargeting={(session) => { setSelectedPieceNodeId(null); setBoardTargetSession(null); setPlayerTargetSession(session); }}
+                        onSelectTargetSeat={handleSelectTargetSeat}
+                        onConfirmPlayerTarget={handleConfirmPlayerTarget}
+                        onCancelPlayerTargeting={() => setPlayerTargetSession(null)}
+                        onInspect={setInspectInfo}
+                        officeMode={false}
+                      />
+                    )}
+                  </>
+                )
               ) : (
                 <ActionCockpit
                   state={gameState}

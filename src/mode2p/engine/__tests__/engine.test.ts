@@ -1756,4 +1756,51 @@ describe('Batch 1 Generals (2P Parity — 85将)', () => {
       expect(steps).toBeGreaterThan(8);
     }
   });
+
+  it('supports manual takeover and away auto-takeover (incl. while paused) in 排兵布阵模式', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      formationMode: true,
+      playerAutoSwap: false,
+      playerGeneral: 'guanyu',
+      seatGenerals: { 0: 'guanyu', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 8301),
+      firstSeat: 0,
+      seed: 8301,
+    });
+    expect(s.formationMode).toBe(true);
+    expect(s.players[0].isBot).toBe(true);
+    expect(s.players[0].autoSwapGenerals).toBe(false);
+
+    // 1. Player clicks 手动接管 -> isBot becomes false & logs manual takeover
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 0, isBot: false });
+    expect(s.players[0].isBot).toBe(false);
+    expect(s.players[0].isManaged).toBe(false);
+    expect(s.logs.some((l) => l.text.includes('手动接管'))).toBe(true);
+
+    // 2. Player can manually execute a legal move
+    const legalMove = (() => {
+      for (const [id, pc] of Object.entries(s.board)) {
+        if (!pc || pc.owner !== 0) continue;
+        const lm = getLegalMoves(s.board, id, 0, false);
+        if (lm.length > 0) return { fromId: id, toId: lm[0] };
+      }
+      return null;
+    })();
+    expect(legalMove).not.toBeNull();
+    if (legalMove) {
+      const moved = dispatchAction(s, { type: 'MOVE_PIECE', seat: 0, fromId: legalMove.fromId, toId: legalMove.toId });
+      expect(moved).not.toBe(s);
+      s = moved;
+    }
+
+    // 3. Even while paused, away auto-takeover restores isBot + autoSwapGenerals cleanly
+    s = dispatchAction(s, { type: 'TOGGLE_PAUSE', seat: 0, paused: true });
+    expect(s.pausedBy?.seat).toBe(0);
+    s = dispatchAction(s, { type: 'TOGGLE_SEAT_BOT', seat: 0, isBot: true });
+    s = dispatchAction(s, { type: 'TOGGLE_AUTO_SWAP_GENERALS', seat: 0, enabled: true });
+    expect(s.players[0].isBot).toBe(true);
+    expect(s.players[0].autoSwapGenerals).toBe(true);
+    expect(s.logs.some((l) => l.text.includes('AI 自动托管'))).toBe(true);
+  });
 });
