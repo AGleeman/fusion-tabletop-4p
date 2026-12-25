@@ -109,6 +109,19 @@ describe('2P Fusion Engine Core Mechanics', () => {
   it('ships exact 376 main cards and 48 fast mahjong tiles (wan+tiao ranks 1-6), UNO 2-9 only as poker', () => {
     const deck = createMainDeck();
     expect(deck.length).toBe(376);
+    const sgs = deck.filter((c) => c.category !== 'poker' && c.category !== 'joker' && c.category !== 'uno');
+    expect(sgs.length).toBe(160);
+    expect(sgs.filter((c) => c.suit === 'heart').length).toBe(40);
+    expect(sgs.filter((c) => c.suit === 'diamond').length).toBe(40);
+    expect(sgs.filter((c) => c.suit === 'spade').length).toBe(40);
+    expect(sgs.filter((c) => c.suit === 'club').length).toBe(40);
+    expect(sgs.filter((c) => c.name === '朱雀羽扇').length).toBe(1);
+    expect(sgs.filter((c) => c.suit === 'heart' && c.rank === 1).map((c) => c.name).sort()).toEqual(['万箭齐发', '无懈可击', '桃园结义'].sort());
+    expect(sgs.filter((c) => c.suit === 'heart' && c.rank === 12).map((c) => c.name).sort()).toEqual(['桃', '过河拆桥', '闪电', '闪'].sort());
+    expect(sgs.filter((c) => c.suit === 'diamond' && c.rank === 1).map((c) => c.name).sort()).toEqual(['诸葛连弩', '决斗', '朱雀羽扇'].sort());
+    expect(sgs.filter((c) => c.suit === 'diamond' && c.rank === 12).map((c) => c.name).sort()).toEqual(['桃', '方天画戟', '无懈可击', '火攻'].sort());
+    expect(sgs.filter((c) => c.suit === 'spade' && c.rank === 2).map((c) => c.name).sort()).toEqual(['雌雄双股剑', '八卦阵', '寒冰剑', '藤甲'].sort());
+    expect(sgs.filter((c) => c.suit === 'club' && c.rank === 2).map((c) => c.name).sort()).toEqual(['杀', '八卦阵', '仁王盾', '藤甲'].sort());
     const wall = createMahjongWall();
     expect(wall.length).toBe(48);
     expect(wall.some((t) => t.suit === 'tong')).toBe(false);

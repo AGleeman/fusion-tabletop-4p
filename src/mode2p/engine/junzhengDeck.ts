@@ -62,8 +62,8 @@ const CARD_DESC: Record<string, string> = {
   '借刀杀人': '选持武器敌方1枚可动棋子碰另一方1枚前线营外棋子（不含后两排）；不出【杀】则武器归你',
   '铁索连环': '点选0~2名玩家切换连环状态（0人直接确认=重铸摸1张）',
   '火攻': '选敌方1枚前线营外棋子（不含后两排）并展示其1张手牌；弃同花色主牌即可消灭（藤甲可再选灭1枚前线营外子）',
-  '乐不思蜀': '目标下回合无法打主牌（仍须移军棋与出麻将）',
-  '兵粮寸断': '目标下回合跳过4张主牌摸牌',
+  '乐不思蜀': '目标下回合无法出主牌与移动军棋（可正常摸弃主牌与摸弃麻将）',
+  '兵粮寸断': '目标下回合跳过摸主牌与摸弃麻将（可正常出牌与移动军棋）',
   '闪电': '判定黑桃2-9劈掉最多3枚前线营外棋子并传导连环（行营与后两排免疫，白银狮子限损1枚）',
   '诸葛连弩': '武器：出牌阶段使用【杀】无次数限制，且本回合每有 1 张可用【杀】即可对应移动 1 次棋子',
   '青釭剑': '武器：你的【杀】无视目标防具',
@@ -111,128 +111,67 @@ const WEAPON_RANGE: Record<string, number> = {
 
 type RawCardTuple = [CardSuit, number, string];
 
-// 108 Standard + EX 三国杀 cards
-const STANDARD_CARDS: RawCardTuple[] = [
-  // Spades (27)
-  ['spade', 1, '决斗'], ['spade', 1, '闪电'],
-  ['spade', 2, '八卦阵'], ['spade', 2, '雌雄双股剑'], ['spade', 2, '寒冰剑'],
-  ['spade', 3, '过河拆桥'], ['spade', 3, '顺手牵羊'],
-  ['spade', 4, '过河拆桥'], ['spade', 4, '顺手牵羊'],
-  ['spade', 5, '青龙偃月刀'], ['spade', 5, '绝影'],
-  ['spade', 6, '乐不思蜀'], ['spade', 6, '青釭剑'],
-  ['spade', 7, '杀'], ['spade', 7, '南蛮入侵'],
-  ['spade', 8, '杀'], ['spade', 8, '杀'],
-  ['spade', 9, '杀'], ['spade', 9, '杀'],
-  ['spade', 10, '杀'], ['spade', 10, '杀'],
-  ['spade', 11, '顺手牵羊'], ['spade', 11, '无懈可击'],
-  ['spade', 12, '过河拆桥'], ['spade', 12, '丈八蛇矛'],
-  ['spade', 13, '南蛮入侵'], ['spade', 13, '大宛'],
-  // Hearts (25)
-  ['heart', 1, '万箭齐发'], ['heart', 1, '桃园结义'],
-  ['heart', 2, '闪'], ['heart', 2, '闪'],
-  ['heart', 3, '五谷丰登'], ['heart', 3, '桃'],
-  ['heart', 4, '五谷丰登'], ['heart', 4, '桃'],
-  ['heart', 5, '麒麟弓'], ['heart', 5, '赤兔'],
-  ['heart', 6, '乐不思蜀'], ['heart', 6, '桃'],
-  ['heart', 7, '无中生有'], ['heart', 7, '桃'],
-  ['heart', 8, '无中生有'], ['heart', 8, '桃'],
-  ['heart', 9, '无中生有'], ['heart', 9, '桃'],
-  ['heart', 10, '杀'], ['heart', 10, '杀'],
-  ['heart', 11, '杀'], ['heart', 11, '无中生有'],
-  ['heart', 12, '过河拆桥'], ['heart', 12, '桃'],
-  ['heart', 13, '闪'], ['heart', 13, '爪黄飞电'],
-  // Clubs (27)
-  ['club', 1, '决斗'], ['club', 1, '诸葛连弩'],
-  ['club', 2, '杀'], ['club', 2, '八卦阵'], ['club', 2, '仁王盾'],
-  ['club', 3, '杀'], ['club', 3, '过河拆桥'],
-  ['club', 4, '杀'], ['club', 4, '过河拆桥'],
-  ['club', 5, '杀'], ['club', 5, '的卢'],
-  ['club', 6, '杀'], ['club', 6, '乐不思蜀'],
-  ['club', 7, '杀'], ['club', 7, '南蛮入侵'],
-  ['club', 8, '杀'], ['club', 8, '杀'],
-  ['club', 9, '杀'], ['club', 9, '杀'],
-  ['club', 10, '杀'], ['club', 10, '杀'],
-  ['club', 11, '杀'], ['club', 11, '杀'],
-  ['club', 12, '借刀杀人'], ['club', 12, '无懈可击'],
-  ['club', 13, '借刀杀人'], ['club', 13, '无懈可击'],
-  // Diamonds (29 -> wait check exact count: 27+26+27+28=108)
-  ['diamond', 1, '决斗'], ['diamond', 1, '诸葛连弩'],
-  ['diamond', 2, '闪'], ['diamond', 2, '闪'],
-  ['diamond', 3, '顺手牵羊'], ['diamond', 3, '闪'],
-  ['diamond', 4, '顺手牵羊'], ['diamond', 4, '闪'],
-  ['diamond', 5, '贯石斧'], ['diamond', 5, '闪'],
-  ['diamond', 6, '杀'], ['diamond', 6, '闪'],
-  ['diamond', 7, '杀'], ['diamond', 7, '闪'],
-  ['diamond', 8, '杀'], ['diamond', 8, '闪'],
-  ['diamond', 9, '杀'], ['diamond', 9, '闪'],
-  ['diamond', 10, '杀'], ['diamond', 10, '闪'],
-  ['diamond', 11, '闪'], ['diamond', 11, '闪'],
-  ['diamond', 12, '桃'], ['diamond', 12, '方天画戟'], ['diamond', 12, '无懈可击'],
-  ['diamond', 13, '杀'], ['diamond', 13, '紫骍'],
+// Canonical 160-card 三国杀标准 + EX(4) + 军争篇 deck (40 per suit)
+// EX cards (4): 黑桃2寒冰剑、梅花2仁王盾、红桃Q闪电、方片Q无懈可击
+const JUNZHENG_160_CARDS: RawCardTuple[] = [
+  // 【红桃，共40张】
+  ['heart', 1, '桃园结义'], ['heart', 1, '万箭齐发'], ['heart', 1, '无懈可击'],
+  ['heart', 2, '闪'], ['heart', 2, '闪'], ['heart', 2, '火攻'],
+  ['heart', 3, '桃'], ['heart', 3, '五谷丰登'], ['heart', 3, '火攻'],
+  ['heart', 4, '桃'], ['heart', 4, '五谷丰登'], ['heart', 4, '火杀'],
+  ['heart', 5, '赤兔'], ['heart', 5, '麒麟弓'], ['heart', 5, '桃'],
+  ['heart', 6, '桃'], ['heart', 6, '乐不思蜀'], ['heart', 6, '桃'],
+  ['heart', 7, '桃'], ['heart', 7, '无中生有'], ['heart', 7, '火杀'],
+  ['heart', 8, '桃'], ['heart', 8, '无中生有'], ['heart', 8, '闪'],
+  ['heart', 9, '桃'], ['heart', 9, '无中生有'], ['heart', 9, '闪'],
+  ['heart', 10, '杀'], ['heart', 10, '杀'], ['heart', 10, '火杀'],
+  ['heart', 11, '杀'], ['heart', 11, '无中生有'], ['heart', 11, '闪'],
+  ['heart', 12, '桃'], ['heart', 12, '过河拆桥'], ['heart', 12, '闪电'], ['heart', 12, '闪'],
+  ['heart', 13, '闪'], ['heart', 13, '爪黄飞电'], ['heart', 13, '无懈可击'],
+  // 【方片，共40张】
+  ['diamond', 1, '诸葛连弩'], ['diamond', 1, '决斗'], ['diamond', 1, '朱雀羽扇'],
+  ['diamond', 2, '闪'], ['diamond', 2, '闪'], ['diamond', 2, '桃'],
+  ['diamond', 3, '闪'], ['diamond', 3, '顺手牵羊'], ['diamond', 3, '桃'],
+  ['diamond', 4, '闪'], ['diamond', 4, '顺手牵羊'], ['diamond', 4, '火杀'],
+  ['diamond', 5, '闪'], ['diamond', 5, '贯石斧'], ['diamond', 5, '火杀'],
+  ['diamond', 6, '杀'], ['diamond', 6, '闪'], ['diamond', 6, '闪'],
+  ['diamond', 7, '杀'], ['diamond', 7, '闪'], ['diamond', 7, '闪'],
+  ['diamond', 8, '杀'], ['diamond', 8, '闪'], ['diamond', 8, '闪'],
+  ['diamond', 9, '杀'], ['diamond', 9, '闪'], ['diamond', 9, '酒'],
+  ['diamond', 10, '杀'], ['diamond', 10, '闪'], ['diamond', 10, '闪'],
+  ['diamond', 11, '闪'], ['diamond', 11, '闪'], ['diamond', 11, '闪'],
+  ['diamond', 12, '桃'], ['diamond', 12, '方天画戟'], ['diamond', 12, '无懈可击'], ['diamond', 12, '火攻'],
+  ['diamond', 13, '杀'], ['diamond', 13, '紫骍'], ['diamond', 13, '骅骝'],
+  // 【黑桃，共40张】
+  ['spade', 1, '闪电'], ['spade', 1, '决斗'], ['spade', 1, '古锭刀'],
+  ['spade', 2, '雌雄双股剑'], ['spade', 2, '八卦阵'], ['spade', 2, '寒冰剑'], ['spade', 2, '藤甲'],
+  ['spade', 3, '顺手牵羊'], ['spade', 3, '过河拆桥'], ['spade', 3, '酒'],
+  ['spade', 4, '顺手牵羊'], ['spade', 4, '过河拆桥'], ['spade', 4, '雷杀'],
+  ['spade', 5, '绝影'], ['spade', 5, '青龙偃月刀'], ['spade', 5, '雷杀'],
+  ['spade', 6, '青釭剑'], ['spade', 6, '乐不思蜀'], ['spade', 6, '雷杀'],
+  ['spade', 7, '杀'], ['spade', 7, '南蛮入侵'], ['spade', 7, '雷杀'],
+  ['spade', 8, '杀'], ['spade', 8, '杀'], ['spade', 8, '雷杀'],
+  ['spade', 9, '杀'], ['spade', 9, '杀'], ['spade', 9, '酒'],
+  ['spade', 10, '杀'], ['spade', 10, '杀'], ['spade', 10, '兵粮寸断'],
+  ['spade', 11, '顺手牵羊'], ['spade', 11, '无懈可击'], ['spade', 11, '铁索连环'],
+  ['spade', 12, '丈八蛇矛'], ['spade', 12, '过河拆桥'], ['spade', 12, '铁索连环'],
+  ['spade', 13, '南蛮入侵'], ['spade', 13, '大宛'], ['spade', 13, '无懈可击'],
+  // 【梅花，共40张】
+  ['club', 1, '诸葛连弩'], ['club', 1, '决斗'], ['club', 1, '白银狮子'],
+  ['club', 2, '杀'], ['club', 2, '八卦阵'], ['club', 2, '仁王盾'], ['club', 2, '藤甲'],
+  ['club', 3, '杀'], ['club', 3, '过河拆桥'], ['club', 3, '酒'],
+  ['club', 4, '杀'], ['club', 4, '过河拆桥'], ['club', 4, '兵粮寸断'],
+  ['club', 5, '的卢'], ['club', 5, '杀'], ['club', 5, '雷杀'],
+  ['club', 6, '杀'], ['club', 6, '乐不思蜀'], ['club', 6, '雷杀'],
+  ['club', 7, '杀'], ['club', 7, '南蛮入侵'], ['club', 7, '雷杀'],
+  ['club', 8, '杀'], ['club', 8, '杀'], ['club', 8, '雷杀'],
+  ['club', 9, '杀'], ['club', 9, '杀'], ['club', 9, '酒'],
+  ['club', 10, '杀'], ['club', 10, '杀'], ['club', 10, '铁索连环'],
+  ['club', 11, '杀'], ['club', 11, '杀'], ['club', 11, '铁索连环'],
+  ['club', 12, '借刀杀人'], ['club', 12, '无懈可击'], ['club', 12, '铁索连环'],
+  ['club', 13, '借刀杀人'], ['club', 13, '无懈可击'], ['club', 13, '铁索连环'],
 ];
 
-// 52 军争篇 expansion cards -> 108 + 52 = 160 total
-const JUNZHENG_CARDS: RawCardTuple[] = [
-  // Spades (13)
-  ['spade', 1, '古锭刀'],
-  ['spade', 2, '藤甲'],
-  ['spade', 3, '酒'],
-  ['spade', 4, '雷杀'],
-  ['spade', 5, '雷杀'],
-  ['spade', 6, '雷杀'],
-  ['spade', 7, '雷杀'],
-  ['spade', 8, '雷杀'],
-  ['spade', 9, '酒'],
-  ['spade', 10, '兵粮寸断'],
-  ['spade', 11, '铁索连环'],
-  ['spade', 12, '铁索连环'],
-  ['spade', 13, '无懈可击'],
-  // Hearts (13)
-  ['heart', 1, '朱雀羽扇'],
-  ['heart', 2, '火攻'],
-  ['heart', 3, '火攻'],
-  ['heart', 4, '火杀'],
-  ['heart', 5, '桃'],
-  ['heart', 6, '桃'],
-  ['heart', 7, '火杀'],
-  ['heart', 8, '闪'],
-  ['heart', 9, '闪'],
-  ['heart', 10, '火杀'],
-  ['heart', 11, '闪'],
-  ['heart', 12, '闪电'],
-  ['heart', 13, '无懈可击'],
-  // Clubs (13)
-  ['club', 1, '白银狮子'],
-  ['club', 2, '藤甲'],
-  ['club', 3, '酒'],
-  ['club', 4, '兵粮寸断'],
-  ['club', 5, '雷杀'],
-  ['club', 6, '雷杀'],
-  ['club', 7, '雷杀'],
-  ['club', 8, '雷杀'],
-  ['club', 9, '酒'],
-  ['club', 10, '铁索连环'],
-  ['club', 11, '铁索连环'],
-  ['club', 12, '铁索连环'],
-  ['club', 13, '铁索连环'],
-  // Diamonds (13)
-  ['diamond', 1, '朱雀羽扇'],
-  ['diamond', 2, '桃'],
-  ['diamond', 3, '桃'],
-  ['diamond', 4, '火杀'],
-  ['diamond', 5, '火杀'],
-  ['diamond', 6, '闪'],
-  ['diamond', 7, '闪'],
-  ['diamond', 8, '闪'],
-  ['diamond', 9, '酒'],
-  ['diamond', 10, '闪'],
-  ['diamond', 11, '闪'],
-  ['diamond', 12, '火攻'],
-  ['diamond', 13, '骅骝'],
-];
-
-// Trim/pad check ensures exactly 160 Junzheng cards:
-// STANDARD_CARDS: spades 27, hearts 26, clubs 27, diamonds 27 = 107; add 1 闪(♦11) in raw? Let's count dynamically and guarantee 160!
 const UNO_ACTION_META: Record<UnoActionKind, { name: string; desc: string }> = {
   skip: { name: 'UNO跳过', desc: '跳过下家回合' },
   reverse: { name: 'UNO反转', desc: '反转行动与斗地主接龙方向' },
@@ -245,13 +184,7 @@ export function createMainDeck(): SgsCard[] {
   const deck: SgsCard[] = [];
   let seq = 1;
 
-  const rawJunzheng: RawCardTuple[] = [...STANDARD_CARDS, ...JUNZHENG_CARDS];
-  // Ensure exact 160 count (add classic 闪电♦12 if 159)
-  if (rawJunzheng.length === 159) {
-    rawJunzheng.push(['diamond', 1, '闪']);
-  }
-
-  for (const [suit, rank, name] of rawJunzheng) {
+  for (const [suit, rank, name] of JUNZHENG_160_CARDS) {
     const element = name === '火杀' || name === '火攻' ? 'fire' : name === '雷杀' || name === '闪电' ? 'thunder' : undefined;
     deck.push({
       id: `sgs_${seq++}`,

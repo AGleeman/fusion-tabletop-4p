@@ -143,6 +143,23 @@ describe('Unified 376-Card Deck (160 军争 + 108 扑克 + 108 标准UNO)', () =
     expect(deck.filter((c) => c.category === 'uno' && c.unoAction !== undefined).length).toBe(32);
     expect(deck.filter((c) => c.category !== 'poker' && c.category !== 'joker' && c.category !== 'uno').length).toBe(160);
     expect(createMahjongWall().length).toBe(108);
+
+    // Strict canonical 160-card check (40 per suit + 4 EX cards)
+    const sgs = deck.filter((c) => c.category !== 'poker' && c.category !== 'joker' && c.category !== 'uno');
+    expect(sgs.filter((c) => c.suit === 'heart').length).toBe(40);
+    expect(sgs.filter((c) => c.suit === 'diamond').length).toBe(40);
+    expect(sgs.filter((c) => c.suit === 'spade').length).toBe(40);
+    expect(sgs.filter((c) => c.suit === 'club').length).toBe(40);
+    const bySR = (suit: SgsCard['suit'], rank: number) => sgs.filter((c) => c.suit === suit && c.rank === rank).map((c) => c.name).sort();
+    expect(bySR('heart', 1)).toEqual(['万箭齐发', '无懈可击', '桃园结义'].sort());
+    expect(bySR('heart', 12)).toEqual(['桃', '过河拆桥', '闪电', '闪'].sort());
+    expect(bySR('diamond', 1)).toEqual(['诸葛连弩', '决斗', '朱雀羽扇'].sort());
+    expect(bySR('diamond', 12)).toEqual(['桃', '方天画戟', '无懈可击', '火攻'].sort());
+    expect(bySR('spade', 2)).toEqual(['雌雄双股剑', '八卦阵', '寒冰剑', '藤甲'].sort());
+    expect(bySR('club', 2)).toEqual(['杀', '八卦阵', '仁王盾', '藤甲'].sort());
+    expect(sgs.filter((c) => c.name === '朱雀羽扇').length).toBe(1);
+    expect(sgs.filter((c) => c.name === '寒冰剑').length).toBe(1);
+    expect(sgs.filter((c) => c.name === '仁王盾').length).toBe(1);
   });
 
   it('allows UNO 2-9 as Dou Dizhu poker cards, keeps UNO 0/1 as UNO-only', () => {
@@ -633,6 +650,9 @@ describe('Dou Dizhu Extra Basic Card, Strict Turn Order & 血流 Mahjong', () =>
     }
     g.pendingPrompt = null;
 
+    g.players.forEach((pl) => {
+      if (pl.seat !== 0) pl.mainHand = pl.mainHand.filter((c) => c.name !== '无懈可击');
+    });
     g.players[1].mainHand.push(makeCard('u_rev_2', 'UNO反转', 'uno', 0, { unoColor: 'blue', unoAction: 'reverse' }));
     const nanman = makeCard('t_nm', '南蛮入侵', 'spade', 7, { category: 'trick' });
     g.players[0].mainHand.push(nanman);
