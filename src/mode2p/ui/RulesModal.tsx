@@ -41,7 +41,16 @@ export const RulesModal: React.FC<Props> = ({ onClose }) => {
             </ul>
           </section>
           <section>
-            <h3>4. 静音模式 &amp; 快捷键</h3>
+            <h3>4. 武将扩展包（Batch 1：共 85 将）与机制折算</h3>
+            <ul>
+              <li>已内置 <strong>标准(25) · 风(8) · 火(8) · 林(8) · 山(8) · 阴(7) · 雷(8) · 神(12) · 将(1)</strong>，可按包自由开启/关闭。</li>
+              <li><strong>自损体力</strong>：自选牺牲 1 枚己方非军旗棋子（行营内亦可）；<strong>回复体力</strong>：复活 1 枚阵亡棋子（地雷仅限最后两排）。</li>
+              <li><strong>伤害+1 / 距离±1</strong>：折算为本回合战力加成；<strong>翻面</strong>：等价于【UNO 跳过】；<strong>完整拼点</strong>双方自选手牌亮牌比大小。</li>
+              <li><strong>貂蝉【离间】</strong>支持指定自己作为决斗目标；支持 <strong>转换技（阳/阴）</strong>、<strong>废除装备栏/判定区</strong> 与 <strong>额外回合</strong>。</li>
+            </ul>
+          </section>
+          <section>
+            <h3>5. 静音模式 &amp; 快捷键</h3>
             <ul>
               <li><strong>🔇 静音模式（Alt+M）</strong>：仅静音全部游戏音效，保留完整彩色画面与 UNO 花色，不改变台面配色。</li>
               <li><strong>📊 老板键（F2 或 Alt+B）</strong>：一键伪装看板并暂停 AI。</li>

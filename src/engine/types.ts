@@ -179,10 +179,10 @@ export interface MahjongClaimOption {
   canPeng: boolean;
 }
 
-// ===== Generals (标准 + 风火林山 + 钟会 = 45将) =====
+// ===== Generals (Batch 1: 标准25 + 风火林山阴雷 + 12神将 + 钟会 = 85将) =====
 export type GeneralId =
   | 'none'
-  // 标准 (12)
+  // 标准 (25)
   | 'caocao'
   | 'simayi'
   | 'guojia'
@@ -195,6 +195,19 @@ export type GeneralId =
   | 'lumeng'
   | 'huangyueying'
   | 'sunquan'
+  | 'xiahoudun'
+  | 'xuchu'
+  | 'zhenji'
+  | 'machao'
+  | 'ganning'
+  | 'huanggai'
+  | 'zhouyu'
+  | 'daqiao'
+  | 'luxun'
+  | 'sunshangxiang'
+  | 'huatuo'
+  | 'lvbu'
+  | 'diaochan'
   // 风 (8)
   | 'xiahouyuan'
   | 'caoren'
@@ -231,20 +244,117 @@ export type GeneralId =
   | 'zhangzhaozhanghong'
   | 'zuoci'
   | 'caiwenji'
+  // 阴 (7)
+  | 'wangji'
+  | 'kuailiangkuaiyue'
+  | 'wangping'
+  | 'yanyan'
+  | 'luji'
+  | 'xuyou'
+  | 'luzhi'
+  // 雷 (8)
+  | 'haozhao'
+  | 'guanqiujian'
+  | 'chendao'
+  | 'zhugezhan'
+  | 'lukang'
+  | 'zhoufei'
+  | 'yuanshu'
+  | 'zhangxiu'
+  // 神 (12)
+  | 'shengguanyu'
+  | 'shenglumeng'
+  | 'shengzhouyu'
+  | 'shengzhugeliang'
+  | 'shengcaocao'
+  | 'shenglvbu'
+  | 'shengzhaoyun'
+  | 'shengsimayi'
+  | 'shengliubei'
+  | 'shengluxun'
+  | 'shengzhangliao'
+  | 'shengganning'
   // 一将成名 (1)
   | 'zhonghui';
 
-export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '将';
+export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '阴' | '雷' | '神' | '将';
+
+export type EquipSlot = 'weapon' | 'armor' | 'horsePlus' | 'horseMinus';
+
+export type GeneralSkillId =
+  | 'rende'
+  | 'zhiheng'
+  | 'tuxi'
+  | 'shensu'
+  | 'jushou'
+  | 'guhuo'
+  | 'qiangxi'
+  | 'quhu'
+  | 'huoji'
+  | 'lianhuan'
+  | 'tianyi'
+  | 'luanji'
+  | 'shuangxiong'
+  | 'duanliang'
+  | 'dimeng'
+  | 'luanwu'
+  | 'qiaobian'
+  | 'jixi'
+  | 'tiaoxin'
+  | 'paiyi'
+  // 标准补全
+  | 'luoyi'
+  | 'qixi'
+  | 'kurou'
+  | 'fanjian'
+  | 'guose'
+  | 'jieyin'
+  | 'qingnang'
+  | 'lijian'
+  | 'jijiang'
+  // 阴
+  | 'shenshi'
+  | 'feijun'
+  | 'yili'
+  | 'chenglue'
+  | 'zhenliang'
+  // 雷
+  | 'qingce'
+  | 'wanglie'
+  | 'zuilun'
+  | 'jueyan'
+  | 'huairou'
+  | 'kongsheng'
+  | 'xiongluan'
+  // 神
+  | 'gongxin'
+  | 'yeyan'
+  | 'qixing'
+  | 'kuangfeng'
+  | 'dawu'
+  | 'wuqian'
+  | 'shenfen'
+  | 'jilue'
+  | 'longnu'
+  | 'cuike'
+  | 'zhanhuo'
+  | 'duorui'
+  | 'poxi'
+  | 'jieying';
 
 export interface GeneralDef {
   id: GeneralId;
   name: string;
-  kingdom: '魏' | '蜀' | '吴' | '群';
+  kingdom: '魏' | '蜀' | '吴' | '群' | '神';
+  gender: 'male' | 'female';
   pack: GeneralPack;
   handLimit: number; // 主手牌上限（按武将原版体力上限×2）
   skillNames: string[];
+  lordSkills?: string[];
   limitedSkills?: string[];
   awakeningSkills?: string[];
+  conversionSkills?: string[];
+  missionSkills?: string[];
   summary: string;
 }
 
@@ -281,6 +391,13 @@ export interface PlayerState {
   beigeUsedThisTurn?: boolean;
   offTurnSwapUsed?: boolean;
   autoSwapGenerals?: boolean;
+  turnCombatBonus?: number;
+  conversionState?: Record<string, 'yang' | 'yin'>;
+  missionState?: Record<string, 'active' | 'succeeded' | 'failed'>;
+  abolishedEquipSlots?: EquipSlot[];
+  abolishedJudgeZone?: boolean;
+  extraTurnsQueued?: number;
+  skillState?: Record<string, unknown>;
   handLimit: number; // 主手牌上限（3 或 4）
   fallenPieces: PieceKind[]; // 已阵亡非军旗棋子（供桃/桃园/仁德复活）
   chained: boolean;
@@ -343,6 +460,8 @@ export interface SgsResponsePrompt {
   trickSummary?: string;
   remainingTargets?: Seat[];
   postPicks?: OutsidePickItem[];
+  requiredResponses?: number;
+  unblockable?: boolean;
 }
 
 export interface OutsidePickItem {
@@ -590,6 +709,33 @@ export interface TuxiChoicePrompt {
   maxTargets: number;
 }
 
+export interface SacrificePiecePrompt {
+  kind: 'SACRIFICE_PIECE_PICK';
+  seat: Seat;
+  remainingCount: number;
+  reason: string;
+  callback:
+    | { type: 'kurou' }
+    | { type: 'yili'; targetSeat?: Seat }
+    | { type: 'longnu' }
+    | { type: 'yeyan_big'; targetSeat: Seat }
+    | { type: 'wumou' };
+}
+
+export interface PindianPickPrompt {
+  kind: 'PINDIAN_PICK';
+  initiatorSeat: Seat;
+  targetSeat: Seat;
+  skillName: string;
+  step: 'initiator' | 'target';
+  initiatorCard?: SgsCard;
+  callback:
+    | { type: 'quhu'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'tianyi'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'lieren'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'zhiti'; initiatorSeat: Seat; targetSeat: Seat };
+}
+
 export interface GeneralSkillPrompt {
   kind: 'GENERAL_SKILL_ACTION';
   seat: Seat;
@@ -614,6 +760,8 @@ export type PendingPrompt =
   | GuanxingPickPrompt
   | SimayiGuicaiPrompt
   | TuxiChoicePrompt
+  | SacrificePiecePrompt
+  | PindianPickPrompt
   | DdzChainPrompt
   | MahjongMoqieDiscardPrompt
   | MahjongGangDiscardPrompt
@@ -818,32 +966,14 @@ export type GameAction =
   | { type: 'RESPOND_GUANSHI'; seat: Seat; cardIds?: string[]; equipSlots?: Array<'armor' | 'horsePlus' | 'horseMinus'> }
   | { type: 'RESPOND_CIXIONG'; seat: Seat; choice: 'discard' | 'draw'; cardId?: string }
   | { type: 'PICK_QILIN_HORSE'; seat: Seat; slot: 'horsePlus' | 'horseMinus' }
-  | { type: 'RESPOND_SGS'; seat: Seat; cardId?: string; extraCardId?: string; useDdzStack?: boolean; accept: boolean }
+  | { type: 'RESPOND_SGS'; seat: Seat; cardId?: string; extraCardId?: string; useDdzStack?: boolean; useHujia?: boolean; accept: boolean }
   | { type: 'RESPOND_TRICK_REVERSE'; seat: Seat; reverseCardId?: string; wuxieCardId?: string }
+  | { type: 'PICK_SACRIFICE_PIECE'; seat: Seat; targetNodeId: string }
+  | { type: 'RESPOND_PINDIAN'; seat: Seat; cardId: string }
   | {
       type: 'USE_GENERAL_SKILL';
       seat: Seat;
-      skill:
-        | 'rende'
-        | 'zhiheng'
-        | 'tuxi'
-        | 'shensu'
-        | 'jushou'
-        | 'guhuo'
-        | 'qiangxi'
-        | 'quhu'
-        | 'huoji'
-        | 'lianhuan'
-        | 'tianyi'
-        | 'luanji'
-        | 'shuangxiong'
-        | 'duanliang'
-        | 'dimeng'
-        | 'luanwu'
-        | 'qiaobian'
-        | 'jixi'
-        | 'tiaoxin'
-        | 'paiyi';
+      skill: GeneralSkillId;
       cardIds?: string[];
       targetSeat?: Seat;
       secondTargetSeat?: Seat;

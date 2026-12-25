@@ -13,6 +13,7 @@ const KINGDOM_BG: Record<string, [string, string, string]> = {
   '蜀': ['#6b1f1b', '#3a0e0c', '#f87171'],
   '吴': ['#1c4d3a', '#0c271d', '#34d399'],
   '群': ['#443a2e', '#241e17', '#d8b263'],
+  '神': ['#4c1d95', '#1f103d', '#f59e0b'],
 };
 
 function PortraitArt({ id }: { id: GeneralId }) {
@@ -211,16 +212,17 @@ export const GeneralPortrait: React.FC<Props> = ({
   const def = GENERALS[generalId];
   const [c1, c2, accent] = KINGDOM_BG[def.kingdom] || KINGDOM_BG['群'];
 
+  const gSym = def.gender === 'female' ? '♀' : '♂';
   if (officeMode) {
     return (
-      <div className={`gen-portrait gp-${size} is-office`} title={`${def.name} · ${def.summary}`}>
+      <div className={`gen-portrait gp-${size} is-office`} title={`${def.name}(${gSym}) · ${def.summary}`}>
         <span>{def.name.slice(0, 2)}</span>
       </div>
     );
   }
 
   return (
-    <div className={`gen-portrait gp-${size}`} style={{ borderColor: accent }} title={`${def.name}：${def.summary}`}>
+    <div className={`gen-portrait gp-${size}`} style={{ borderColor: accent }} title={`${def.name}(${gSym})：${def.summary}`}>
       <svg viewBox="0 0 72 64" className="gp-svg">
         <defs>
           <linearGradient id={`bg_${generalId}`} x1="0" y1="0" x2="0" y2="1">

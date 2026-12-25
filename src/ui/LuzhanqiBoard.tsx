@@ -6,6 +6,7 @@ import {
   Seat,
   isEnemy,
 } from '../engine/types';
+import { getOwnSacrificeEligibleNodes } from '../engine/batch1Generals';
 import { TOPOLOGY, getLegalMoves, getMissileEligibleTargets, getReviveEligibleNodeIds, getTrickEligibleTargets } from '../engine/boardTopology';
 import { canAttackWithChess, canBonusAttackWithChess, getRemainingChessMoves, getScoutEligibleNodeIds } from '../engine/gameEngine';
 import { BattleEffectOverlay } from './BattleEffectOverlay';
@@ -92,6 +93,9 @@ export const LuzhanqiBoard: React.FC<Props> = ({
   const isScoutMode =
     state.pendingPrompt?.kind === 'SCOUT_PIECE_PICK' &&
     state.pendingPrompt.pickerSeat === mySeat;
+  const isSacrificeMode =
+    state.pendingPrompt?.kind === 'SACRIFICE_PIECE_PICK' &&
+    state.pendingPrompt.seat === mySeat;
 
   const scoutTargets = useMemo(() => {
     if (isScoutMode) return new Set(getScoutEligibleNodeIds(state.board, mySeat));
@@ -106,6 +110,7 @@ export const LuzhanqiBoard: React.FC<Props> = ({
   }, [isReviveNodeMode, state.board, state.pendingPrompt]);
 
   const missileTargets = useMemo(() => {
+    if (isSacrificeMode) return new Set(getOwnSacrificeEligibleNodes(state.board, mySeat));
     if (isMissileMode) return new Set(getMissileEligibleTargets(state.board, mySeat));
     if (isPickOutsideMode && state.pendingPrompt?.kind === 'PICK_OUTSIDE_PIECE') {
       const tgt = state.pendingPrompt.targetSeat;

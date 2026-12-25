@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { GENERALS } from '../engine/generals';
-import { GeneralId, SgsCard } from '../engine/types';
+import { CONVERSION_SKILL_LABEL, GENERALS } from '../engine/generals';
+import { EquipSlot, GeneralId, SgsCard } from '../engine/types';
 
 export interface MarkerBarPlayerLike {
   generalId: string;
@@ -8,6 +8,12 @@ export interface MarkerBarPlayerLike {
   markerPiles?: Record<string, SgsCard[]>;
   usedLimitedSkills?: string[];
   awakenedSkills?: string[];
+  conversionState?: Record<string, 'yang' | 'yin'>;
+  missionState?: Record<string, 'active' | 'succeeded' | 'failed'>;
+  abolishedEquipSlots?: EquipSlot[];
+  abolishedJudgeZone?: boolean;
+  turnCombatBonus?: number;
+  extraTurnsQueued?: number;
   zuociAvatarGeneralId?: string;
   shuangxiongColor?: 'red' | 'black' | null;
   jushouHandBonus?: number;
@@ -24,6 +30,23 @@ const PILE_ICON: Record<string, string> = {
   权: '⚖',
   田: '🌾',
   创: '🩸',
+  橘: '🍊',
+  任: '📜',
+  荣: '🏅',
+  箜: '🪕',
+  梦魇: '💀',
+  星: '⭐',
+  暴怒: '🔥',
+  忍: '🥷',
+  军略: '🧭',
+  营: '⛺',
+};
+
+const SLOT_ZH: Record<EquipSlot, string> = {
+  weapon: '武器',
+  armor: '防具',
+  horsePlus: '+1马',
+  horseMinus: '-1马',
 };
 
 function suitLabel(card: SgsCard): string {
@@ -91,6 +114,15 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
   if (hasId('jiaxu')) {
     limitedBadges.push({ key: 'luanwu', label: '乱武', used: limitedUsed.includes('luanwu') });
   }
+  if (hasId('zhangxiu')) {
+    limitedBadges.push({ key: 'xiongluan', label: '雄乱', used: limitedUsed.includes('xiongluan') });
+  }
+  if (hasId('shengzhouyu')) {
+    limitedBadges.push({ key: 'yeyan', label: '业炎', used: limitedUsed.includes('yeyan') });
+  }
+  if (hasId('shengluxun')) {
+    limitedBadges.push({ key: 'zhanhuo', label: '绽火', used: limitedUsed.includes('zhanhuo') });
+  }
 
   const awakeningBadges: Array<{ key: string; label: string; done: boolean }> = [];
   if (hasId('zhonghui')) {
@@ -111,6 +143,33 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
     const done = awakened.includes('hunzi');
     awakeningBadges.push({ key: 'hunzi', label: done ? '魂姿已觉醒' : '魂姿(亡4子)', done });
   }
+  if (hasId('guanqiujian')) {
+    const rLen = player.markerPiles?.['荣']?.length ?? 0;
+    const done = awakened.includes('hongju');
+    awakeningBadges.push({ key: 'hongju', label: done ? '鸿举已觉醒' : `鸿举(荣${rLen}/3)`, done });
+  }
+  if (hasId('lukang')) {
+    const aLen = player.abolishedEquipSlots?.length ?? 0;
+    const done = awakened.includes('poshi');
+    awakeningBadges.push({ key: 'poshi', label: done ? '破势已觉醒' : `破势(废${aLen}/4)`, done });
+  }
+  if (hasId('shengsimayi')) {
+    const nLen = player.markerPiles?.['忍']?.length ?? 0;
+    const done = awakened.includes('baiyin');
+    awakeningBadges.push({ key: 'baiyin', label: done ? '拜印已觉醒' : `拜印(忍${nLen}/4)`, done });
+  }
+
+  const conversionBadges = Object.entries(player.conversionState ?? {}).map(([k, st]) => ({
+    key: k,
+    label: `${CONVERSION_SKILL_LABEL[k] ?? k}·${st === 'yang' ? '阳' : '阴'}`,
+    state: st,
+  }));
+  const missionBadges = Object.entries(player.missionState ?? {}).map(([k, st]) => ({
+    key: k,
+    label: `${k}·${st === 'succeeded' ? '成' : st === 'failed' ? '败' : '行'}`,
+    state: st,
+  }));
+  const abolishedSlots = player.abolishedEquipSlots ?? [];
 
   const avatarName =
     hasId('zuoci') && player.zuociAvatarGeneralId && player.zuociAvatarGeneralId !== 'none'
@@ -121,6 +180,12 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
     piles.length > 0 ||
     limitedBadges.length > 0 ||
     awakeningBadges.length > 0 ||
+    conversionBadges.length > 0 ||
+    missionBadges.length > 0 ||
+    abolishedSlots.length > 0 ||
+    Boolean(player.abolishedJudgeZone) ||
+    Boolean(player.turnCombatBonus && player.turnCombatBonus > 0) ||
+    Boolean(player.extraTurnsQueued && player.extraTurnsQueued > 0) ||
     Boolean(avatarName) ||
     Boolean(player.shuangxiongColor) ||
     Boolean(player.jushouHandBonus && player.jushouHandBonus > 0) ||
@@ -164,6 +229,32 @@ export const MarkerBar: React.FC<MarkerBarProps> = ({ player, enableGenerals, co
           {b.done ? `⚡ ${b.label}` : `⏳ ${b.label}`}
         </span>
       ))}
+      {conversionBadges.map((c) => (
+        <span key={`conv-${c.key}`} className={`marker-chip conversion ${c.state}`} title="转换技当前状态">
+          ☯ {c.label}
+        </span>
+      ))}
+      {missionBadges.map((m) => (
+        <span key={`mis-${m.key}`} className="marker-chip status" title="使命技进度">
+          📜 {m.label}
+        </span>
+      ))}
+      {(abolishedSlots.length > 0 || player.abolishedJudgeZone) && (
+        <span className="marker-chip abolished" title="已废除栏位（无法装备/置入延时锦囊）">
+          🚫 废:{abolishedSlots.map((s) => SLOT_ZH[s]).join('/')}
+          {player.abolishedJudgeZone ? `${abolishedSlots.length > 0 ? '/' : ''}判定区` : ''}
+        </span>
+      )}
+      {Boolean(player.turnCombatBonus && player.turnCombatBonus > 0) && (
+        <span className="marker-chip status">
+          ⚔ 战力+{player.turnCombatBonus}
+        </span>
+      )}
+      {Boolean(player.extraTurnsQueued && player.extraTurnsQueued > 0) && (
+        <span className="marker-chip awakening done">
+          ⚡ 额外回合×{player.extraTurnsQueued}
+        </span>
+      )}
       {avatarName && (
         <span className="marker-chip status" title="左慈当前【化身】武将">
           🎭 化身·{avatarName}

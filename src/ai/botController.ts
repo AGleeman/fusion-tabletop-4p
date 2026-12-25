@@ -28,6 +28,7 @@ import {
   isPlayableUnoReverse,
 } from '../engine/gameEngine';
 import { findBeatingCombos, findBestProactiveCombo } from '../engine/doudizhu';
+import { pickBatch1ActiveSkill, pickBestPindianCardId, pickWeakestSacrificeNode } from './batch1BotHelper';
 import { canPlayAsUno, chooseBestUnoColor } from '../engine/uno';
 import { getSelfActions, getTingTiles } from '../engine/mahjong';
 
@@ -348,6 +349,17 @@ export function computeBotAction(state: GameState): GameAction | null {
       return { type: 'RESPOND_HUOGONG', seat: prompt.casterSeat, discardCardId: match?.id };
     }
 
+    if (prompt.kind === 'SACRIFICE_PIECE_PICK') {
+      const nid = pickWeakestSacrificeNode(state.board, prompt.seat);
+      return nid ? { type: 'PICK_SACRIFICE_PIECE', seat: prompt.seat, targetNodeId: nid } : null;
+    }
+
+    if (prompt.kind === 'PINDIAN_PICK') {
+      const actor = prompt.step === 'initiator' ? prompt.initiatorSeat : prompt.targetSeat;
+      const cid = pickBestPindianCardId(state.players[actor].mainHand);
+      return cid ? { type: 'RESPOND_PINDIAN', seat: actor, cardId: cid } : null;
+    }
+
     if (prompt.kind === 'WUGU_PICK') {
       const seat = prompt.queue[0];
       if (prompt.cards.length === 0) return null;
@@ -609,17 +621,34 @@ export function computeBotAction(state: GameState): GameAction | null {
       const seat = prompt.targetSeat;
       const p = state.players[seat];
       const isZhaoyun = hasGeneral(state, p, 'zhaoyun');
-      const match = p.mainHand.find((c) => {
+      const isZhenji = hasGeneral(state, p, 'zhenji');
+      const isShengZhaoyun = hasGeneral(state, p, 'shengzhaoyun');
+      const isBlk = (c: SgsCard) =>
+        c.suit === 'spade' || c.suit === 'club' || (c.suit === 'uno' && (c.unoColor === 'blue' || c.unoColor === 'green'));
+      const validMatches = p.mainHand.filter((c) => {
         if (prompt.reason === 'shan') {
-          return c.name === '闪' || (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀'));
+          return (
+            c.name === '闪' ||
+            (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) ||
+            (isZhenji && isBlk(c)) ||
+            (isShengZhaoyun && c.suit === 'club')
+          );
         }
         if (prompt.reason === 'sha') {
-          return isCardUsableAsSha(state, seat, c) || (isZhaoyun && c.name === '闪');
+          return isCardUsableAsSha(state, seat, c) || (isZhaoyun && c.name === '闪') || (isShengZhaoyun && c.suit === 'diamond');
         }
         return false;
       });
-      if (match) {
-        return { type: 'RESPOND_SGS', seat, cardId: match.id, accept: false };
+      const needCount = prompt.requiredResponses ?? 1;
+      if (validMatches.length >= needCount) {
+        return { type: 'RESPOND_SGS', seat, cardId: validMatches[0].id, accept: false };
+      }
+      // 曹操【护驾】2v2 队友代出闪
+      if (prompt.reason === 'shan' && hasGeneral(state, p, 'caocao')) {
+        const ally = state.players.find((x) => !x.eliminated && x.seat !== seat && !isEnemy(seat, x.seat) && x.mainHand.some((c) => c.name === '闪'));
+        if (ally && needCount <= 1) {
+          return { type: 'RESPOND_SGS', seat, accept: false, useHujia: true };
+        }
       }
       // 丈八蛇矛 fallback response for 【杀】 prompts
       if (prompt.reason === 'sha' && hasZhangbaSha(state, seat)) {
@@ -795,6 +824,27 @@ export function computeBotAction(state: GameState): GameAction | null {
       const worst = [...p.mainHand].sort((a, b) => scoreCardForPick(a) - scoreCardForPick(b))[0];
       return { type: 'USE_GENERAL_SKILL', seat, skill: 'guhuo', cardIds: [worst.id], targetSeat: targetEnemy?.seat };
     }
+    const b1Skill = pickBatch1ActiveSkill(
+      state.board,
+      p,
+      state.players,
+      usedSkills,
+      (id) => hasGeneral(state, p, id),
+      (a, b) => isEnemy(a as Seat, b as Seat),
+      (ts) => getTrickEligibleTargets(state.board, ts as Seat).length > 0,
+      scoreCardForPick,
+      state.turn
+    );
+    if (b1Skill) {
+      return {
+        type: 'USE_GENERAL_SKILL',
+        seat,
+        skill: b1Skill.skill,
+        cardIds: b1Skill.cardIds,
+        targetSeat: b1Skill.targetSeat as Seat | undefined,
+        secondTargetSeat: b1Skill.secondTargetSeat as Seat | undefined,
+      };
+    }
   }
 
   // Play helpful cards (raised cap to 10; 杀 is strictly executed via MOVE_PIECE!)
@@ -826,11 +876,13 @@ export function computeBotAction(state: GameState): GameAction | null {
       if (peach) return { type: 'PLAY_SGS_CARD', seat, cardId: peach.id };
     }
 
+    const isSlotOpen = (slot: 'weapon' | 'armor' | 'horsePlus' | 'horseMinus') =>
+      !(p.abolishedEquipSlots?.includes(slot));
     const equip = p.mainHand.find((c) =>
-      (c.category === 'weapon' && (!p.equipment.weapon || scoreWeaponTier(c.name) > scoreWeaponTier(p.equipment.weapon.name))) ||
-      (c.category === 'armor' && (!p.equipment.armor || scoreArmorTier(c.name) > scoreArmorTier(p.equipment.armor.name))) ||
-      (c.category === 'horse_plus' && !p.equipment.horsePlus) ||
-      (c.category === 'horse_minus' && !p.equipment.horseMinus)
+      (c.category === 'weapon' && isSlotOpen('weapon') && (!p.equipment.weapon || scoreWeaponTier(c.name) > scoreWeaponTier(p.equipment.weapon.name))) ||
+      (c.category === 'armor' && isSlotOpen('armor') && (!p.equipment.armor || scoreArmorTier(c.name) > scoreArmorTier(p.equipment.armor.name))) ||
+      (c.category === 'horse_plus' && isSlotOpen('horsePlus') && !p.equipment.horsePlus) ||
+      (c.category === 'horse_minus' && isSlotOpen('horseMinus') && !p.equipment.horseMinus)
     );
     if (equip) return { type: 'PLAY_SGS_CARD', seat, cardId: equip.id };
 

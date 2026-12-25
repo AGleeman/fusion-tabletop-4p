@@ -35,7 +35,7 @@ import {
   isCardUsableAsSha,
   pickBestGeneralForSeat,
 } from '../gameEngine';
-import { GENERALS, PLAYABLE_GENERAL_IDS, getEnabledGeneralIds } from '../generals';
+import { ALL_GENERAL_PACKS, GENERALS, PLAYABLE_GENERAL_IDS, getEnabledGeneralIds } from '../generals';
 import { computeBotAction } from '../../ai/botController';
 import { BoardState, MahjongTile, SgsCard } from '../types';
 
@@ -771,7 +771,7 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     s.board[nodeId(5, 4)] = { id: 'n_e1', owner: 1, kind: 'engineer', revealed: true };
     s.board[nodeId(6, 2)] = { id: 's_c2', owner: 0, kind: 'corps', revealed: true };
     s.board[nodeId(5, 2)] = { id: 'n_e2', owner: 1, kind: 'platoon', revealed: true };
-    s.players[0].mainHand = [];
+    s.players[0].mainHand = [makeCard('cc2_keep', '桃', 'heart', 3)];
     s.players[1].mainHand = [];
     s.players[0].leBuSiShuActive = false;
     s.pendingPrompt = null;
@@ -808,7 +808,7 @@ describe('2P Synchronized Opening Dice & Perspective Labels', () => {
     });
     expect(s.formationMode).toBe(true);
     expect(s.players[0].generalBench?.length).toBe(PLAYABLE_GENERAL_IDS.length);
-    expect(PLAYABLE_GENERAL_IDS.length).toBe(45);
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(85);
     expect(s.players[0].generalId).toBe('guanyu');
 
     // Queue swap to 张辽 mid-turn (even while paused!) — must NOT apply immediately
@@ -1280,7 +1280,7 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Mahjong VFX, UNO Rever
 
   it('filters general pools & benches strictly to enabledPacks: ["标准"] (2P)', () => {
     const stdIds = new Set(getEnabledGeneralIds(['标准']));
-    expect(stdIds.size).toBe(12);
+    expect(stdIds.size).toBe(25);
     for (const id of stdIds) {
       expect(GENERALS[id].pack).toBe('标准');
     }
@@ -1509,6 +1509,7 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Mahjong VFX, UNO Rever
     expect(s.players[0].autoSwapGenerals).toBe(false);
 
     // One-click AI_PICK_BENCH_GENERAL queues optimal bench general immediately
+    s.players[0].generalId = 'huanggai';
     s = dispatchAction(s, { type: 'AI_PICK_BENCH_GENERAL', seat: 0 });
     expect(s.players[0].pendingGeneralId).toBeTruthy();
 
@@ -1662,5 +1663,70 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Mahjong VFX, UNO Rever
     expect(getReviveEligibleNodeIds(s.board, 0, 'mine')).toEqual([]);
     expect(getRevivablePieceKinds(s, 0)).not.toContain('mine');
     expect(getRevivablePieceKinds(s, 0)).toContain('engineer');
+  });
+});
+
+describe('Batch 1 Generals (2P Parity — 85将)', () => {
+  it('supports 85 playable generals, camp sacrifice, interactive pindian, self-target 离间, and bot stress (2P)', () => {
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(85);
+    expect(ALL_GENERAL_PACKS.length).toBe(9);
+    for (const id of PLAYABLE_GENERAL_IDS) {
+      expect(['male', 'female']).toContain(GENERALS[id].gender);
+    }
+
+    // 黄盖【苦肉】 sacrifice inside camp
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'huanggai',
+      seatGenerals: { 0: 'huanggai', 1: 'lukang' },
+      southFormation: generatePresetFormation(0, 'balanced', 8101),
+      firstSeat: 0,
+      seed: 8101,
+    });
+    const campNode = TOPOLOGY.campNodesBySeat[0].find((n) => n.kind === 'camp')!;
+    s.board[campNode.id] = { id: 'hg2_camp', owner: 0, kind: 'platoon', revealed: true };
+    const before = s.players[0].mainHand.length;
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'kurou' });
+    expect(s.pendingPrompt?.kind).toBe('SACRIFICE_PIECE_PICK');
+    s = dispatchAction(s, { type: 'PICK_SACRIFICE_PIECE', seat: 0, targetNodeId: campNode.id });
+    expect(s.board[campNode.id]).toBeNull();
+    expect(s.players[0].mainHand.length).toBe(before + 2);
+
+    // 貂蝉【离间】 self-target in 1v1
+    let dc = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'diaochan',
+      seatGenerals: { 0: 'diaochan', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 8102),
+      firstSeat: 0,
+      seed: 8102,
+    });
+    const dcDrop = makeCard('dc2_1', '桃', 'heart', 3);
+    dc.players[0].mainHand = [dcDrop];
+    dc = dispatchAction(dc, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'lijian', cardIds: [dcDrop.id], targetSeat: 0, secondTargetSeat: 1 });
+    expect(dc.pendingPrompt?.kind).toBe('SGS_RESPONSE');
+
+    // 2P bot stress across new generals
+    for (const [g0, g1] of [['shenglvbu', 'shengzhaoyun'], ['xuyou', 'zhangxiu'], ['diaochan', 'luji']] as const) {
+      let b = createInitialState({
+        enableGenerals: true,
+        playerGeneral: g0,
+        seatGenerals: { 0: g0, 1: g1 },
+        southFormation: generatePresetFormation(0, 'balanced', 8200),
+        firstSeat: 0,
+        seed: 8200,
+      });
+      b.players.forEach((p) => { p.isBot = true; });
+      let steps = 0;
+      for (let i = 0; i < 60 && b.phase === 'playing'; i++) {
+        const act = computeBotAction(b);
+        if (!act) break;
+        const next = dispatchAction(b, act);
+        expect(next).not.toBe(b);
+        b = next;
+        steps++;
+      }
+      expect(steps).toBeGreaterThan(8);
+    }
   });
 });

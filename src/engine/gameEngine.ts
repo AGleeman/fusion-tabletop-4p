@@ -64,6 +64,32 @@ import {
   tileKey,
 } from './mahjong';
 import { ALL_GENERAL_PACKS, GENERALS, getEnabledGeneralIds } from './generals';
+import {
+  B1Hooks,
+  executeBatch1GeneralSkill,
+  flipPlayerOverB1,
+  getBatch1CombatBonus,
+  getBatch1HandLimitDelta,
+  getSkillFlag,
+  handlePickSacrificePiece,
+  handleRespondPindian,
+  initBatch1GameMarkers,
+  isEquipSlotAbolished,
+  onDiscardPhaseBatch1,
+  onDrawPhaseBatch1,
+  onEquipmentLostB1,
+  onPieceLostBatch1,
+  onShengguanyuFlagDead,
+  onTurnEndBatch1,
+  onTurnStartBatch1,
+  restoreOneEquipSlot,
+  scoreBatch1BenchGeneral,
+  setSkillFlag,
+  startPindianB1,
+  tryLujiNegatePieceLoss,
+  tryShengzhugeliangDawu,
+} from './batch1Generals';
+import { SKILL_OWNER_MAP } from './generalSkillsMeta';
 
 // ===== Pure Deterministic RNG & Clone =====
 function randNext(state: GameState): number {
@@ -238,7 +264,9 @@ export function hasEffectiveBagua(state: GameState, player: PlayerState): boolea
 
 export function canCardBeWuxie(state: GameState, player: PlayerState, card: SgsCard): boolean {
   if (card.name === '无懈可击') return true;
-  return hasGeneral(state, player, 'wolong') && isBlackCard(card);
+  if (hasGeneral(state, player, 'wolong') && isBlackCard(card)) return true;
+  if (hasGeneral(state, player, 'shengzhaoyun') && card.suit === 'spade') return true;
+  return false;
 }
 
 function drawTopCardsForGuanxing(state: GameState, count = 5): SgsCard[] {
@@ -259,23 +287,41 @@ function drawTopCardsForGuanxing(state: GameState, count = 5): SgsCard[] {
 }
 
 function runPindian(state: GameState, seatA: Seat, seatB: Seat, preferredCardAId?: string): boolean {
-  const a = state.players[seatA];
-  const b = state.players[seatB];
-  if (a.mainHand.length === 0 || b.mainHand.length === 0) return false;
-  const idxA = preferredCardAId ? a.mainHand.findIndex((c) => c.id === preferredCardAId) : 0;
-  const cA = a.mainHand.splice(idxA >= 0 ? idxA : 0, 1)[0];
-  const cB = b.mainHand.splice(b.mainHand.length - 1, 1)[0];
-  state.mainDiscard.push(cA, cB);
-  syncUnoCalledFlag(a);
-  syncUnoCalledFlag(b);
-  const win = cA.rank > cB.rank;
-  addLog(
+  const res = startPindianB1(
     state,
-    'general',
-    `⚔ 拼点：${SEAT_SHORT[seatA]}军 ${formatCardShort(cA)} vs ${SEAT_SHORT[seatB]}军 ${formatCardShort(cB)} → ${win ? `${SEAT_SHORT[seatA]}军胜！` : `${SEAT_SHORT[seatB]}军胜/平！`}`
+    seatA,
+    seatB,
+    '拼点',
+    { type: 'lieren', initiatorSeat: seatA, targetSeat: seatB },
+    B1_HOOKS,
+    preferredCardAId
   );
-  return win;
+  return res === true;
 }
+
+const B1_HOOKS: B1Hooks<GameState> = {
+  hasGeneral: (state, player, id) => hasGeneral(state, player, id),
+  isEnemy: (a, b) => isEnemy(a as Seat, b as Seat),
+  seatShort: (seat) => SEAT_SHORT[seat as Seat] ?? String(seat),
+  formatCard: (card) => formatCardShort(card),
+  addLog: (state, category, text) => addLog(state, category, text),
+  drawMainCards: (state, seat, count) => drawMainCards(state, seat as Seat, count),
+  drawTopJudgeCard: (state) => drawTopJudgeCard(state),
+  removeCardFromHand: (player, cardId) => removeCardFromHand(player, cardId),
+  syncUnoCalledFlag: (player) => syncUnoCalledFlag(player),
+  inflictPieceLoss: (state, targetSeat, sourceSeat, rawCount, element, allowChain, reason, campProtected, damageSource) =>
+    inflictPieceLoss(state, targetSeat as Seat, sourceSeat as Seat, rawCount, element, allowChain, reason, campProtected, damageSource),
+  requestOrReviveFallenPiece: (state, pickerSeat, targetSeat, reason) =>
+    requestOrReviveFallenPiece(state, pickerSeat as Seat, targetSeat as Seat, reason),
+  getTrickEligibleTargets: (board, seat) => getTrickEligibleTargets(board, seat as Seat),
+  executeSingleTargetTrick: (state, casterSeat, targetSeat, trickCard, isUnoReverse) =>
+    executeSingleTargetTrick(state, casterSeat as Seat, targetSeat as Seat, trickCard, Boolean(isUnoReverse)),
+  applyTrickZonePick: (state, casterSeat, targetSeat, trickName, zone, delayCardId, reversed, handIndex) =>
+    applyTrickZonePick(state, casterSeat as Seat, targetSeat as Seat, trickName, zone, delayCardId, reversed, handIndex),
+  emitEffect: (state, kind, fromSeat, toSeat, label) => emitEffect(state, kind, fromSeat as Seat, toSeat as Seat, label),
+  randNext: (state) => randNext(state),
+  getEffectiveHandLimit: (player) => getEffectiveHandLimit(player),
+};
 
 function triggerZhangjiaoLeiji(state: GameState, zjSeat: Seat): void {
   const zj = state.players[zjSeat];
@@ -360,7 +406,10 @@ function scoreBenchGeneralForTurn(state: GameState, p: PlayerState, gId: General
     case 'sunce': return hasAwakened(p, 'hunzi') ? 90 : 66;
     case 'jiangwei': return hasAwakened(p, 'zhiji') ? 92 : 70;
     case 'zuoci': return 78;
-    default: return 55;
+    default: {
+      const b1 = scoreBatch1BenchGeneral(gId, isMyTurn);
+      return b1 !== null ? b1 : 55;
+    }
   }
 }
 
@@ -477,7 +526,11 @@ export function isCardUsableAsSha(state: GameState, seat: Seat, card: SgsCard): 
   if (!state.enableGenerals) return false;
   const pl = state.players[seat];
   if (hasGeneral(state, pl, 'guanyu') && (card.suit === 'heart' || card.suit === 'diamond')) return true;
+  if (hasGeneral(state, pl, 'shengguanyu') && card.suit === 'heart') return true;
   if (hasGeneral(state, pl, 'zhaoyun') && card.name === '闪') return true;
+  if (hasGeneral(state, pl, 'shengzhaoyun') && card.suit === 'diamond') return true;
+  if (hasGeneral(state, pl, 'shengliubei') && getSkillFlag(pl, 'longnuMode', null) === 'fire_sha' && isRedCard(card)) return true;
+  if (hasGeneral(state, pl, 'shengliubei') && getSkillFlag(pl, 'longnuMode', null) === 'thunder_sha' && card.category === 'trick') return true;
   return false;
 }
 
@@ -517,12 +570,12 @@ export function isGuicaiCard(card: SgsCard): boolean {
 }
 
 export function getEffectiveHandLimit(p: PlayerState): number {
-  return (
+  return Math.max(
+    1,
     p.handLimit +
-    p.unoStack +
-    (p.markerPiles?.['权']?.length ?? 0) +
-    (p.markerPiles?.['田']?.length ?? 0) +
-    (p.jushouHandBonus ?? 0)
+      p.unoStack +
+      getBatch1HandLimitDelta(p) +
+      (p.jushouHandBonus ?? 0)
   );
 }
 
@@ -1174,6 +1227,8 @@ function handlePieceKilled(
           addLog(state, 'general', `👑 ${SEAT_SHORT[killerSeat]}军·曹丕【行殇】摸 1 张主牌！`);
         }
       }
+      // Batch 1 piece-loss hooks (夏侯惇/蒯良蒯越/毌丘俭/神关羽/神曹操/神吕布/神司马懿/神陆逊)
+      onPieceLostBatch1(state, p, killerSeat, B1_HOOKS);
     }
   }
 
@@ -1193,6 +1248,7 @@ function handlePieceKilled(
       }
     }
     addLog(state, 'chess', `🚩 ${SEAT_SHORT[owner]}军军旗被毁，退出棋局！`);
+    onShengguanyuFlagDead(state, owner, B1_HOOKS);
     checkVictory(state);
   }
 }
@@ -1252,6 +1308,15 @@ function reviveFallenPiece(
   };
   const isCamp = TOPOLOGY.nodes[nodeId]?.kind === 'camp';
   addLog(state, 'chess', `✨ ${SEAT_SHORT[seat]}军复活阵亡棋子【${PIECE_META[kind].label}】至${isCamp ? '行营' : '本方阵地'}！`);
+  // 孙权【主公技·救援】2v2复活时额外摸1张（每回合1次）
+  if (state.enableGenerals && hasGeneral(state, p, 'sunquan') && !getSkillFlag<boolean>(p, 'jiuyuanUsed', false)) {
+    const ally = state.players.find((x) => !x.eliminated && x.seat !== seat && !isEnemy(seat, x.seat));
+    if (ally) {
+      setSkillFlag(p, 'jiuyuanUsed', true);
+      drawMainCards(state, seat, 1);
+      addLog(state, 'general', `👑 ${SEAT_SHORT[seat]}军·孙权【救援】与队友联动，复活额外摸 1 张！`);
+    }
+  }
   return true;
 }
 
@@ -1317,7 +1382,12 @@ export function getFlagRescueOptions(
   if (p.eliminated) {
     return { peachCards: [], wineCards: [], canDdzStack: false, canUnoStack: false, hasAny: false };
   }
-  const peachCards = p.mainHand.filter((c) => c.name === '桃');
+  const peachCards = p.mainHand.filter(
+    (c) =>
+      c.name === '桃' ||
+      (hasGeneral(state, p, 'huatuo') && responderSeat !== state.currentSeat && isRedCard(c)) ||
+      (hasGeneral(state, p, 'shengzhaoyun') && c.suit === 'heart')
+  );
   const wineCards = responderSeat === dyingSeat ? p.mainHand.filter((c) => c.name === '酒') : [];
   const canDdzStack = p.extraBasicBonus >= 1;
   const canUnoStack = p.unoStack >= 1;
@@ -1461,7 +1531,14 @@ function inflictPieceLoss(
   const target = state.players[targetSeat];
   if (target.eliminated || rawCount <= 0) return;
 
+  if (tryShengzhugeliangDawu(state, target, element, B1_HOOKS)) return;
+  if (tryLujiNegatePieceLoss(state, target, B1_HOOKS)) return;
+
   let count = rawCount;
+  if (element === 'fire' && getSkillFlag<boolean>(target, 'kuangfengMarked', false)) {
+    count += 1;
+    addLog(state, 'general', `🌪 ${SEAT_SHORT[targetSeat]}军处于【狂风】标记下，火焰打击 +1！`);
+  }
   if (target.equipment.armor?.name === '藤甲' && element === 'fire') {
     count += 1;
     addLog(state, 'sgs', `🔥 ${SEAT_SHORT[targetSeat]}军【藤甲】引燃，额外多损失 1 枚棋子！`);
@@ -1817,6 +1894,10 @@ function advanceToSeat(state: GameState, targetSeat: Seat): void {
     }
   }
 
+  // Batch 1 turn start (甄姬洛神/陆绩整论/觉醒/重置每回合战力与状态)
+  onTurnStartBatch1(state, cur, B1_HOOKS);
+  setSkillFlag(p, 'jiuyuanUsed', false);
+
   addLog(state, 'system', `—— 第 ${state.turn} 回合：${SEAT_NAMES[cur]} 行动（${state.turnDirection === 1 ? '↻顺时针' : '↺逆时针'}）——`);
 
   // Judge phase for delay tricks (with animated flip + 司马懿【鬼才】/张角【鬼道】!)
@@ -1916,7 +1997,10 @@ function startTurnDrawPhase(state: GameState, cur: Seat): void {
     drawCount += 1;
     addLog(state, 'general', `👑 ${SEAT_SHORT[cur]}军·孙策【英姿】摸牌阶段额外摸 1 张！`);
   }
-  drawMainCards(state, cur, drawCount);
+  const b1Draw = onDrawPhaseBatch1(state, cur, drawCount, B1_HOOKS);
+  if (!b1Draw.handled) {
+    drawMainCards(state, cur, drawCount + b1Draw.drawDelta);
+  }
 }
 
 function resolveDelayTrickJudge(
@@ -2079,10 +2163,21 @@ function finishCurrentTurn(state: GameState): void {
   if (state.turnFlags.extraMovesRemaining > 0) {
     curP.extraChessBonus += state.turnFlags.extraMovesRemaining;
   }
+  // Batch 1 turn end hooks (貂蝉闭月/王基进趋/郝昭镇骨/周妃箜声/神刘备结营/神甘宁劫营/神司马懿连破)
+  onTurnEndBatch1(state, curP.seat, B1_HOOKS);
   // 排兵布阵：回合结束阶段触发一次换将
   if (state.formationMode) {
     applyPendingGeneralSwaps(state, nextSeat(state.currentSeat, state.turnDirection), '回合结束');
   }
+  // 神司马懿【连破】等额外回合优先执行
+  if ((curP.extraTurnsQueued ?? 0) > 0 && !curP.eliminated) {
+    curP.extraTurnsQueued = (curP.extraTurnsQueued ?? 0) - 1;
+    setSkillFlag(curP, 'isExtraTurn', true);
+    addLog(state, 'general', `⚡ ${SEAT_SHORT[curP.seat]}军开启【额外回合】！`);
+    advanceToSeat(state, curP.seat);
+    return;
+  }
+  setSkillFlag(curP, 'isExtraTurn', false);
   // Strictly follow seat direction (only UNO 反转 / 跳过 modify turn order!)
   advanceToSeat(state, nextSeat(state.currentSeat, state.turnDirection));
 }
@@ -2283,6 +2378,7 @@ export function createInitialState(config: GameConfig): GameState {
     for (const p of state.players) {
       p.handLimit = computeGeneralHandLimit(state, p);
     }
+    initBatch1GameMarkers(state, B1_HOOKS);
   }
 
   shuffleInPlace(state.mainDeck, state);
@@ -2436,6 +2532,7 @@ function applyTrickZonePick(
     if (eq.name === '白银狮子' && victim.fallenPieces.length > 0) {
       requestOrReviveFallenPiece(state, victim.seat, victim.seat, '白银狮子');
     }
+    onEquipmentLostB1(state, victim, eq, B1_HOOKS);
   }
 }
 
@@ -2494,6 +2591,7 @@ function executeSingleTargetTrick(
       duelSourceNodeId,
       duelTargetNodeId
     );
+    const isWushuang = hasGeneral(state, caster, 'lvbu') || (hasGeneral(state, caster, 'shenglvbu') && getSkillFlag<boolean>(caster, 'wuqianActive', false));
     state.pendingPrompt = {
       kind: 'SGS_RESPONSE',
       targetSeat: victimSeat,
@@ -2508,6 +2606,7 @@ function executeSingleTargetTrick(
       duelSourceNodeId,
       duelTargetNodeId,
       duelOriginalSourceSeat: sourceSeat,
+      requiredResponses: isWushuang ? 2 : 1,
     };
     return;
   }
@@ -2557,6 +2656,10 @@ function executeSingleTargetTrick(
   }
 
   if (card.name === '过河拆桥' || card.name === '顺手牵羊') {
+    if (card.name === '顺手牵羊' && hasGeneral(state, victim, 'luxun')) {
+      addLog(state, 'general', `👑 ${SEAT_SHORT[victimSeat]}军·陆逊【谦逊】免疫【顺手牵羊】！`);
+      return;
+    }
     const zoneCount = getTargetZoneItemCount(victim);
     if (zoneCount === 0) {
       addLog(state, 'sgs', `${SEAT_SHORT[victimSeat]}军无可${card.name === '过河拆桥' ? '拆' : '顺'}的牌或装备`);
@@ -2661,6 +2764,16 @@ function executeSingleTargetTrick(
   }
 
   if (card.category === 'delay') {
+    if (victim.abolishedJudgeZone || hasGeneral(state, victim, 'lukang')) {
+      addLog(state, 'general', `🚫 ${SEAT_SHORT[victimSeat]}军判定区已废除或【谦节】，免疫【${card.name}】！`);
+      state.mainDiscard.push(card);
+      return;
+    }
+    if (card.name === '乐不思蜀' && hasGeneral(state, victim, 'luxun')) {
+      addLog(state, 'general', `👑 ${SEAT_SHORT[victimSeat]}军·陆逊【谦逊】免疫【乐不思蜀】！`);
+      state.mainDiscard.push(card);
+      return;
+    }
     if (!victim.delayTricks.some((d) => d.name === card.name)) {
       victim.delayTricks.push(card);
       addLog(state, 'sgs', `${SEAT_SHORT[casterSeat]}军将【${card.name}】挂在 ${SEAT_SHORT[victimSeat]}军判定区${reversed ? '（UNO反转反弹！）' : '！'}`);
@@ -3080,6 +3193,11 @@ function executeChessCombat(
       rankBonus += 1;
       addLog(state, 'general', `👑 ${SEAT_SHORT[attackerSeat]}军·庞德【马术】：${atkMeta.label}等级 +1！`);
     }
+    const b1Bonus = getBatch1CombatBonus(state, p, defPlayer, element, B1_HOOKS);
+    if (b1Bonus.bonus !== 0) {
+      rankBonus += b1Bonus.bonus;
+      addLog(state, 'general', `👑 ${b1Bonus.notes.join(' / ')}：${atkMeta.label}等级调整 ${b1Bonus.bonus > 0 ? `+${b1Bonus.bonus}` : b1Bonus.bonus}！`);
+    }
     if (defPlayer.equipment.horsePlus) {
       rankBonus -= 1;
       addLog(state, 'chess', `🐎 ${SEAT_SHORT[defender.owner]}军防御马【${defPlayer.equipment.horsePlus.name}】：敌方${atkMeta.label}等级 -1！`);
@@ -3213,6 +3331,27 @@ function executeChessCombat(
 
 // ===== Main Reducer: dispatchAction =====
 export function dispatchAction(prevState: GameState, action: GameAction): GameState {
+  if (prevState.phase === 'ended') return prevState;
+  const luxunSeatsWithHand: Seat[] =
+    prevState.enableGenerals && prevState.turn > 0
+      ? prevState.players
+          .filter((pl) => !pl.eliminated && pl.mainHand.length > 0 && hasGeneral(prevState, pl, 'luxun'))
+          .map((pl) => pl.seat)
+      : [];
+  const next = dispatchActionInner(prevState, action);
+  if (next !== prevState && next.phase === 'playing' && luxunSeatsWithHand.length > 0) {
+    for (const s of luxunSeatsWithHand) {
+      const lp = next.players[s];
+      if (!lp.eliminated && lp.mainHand.length === 0 && hasGeneral(next, lp, 'luxun')) {
+        drawMainCards(next, s, 1);
+        addLog(next, 'general', `👑 ${SEAT_SHORT[s]}军·陆逊【连营】手牌清零，摸 1 张主牌！`);
+      }
+    }
+  }
+  return next;
+}
+
+function dispatchActionInner(prevState: GameState, action: GameAction): GameState {
   if (prevState.phase === 'ended') return prevState;
   if (prevState.pausedBy && action.type !== 'TOGGLE_PAUSE' && action.type !== 'TOGGLE_SEAT_BOT' && action.type !== 'QUEUE_GENERAL_SWAP') {
     return prevState;
@@ -3611,14 +3750,44 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           return state;
         }
       }
-      if ((hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) || isLiegongUnblock) {
+      // 诸葛瞻【父荫】无防具时免疫手牌 ≥ 自己敌方的首次【杀】
+      if (
+        hasGeneral(state, target, 'zhugezhan') &&
+        !target.equipment.armor &&
+        p.mainHand.length >= target.mainHand.length &&
+        !getSkillFlag<boolean>(target, 'fuyinUsed', false)
+      ) {
+        setSkillFlag(target, 'fuyinUsed', true);
+        retreatAttacker(state, action.fromId, retreatId);
+        addLog(state, 'general', `👑 ${SEAT_SHORT[targetSeat]}军·诸葛瞻【父荫】使本次【杀】无效！`);
+        checkZeroCardUnoBurst(state, action.seat);
+        return state;
+      }
+      // 马超【铁骑】 / 陈到【往烈】 / 张绣【雄乱】 不可响应
+      let isTieqiUnblock = false;
+      if (hasGeneral(state, p, 'machao')) {
+        const tq = drawTopJudgeCard(state);
+        if (tq && isRedCard(tq)) {
+          isTieqiUnblock = true;
+          addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·马超【铁骑】判定红色 ${formatCardShort(tq)}，此【杀】不可被【闪】响应！`);
+        }
+      }
+      const isWanglieUnblock = getSkillFlag<boolean>(p, 'wanglieActive', false);
+      if (isWanglieUnblock) setSkillFlag(p, 'wanglieActive', false);
+      const isXiongluanUnblock = getSkillFlag<number | undefined>(p, 'xiongluanTarget', undefined) === targetSeat;
+
+      if ((hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) || isLiegongUnblock || isTieqiUnblock || isWanglieUnblock || isXiongluanUnblock) {
         if (hasGeneral(state, p, 'zhangfei') && !state.turnFlags.usedZhangFeiUnblock) {
           state.turnFlags.usedZhangFeiUnblock = true;
           addLog(state, 'general', `👑 张飞【咆哮】首张【杀】不可被【闪】响应！`);
-        } else {
+        } else if (isLiegongUnblock) {
           addLog(state, 'general', `👑 黄忠【烈弓】目标手牌 ${target.mainHand.length} 张，此【杀】不可被【闪】响应！`);
+        } else if (isWanglieUnblock) {
+          addLog(state, 'general', `👑 陈到【往烈】此击不可被【闪】响应！`);
+        } else if (isXiongluanUnblock) {
+          addLog(state, 'general', `👑 张绣【雄乱】锁定目标禁用【闪】！`);
         }
-        emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}${isLiegongUnblock ? '烈弓' : '咆哮'}${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
+        emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}${isTieqiUnblock ? '铁骑' : isLiegongUnblock ? '烈弓' : isWanglieUnblock ? '往烈' : isXiongluanUnblock ? '雄乱' : '咆哮'}${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
         executeChessCombat(state, action.fromId, action.toId, action.seat, wineBoost, gudingKill, element, unoMod.drawOnHit, shaDamageSource);
         if (triggerFangtian) triggerFangtianSweep(state, action.seat, targetSeat, element, shaDamageSource);
         checkZeroCardUnoBurst(state, action.seat);
@@ -3724,6 +3893,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
 
       addLog(state, 'sgs', `⚔ ${SEAT_SHORT[action.seat]}军出 ${formatCardShort(chosenSha)}${unoMod.tag}${wineBoost ? '(酒+1级<师长)' : ''} 进攻 ${SEAT_SHORT[targetSeat]}军军棋！`);
       emitEffect(state, shaKind, action.seat, targetSeat, `${SEAT_SHORT[action.seat]}军 ${elemIcon}${chosenSha.name} ➔ ${SEAT_SHORT[targetSeat]}军`, action.fromId, action.toId);
+      const isWushuangAtk = hasGeneral(state, p, 'lvbu') || (hasGeneral(state, p, 'shenglvbu') && getSkillFlag<boolean>(p, 'wuqianActive', false));
       const sgsResp: SgsResponsePrompt = {
         kind: 'SGS_RESPONSE',
         targetSeat,
@@ -3743,6 +3913,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         shaCard: chosenSha,
         damageCards: shaDamageSource.cards,
         isCardlessSha: shaDamageSource.isCardlessSha,
+        requiredResponses: isWushuangAtk ? 2 : 1,
       };
       state.pendingPrompt = deferCixiongToHuman
         ? { kind: 'CIXIONG_CHOICE', attackerSeat: action.seat, targetSeat, resumePrompt: sgsResp }
@@ -3836,12 +4007,17 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           card.category === 'weapon' ? 'weapon' :
           card.category === 'armor' ? 'armor' :
           card.category === 'horse_plus' ? 'horsePlus' : 'horseMinus';
+        if (isEquipSlotAbolished(p, slot)) {
+          addLog(state, 'general', `🚫 ${SEAT_SHORT[p.seat]}军该装备栏已废除，无法装备【${card.name}】！`);
+          return prevState;
+        }
         const old = p.equipment[slot];
         if (old) {
           state.mainDiscard.push(old);
           if (old.name === '白银狮子' && p.fallenPieces.length > 0) {
             requestOrReviveFallenPiece(state, p.seat, p.seat, '白银狮子');
           }
+          onEquipmentLostB1(state, p, old, B1_HOOKS);
         }
         p.equipment[slot] = card;
         addLog(state, 'sgs', `${SEAT_SHORT[p.seat]}军装备 ${formatCardShort(card)}`);
@@ -3857,10 +4033,38 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         state.mainDiscard.push(card);
       }
 
-      // 黄月英 集智
-      if (hasGeneral(state, p, 'huangyueying') && card.category === 'trick') {
+      // 黄月英 集智 / 许攸 恃才 / 王基 奇制 / 神吕布 无谋
+      if ((hasGeneral(state, p, 'huangyueying') || getSkillFlag<boolean>(p, 'jueyanJizhi', false)) && card.category === 'trick') {
         drawMainCards(state, p.seat, 1);
-        addLog(state, 'general', `👑 黄月英【集智】摸 1 张主牌`);
+        addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军【集智】摸 1 张主牌`);
+      }
+      if (hasGeneral(state, p, 'xuyou') && p.seat === state.currentSeat) {
+        const usedCats = getSkillFlag<string[]>(p, 'shicaiUsedCats', []);
+        if (!usedCats.includes(card.category)) {
+          setSkillFlag(p, 'shicaiUsedCats', [...usedCats, card.category]);
+          drawMainCards(state, p.seat, 1);
+          addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·许攸【恃才】首次使用【${card.category}】牌，摸 1 张！`);
+        }
+      }
+      if (hasGeneral(state, p, 'wangji') && p.seat === state.currentSeat && (card.category === 'basic' || card.category === 'trick')) {
+        const qc = getSkillFlag<number>(p, 'qizhiCount', 0);
+        if (qc < 2) {
+          const ep = state.players.find((x) => !x.eliminated && isEnemy(p.seat, x.seat) && x.mainHand.length > 0);
+          if (ep) {
+            const drop = ep.mainHand.pop()!;
+            state.mainDiscard.push(drop);
+            drawMainCards(state, ep.seat, 1);
+            setSkillFlag(p, 'qizhiCount', qc + 1);
+            addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·王基【奇制】令 ${SEAT_SHORT[ep.seat]}军弃 1 摸 1！`);
+          }
+        }
+      }
+      if (hasGeneral(state, p, 'shenglvbu') && card.category === 'trick') {
+        const bn = p.markerPiles?.['暴怒'];
+        if (bn && bn.length > 0) {
+          bn.pop();
+          addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·神吕布【无谋】消耗 1 枚「暴怒」`);
+        }
       }
 
       if (card.name === '无中生有' || card.name === '桃园结义' || card.name === '五谷丰登' || card.name === '南蛮入侵' || card.name === '万箭齐发') {
@@ -4050,7 +4254,18 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       let countered = false;
       let playedResponseCards: SgsCard[] | undefined;
       let playedResponseCardlessSha = false;
-      if (!action.accept && action.useDdzStack && target.extraBasicBonus >= 1 && (prompt.reason === 'sha' || prompt.reason === 'shan')) {
+      // 曹操【主公技·护驾】2v2队友代出【闪】
+      if (!action.accept && action.useHujia && prompt.reason === 'shan' && hasGeneral(state, target, 'caocao')) {
+        const ally = state.players.find((x) => !x.eliminated && x.seat !== action.seat && !isEnemy(action.seat, x.seat));
+        const shanIdx = ally ? ally.mainHand.findIndex((c) => c.name === '闪') : -1;
+        if (ally && shanIdx !== -1) {
+          const [sc] = ally.mainHand.splice(shanIdx, 1);
+          state.mainDiscard.push(sc);
+          syncUnoCalledFlag(ally);
+          countered = true;
+          addLog(state, 'general', `👑 ${SEAT_SHORT[action.seat]}军·曹操【护驾】获队友 ${SEAT_SHORT[ally.seat]}军代出 ${formatCardShort(sc)} 闪避！`);
+        }
+      } else if (!action.accept && action.useDdzStack && target.extraBasicBonus >= 1 && (prompt.reason === 'sha' || prompt.reason === 'shan')) {
         target.extraBasicBonus -= 1;
         countered = true;
         if (prompt.reason === 'sha') playedResponseCardlessSha = true;
@@ -4081,11 +4296,27 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           const idx = target.mainHand.findIndex((c) => c.id === action.cardId);
           if (idx !== -1) {
             const c = target.mainHand[idx];
-            const validShan = prompt.reason === 'shan' && (c.name === '闪' || (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')));
-            const validSha = prompt.reason === 'sha' && (isCardUsableAsSha(state, action.seat, c) || (isZhaoyun && c.name === '闪'));
+            const isZhenji = hasGeneral(state, target, 'zhenji');
+            const isShengZhaoyun = hasGeneral(state, target, 'shengzhaoyun');
+            const validShan =
+              prompt.reason === 'shan' &&
+              (c.name === '闪' ||
+                (isZhaoyun && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) ||
+                (isZhenji && isBlackCard(c)) ||
+                (isShengZhaoyun && c.suit === 'club'));
+            const validSha =
+              prompt.reason === 'sha' &&
+              (isCardUsableAsSha(state, action.seat, c) ||
+                (isZhaoyun && c.name === '闪') ||
+                (isShengZhaoyun && c.suit === 'diamond'));
             if (validShan || validSha) {
               target.mainHand.splice(idx, 1);
               state.mainDiscard.push(c);
+              if (prompt.requiredResponses && prompt.requiredResponses > 1) {
+                prompt.requiredResponses -= 1;
+                addLog(state, 'general', `👑 【无双】${SEAT_SHORT[action.seat]}军打出 ${formatCardShort(c)}，还需再出 ${prompt.requiredResponses} 张！`);
+                return state;
+              }
               countered = true;
               if (validSha) playedResponseCards = [c];
               addLog(state, 'sgs', `${SEAT_SHORT[action.seat]}军打出 ${formatCardShort(c)} 响应 ${prompt.cardName}`);
@@ -5337,6 +5568,10 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
           if (!c) return prevState;
           if (c.name === '桃') {
             label = '桃';
+          } else if (hasGeneral(state, responder, 'huatuo') && !isSelf && isRedCard(c)) {
+            label = '急救·红牌';
+          } else if (hasGeneral(state, responder, 'shengzhaoyun') && c.suit === 'heart') {
+            label = '龙魂·红桃桃';
           } else if ((c.name === '酒' || (hasGeneral(state, responder, 'dongzhuo') && c.suit === 'spade')) && isSelf) {
             usedWine = true;
             label = c.name === '酒' ? '酒' : '酒池·黑桃';
@@ -5474,19 +5709,24 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       if (usedSet.includes(action.skill)) return prevState;
 
       // 排兵布阵：若需要发动的是预备武将技能，则立即触发换将生效！
-      const SKILL_OWNER_MAP: Record<string, GeneralId> = {
-        zhiheng: 'sunquan', rende: 'liubei', tuxi: 'zhangliao',
-        shensu: 'xiahouyuan', jushou: 'caoren', guhuo: 'yuji',
-        qiangxi: 'dianwei', quhu: 'xunyu', huoji: 'wolong',
-        lianhuan: 'pangtong', tianyi: 'taishici', luanji: 'yuanshao',
-        shuangxiong: 'yanliangwenchou', duanliang: 'xuhuang', dimeng: 'lusu',
-        luanwu: 'jiaxu', qiaobian: 'zhanghe', jixi: 'dengai',
-        tiaoxin: 'jiangwei', paiyi: 'zhonghui',
-      };
       const reqGen = SKILL_OWNER_MAP[action.skill];
       if (reqGen && !hasGeneral(state, p, reqGen)) {
         activatePendingGeneralIfMatches(state, p, reqGen, `发动【${action.skill}】`);
       }
+
+      // Batch 1 active general skills (标准补全13 + 阴7 + 雷8 + 神12 + 激将)
+      const b1Res = executeBatch1GeneralSkill(
+        state,
+        p,
+        action.skill,
+        action.cardIds,
+        action.targetSeat,
+        action.secondTargetSeat,
+        usedSet,
+        B1_HOOKS
+      );
+      if (b1Res === 'handled') return state;
+      if (b1Res === 'rejected') return prevState;
 
       if (action.skill === 'zhiheng' && hasGeneral(state, p, 'sunquan') && action.cardIds && action.cardIds.length > 0) {
         let count = 0;
@@ -5607,19 +5847,20 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         return state;
       }
 
-      // 荀彧【驱虎】
+      // 荀彧【驱虎】（完整交互拼点）
       if (action.skill === 'quhu' && hasGeneral(state, p, 'xunyu')) {
         if (enemySeat === undefined || p.mainHand.length === 0 || state.players[enemySeat].mainHand.length === 0) return prevState;
         p.usedSkillThisTurn = true;
         p.usedSkillsThisTurn = [...usedSet, 'quhu'];
-        const win = runPindian(state, p.seat, enemySeat, action.cardIds?.[0]);
-        if (win && getTrickEligibleTargets(state.board, enemySeat).length > 0) {
-          addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·荀彧【驱虎】拼点胜出！${SEAT_SHORT[enemySeat]}军受 1 次驱虎打击！`);
-          inflictPieceLoss(state, enemySeat, p.seat, 1, undefined, true, '荀彧·驱虎');
-        } else if (!win && getTrickEligibleTargets(state.board, p.seat).length > 0) {
-          addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·荀彧【驱虎】拼点落败，反受打击！`);
-          inflictPieceLoss(state, p.seat, enemySeat, 1, undefined, true, '荀彧·驱虎反噬');
-        }
+        startPindianB1(
+          state,
+          p.seat,
+          enemySeat,
+          '荀彧·驱虎',
+          { type: 'quhu', initiatorSeat: p.seat, targetSeat: enemySeat },
+          B1_HOOKS,
+          action.cardIds?.[0]
+        );
         return state;
       }
 
@@ -5655,18 +5896,20 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         return state;
       }
 
-      // 太史慈【天义】
+      // 太史慈【天义】（完整交互拼点）
       if (action.skill === 'tianyi' && hasGeneral(state, p, 'taishici')) {
         if (enemySeat === undefined || p.mainHand.length === 0 || state.players[enemySeat].mainHand.length === 0) return prevState;
         p.usedSkillThisTurn = true;
         p.usedSkillsThisTurn = [...usedSet, 'tianyi'];
-        if (runPindian(state, p.seat, enemySeat, action.cardIds?.[0])) {
-          state.turnFlags.extraMovesRemaining += 1;
-          state.turnFlags.caocaoExtraFreeSha = (state.turnFlags.caocaoExtraFreeSha ?? 0) + 1;
-          addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·太史慈【天义】拼点胜出！本回合额外获得 +1 进攻移动与 +1 免费【杀】！`);
-        } else {
-          addLog(state, 'general', `👑 ${SEAT_SHORT[p.seat]}军·太史慈【天义】拼点未胜，本回合无法额外强袭`);
-        }
+        startPindianB1(
+          state,
+          p.seat,
+          enemySeat,
+          '太史慈·天义',
+          { type: 'tianyi', initiatorSeat: p.seat, targetSeat: enemySeat },
+          B1_HOOKS,
+          action.cardIds?.[0]
+        );
         return state;
       }
 
@@ -6062,6 +6305,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         }
         addLog(state, 'system', `${SEAT_SHORT[p.seat]}军弃牌阶段：按武将手牌上限(${handLimit})弃置 ${excess} 张多余主牌`);
         triggerGuzheng(state, p.seat, droppedBot);
+        onDiscardPhaseBatch1(state, p, droppedBot, B1_HOOKS);
       }
 
       if (hasGeneral(state, p, 'liushan')) {
@@ -6115,6 +6359,7 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
         `🃏 ${SEAT_SHORT[p.seat]}军自选弃置 ${droppedLabels.length} 张主牌：${droppedLabels.join('、')}`
       );
       triggerGuzheng(state, p.seat, droppedCards);
+      onDiscardPhaseBatch1(state, p, droppedCards, B1_HOOKS);
 
       // Enter mandatory End-Phase Mahjong discard (skipped only under 兵粮寸断!)
       if (!p.bingLiangActive && !state.turnFlags.discardedMahjong && p.mahjongHand.length > 0) {
@@ -6362,6 +6607,15 @@ export function dispatchAction(prevState: GameState, action: GameAction): GameSt
       return state;
     }
 
+    // ----- 13g. Self-Piece Sacrifice & Interactive Pindian -----
+    case 'PICK_SACRIFICE_PIECE': {
+      return handlePickSacrificePiece(state, action.seat, action.targetNodeId, B1_HOOKS) ? state : prevState;
+    }
+
+    case 'RESPOND_PINDIAN': {
+      return handleRespondPindian(state, action.seat, action.cardId, B1_HOOKS) ? state : prevState;
+    }
+
     // ----- 13f. Mutual Pause / Resume Game (any player may pause or resume) -----
     case 'TOGGLE_PAUSE': {
       const pl = state.players[action.seat];
@@ -6421,6 +6675,8 @@ export function getPendingActorSeat(state: GameState): Seat | null {
   if (p.kind === 'SIMAYI_GUICAI') return p.simayiSeat;
   if (p.kind === 'GUANXING_PICK') return p.seat;
   if (p.kind === 'TUXI_CHOICE') return p.seat;
+  if (p.kind === 'SACRIFICE_PIECE_PICK') return p.seat;
+  if (p.kind === 'PINDIAN_PICK') return p.step === 'initiator' ? p.initiatorSeat : p.targetSeat;
   if (p.kind === 'MAHJONG_GANG_DISCARD') return p.seat;
   if (p.kind === 'DISCARD_HAND') return p.seat;
   if (p.kind === 'MAHJONG_PENG_DISCARD') return p.seat;

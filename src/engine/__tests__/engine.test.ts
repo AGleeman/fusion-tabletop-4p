@@ -22,7 +22,7 @@ import {
   parseImportedFormation,
   serializeFormationForExport,
 } from '../formationStorage';
-import { GENERALS, getEnabledGeneralIds } from '../generals';
+import { ALL_GENERAL_PACKS, GENERALS, PLAYABLE_GENERAL_IDS, getEnabledGeneralIds } from '../generals';
 import { createMainDeck } from '../junzhengDeck';
 import { analyzeCombo, findAllProactiveCombos } from '../doudizhu';
 import { canPlayAsUno, isUnoPlayableCard } from '../uno';
@@ -2386,7 +2386,7 @@ describe('4P Synchronized Opening Dice & Perspective Labels', () => {
     )!;
     s.currentSeat = 1;
     s.players[1].isBot = false;
-    s.players[1].mainHand = [];
+    s.players[1].mainHand = [makeCard('cc_keep_d', '闪', 'diamond', 2)];
     s.turnPhase = 'action';
     s.turnFlags.playedShaCount = 0;
     s.turnFlags.baseMovesUsed = 0;
@@ -2569,7 +2569,7 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
 
   it('filters general pools, benches, and zuoci avatar strictly to enabledPacks: ["标准"] (4P)', () => {
     const stdIds = new Set(getEnabledGeneralIds(['标准']));
-    expect(stdIds.size).toBe(12);
+    expect(stdIds.size).toBe(25);
     for (const id of stdIds) {
       expect(GENERALS[id].pack).toBe('标准');
     }
@@ -2944,5 +2944,279 @@ describe('Latest 11 Fixes: Missile Immunity, Pack Toggle, Formation Storage, Mah
     expect(getReviveEligibleNodeIds(s.board, 0, 'mine')).toEqual([]);
     expect(getRevivablePieceKinds(s, 0)).not.toContain('mine');
     expect(getRevivablePieceKinds(s, 0)).toContain('engineer');
+  });
+});
+
+describe('Batch 1 Generals (标准25 + 风火林山阴雷 + 12神将 + 钟会 = 85将)', () => {
+  it('registers all 85 playable generals with valid genders and toggleable packs (4P)', () => {
+    expect(PLAYABLE_GENERAL_IDS.length).toBe(85);
+    expect(ALL_GENERAL_PACKS).toEqual(['标准', '风', '火', '林', '山', '阴', '雷', '神', '将']);
+    for (const id of PLAYABLE_GENERAL_IDS) {
+      expect(['male', 'female']).toContain(GENERALS[id].gender);
+      expect(GENERALS[id].skillNames.length).toBeGreaterThan(0);
+    }
+    expect(getEnabledGeneralIds(['标准']).length).toBe(25);
+    expect(getEnabledGeneralIds(['阴']).length).toBe(7);
+    expect(getEnabledGeneralIds(['雷']).length).toBe(8);
+    expect(getEnabledGeneralIds(['神']).length).toBe(12);
+    expect(getEnabledGeneralIds(['阴', '神']).length).toBe(19);
+  });
+
+  it('supports 黄盖【苦肉】 self-sacrifice including camp pieces and rejects sacrificing flag (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'huanggai',
+      seatGenerals: { 0: 'huanggai', 1: 'caocao', 2: 'liubei', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7101),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7101,
+    });
+    const campNode = TOPOLOGY.campNodesBySeat[0].find((n) => n.kind === 'camp')!;
+    const flagNode = TOPOLOGY.campNodesBySeat[0].find((n) => s.board[n.id]?.kind === 'flag')!;
+    s.board[campNode.id] = { id: 'hg_camp_pc', owner: 0, kind: 'platoon', revealed: true };
+    const beforeHand = s.players[0].mainHand.length;
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'kurou' });
+    expect(s.pendingPrompt?.kind).toBe('SACRIFICE_PIECE_PICK');
+    // Cannot sacrifice flag!
+    expect(dispatchAction(s, { type: 'PICK_SACRIFICE_PIECE', seat: 0, targetNodeId: flagNode.id })).toBe(s);
+    // Can sacrifice piece inside camp!
+    s = dispatchAction(s, { type: 'PICK_SACRIFICE_PIECE', seat: 0, targetNodeId: campNode.id });
+    expect(s.pendingPrompt).toBeNull();
+    expect(s.board[campNode.id]).toBeNull();
+    expect(s.players[0].fallenPieces).toContain('platoon');
+    expect(s.players[0].mainHand.length).toBe(beforeHand + 2);
+  });
+
+  it('supports interactive PINDIAN_PICK (荀彧【驱虎】) and 陆抗【谦节】 pindian immunity (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'xunyu',
+      seatGenerals: { 0: 'xunyu', 1: 'caocao', 2: 'guanyu', 3: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 7102),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7102,
+    });
+    s.players[0].isBot = false;
+    s.players[1].isBot = false;
+    const cHigh = makeCard('pd_hi', '杀', 'spade', 13);
+    const cLow = makeCard('pd_lo', '闪', 'diamond', 2);
+    s.players[0].mainHand = [cHigh];
+    s.players[1].mainHand = [cLow];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'quhu', targetSeat: 1 });
+    expect(s.pendingPrompt?.kind).toBe('PINDIAN_PICK');
+    s = dispatchAction(s, { type: 'RESPOND_PINDIAN', seat: 0, cardId: cHigh.id });
+    expect(s.pendingPrompt?.kind).toBe('PINDIAN_PICK');
+    s = dispatchAction(s, { type: 'RESPOND_PINDIAN', seat: 1, cardId: cLow.id });
+    expect(s.pendingPrompt).toBeNull();
+    expect(s.players[1].fallenPieces.length).toBeGreaterThanOrEqual(1);
+
+    // 陆抗【谦节】immune to pindian
+    let s2 = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'xunyu',
+      seatGenerals: { 0: 'xunyu', 1: 'lukang', 2: 'guanyu', 3: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 7103),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7103,
+    });
+    s2 = dispatchAction(s2, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'quhu', targetSeat: 1 });
+    expect(s2.pendingPrompt).toBeNull();
+    expect(s2.logs.some((l) => l.text.includes('谦节'))).toBe(true);
+  });
+
+  it('supports 貂蝉【离间】 self-target, 陆逊【连营/谦逊】, 吕布【无双】, 曹操【护驾】, 刘备【激将】 (4P)', () => {
+    // 貂蝉【离间】 self-target duel
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'diaochan',
+      seatGenerals: { 0: 'diaochan', 1: 'caocao', 2: 'guanyu', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7104),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7104,
+    });
+    const dcDrop = makeCard('dc_1', '桃', 'heart', 3);
+    s.players[0].mainHand = [dcDrop];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'lijian', cardIds: [dcDrop.id], targetSeat: 0, secondTargetSeat: 1 });
+    expect(s.pendingPrompt?.kind).toBe('SGS_RESPONSE');
+    if (s.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      expect(s.pendingPrompt.cardName).toBe('决斗');
+      expect(s.pendingPrompt.sourceSeat).toBe(0);
+      expect(s.pendingPrompt.targetSeat).toBe(1);
+    }
+
+    // 陆逊【连营】 hand empties -> draws 1
+    let lx = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'luxun',
+      seatGenerals: { 0: 'luxun', 1: 'caocao', 2: 'guanyu', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7105),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7105,
+    });
+    const wuzhong = makeCard('lx_wz', '无中生有', 'heart', 7, { category: 'trick' });
+    lx.players[0].mainHand = [wuzhong];
+    lx = dispatchAction(lx, { type: 'PLAY_SGS_CARD', seat: 0, cardId: wuzhong.id });
+    expect(lx.players[0].mainHand.length).toBeGreaterThanOrEqual(2);
+
+    // 吕布【无双】 requires 2 【闪】
+    let lb = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'lvbu',
+      seatGenerals: { 0: 'lvbu', 1: 'caocao', 2: 'guanyu', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7106),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7106,
+    });
+    const shan1 = makeCard('lb_s1', '闪', 'diamond', 2);
+    const shan2 = makeCard('lb_s2', '闪', 'diamond', 3);
+    lb.players[1].mainHand = [shan1, shan2];
+    const fromN = TOPOLOGY.nodeList.find(
+      (n) => n.ownerSeat === 0 && n.kind !== 'camp' && n.kind !== 'hq' && TOPOLOGY.roadAdj[n.id].some((nb) => TOPOLOGY.nodes[nb].kind !== 'camp' && TOPOLOGY.nodes[nb].ownerSeat !== 0)
+    )!;
+    const toN = TOPOLOGY.roadAdj[fromN.id].find((nb) => TOPOLOGY.nodes[nb].kind !== 'camp' && TOPOLOGY.nodes[nb].ownerSeat !== 0)!;
+    lb.board[fromN.id] = { id: 'lb_atk', owner: 0, kind: 'commander', revealed: true };
+    lb.board[toN] = { id: 'lb_def', owner: 1, kind: 'engineer', revealed: true };
+    lb.players[0].mainHand = [makeCard('lb_sha', '杀', 'spade', 7)];
+    lb.players[1].equipment = { weapon: null, armor: null, horsePlus: null, horseMinus: null };
+    lb = dispatchAction(lb, { type: 'MOVE_PIECE', seat: 0, fromId: fromN.id, toId: toN });
+    expect(lb.pendingPrompt?.kind).toBe('SGS_RESPONSE');
+    if (lb.pendingPrompt?.kind === 'SGS_RESPONSE') {
+      expect(lb.pendingPrompt.requiredResponses).toBe(2);
+      lb = dispatchAction(lb, { type: 'RESPOND_SGS', seat: 1, cardId: shan1.id, accept: false });
+      expect(lb.pendingPrompt?.kind).toBe('SGS_RESPONSE');
+      if (lb.pendingPrompt?.kind === 'SGS_RESPONSE') expect(lb.pendingPrompt.requiredResponses).toBe(1);
+    }
+
+    // 曹操【护驾】 & 刘备【激将】 2v2 teammate synergy
+    let lord = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'liubei',
+      seatGenerals: { 0: 'liubei', 1: 'caocao', 2: 'zhangfei', 3: 'guanyu' },
+      southFormation: generatePresetFormation(0, 'balanced', 7107),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7107,
+    });
+    lord.players[2].mainHand = [makeCard('jj_sha', '杀', 'spade', 8)];
+    lord = dispatchAction(lord, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'jijiang' });
+    expect(lord.turnFlags.caocaoExtraFreeSha).toBeGreaterThanOrEqual(1);
+    expect(lord.turnFlags.extraMovesRemaining).toBeGreaterThanOrEqual(1);
+    lord.players[3].mainHand = [makeCard('hj_shan', '闪', 'heart', 2)];
+    lord.pendingPrompt = {
+      kind: 'SGS_RESPONSE',
+      targetSeat: 1,
+      sourceSeat: 0,
+      reason: 'shan',
+      cardName: '杀',
+      damage: 1,
+      onResolve: 'chess_combat',
+      combatFromId: fromN.id,
+      combatToId: toN,
+      combatRetreatId: fromN.id,
+    };
+    lord = dispatchAction(lord, { type: 'RESPOND_SGS', seat: 1, accept: false, useHujia: true });
+    expect(lord.pendingPrompt).toBeNull();
+    expect(lord.logs.some((l) => l.text.includes('护驾'))).toBe(true);
+  });
+
+  it('supports 许攸【成略】, 陆绩【怀橘】, 陆抗【决堰】, 神司马懿【连破】 (4P)', () => {
+    // 许攸【成略】 flips yang -> yin
+    let xy = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'xuyou',
+      seatGenerals: { 0: 'xuyou', 1: 'caocao', 2: 'guanyu', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7108),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7108,
+    });
+    xy = dispatchAction(xy, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'chenglue' });
+    expect(xy.players[0].conversionState?.chenglue).toBe('yin');
+
+    // 陆绩【怀橘】 initializes 3 橘 markers
+    const lj = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'luji',
+      seatGenerals: { 0: 'luji', 1: 'caocao', 2: 'guanyu', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7109),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7109,
+    });
+    expect(lj.players[0].markerPiles?.['橘']?.length).toBe(3);
+
+    // 陆抗【决堰】 abolishes weapon slot and blocks re-equipping
+    let lk = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'lukang',
+      seatGenerals: { 0: 'lukang', 1: 'caocao', 2: 'guanyu', 3: 'sunquan' },
+      southFormation: generatePresetFormation(0, 'balanced', 7110),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7110,
+    });
+    lk = dispatchAction(lk, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'jueyan' });
+    expect(lk.players[0].abolishedEquipSlots).toContain('weapon');
+    const weap = makeCard('lk_w', '青龙偃月刀', 'spade', 5, { category: 'weapon', range: 3 });
+    lk.players[0].mainHand.push(weap);
+    expect(dispatchAction(lk, { type: 'PLAY_SGS_CARD', seat: 0, cardId: weap.id })).toBe(lk);
+
+    // 神司马懿【连破】 grants extra turn
+    let ssm = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'shengsimayi',
+      seatGenerals: { 0: 'shengsimayi', 1: 'shengcaocao', 2: 'shengguanyu', 3: 'shengzhaoyun' },
+      southFormation: generatePresetFormation(0, 'balanced', 7111),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 7111,
+    });
+    ssm.players[0].skillState = { ...(ssm.players[0].skillState ?? {}), killedEnemyPieceThisTurn: true };
+    ssm.players[0].mainHand = [];
+    ssm.turnFlags.movedPiece = true;
+    ssm.turnPhase = 'end_mahjong';
+    ssm = dispatchAction(ssm, { type: 'DISCARD_MAHJONG', seat: 0, tileId: ssm.players[0].mahjongHand[0].id });
+    while (ssm.pendingPrompt?.kind === 'MAHJONG_CLAIM') {
+      const seat = ssm.pendingPrompt.options.find((o) => ssm.pendingPrompt?.kind === 'MAHJONG_CLAIM' && !ssm.pendingPrompt.decidedSeats.includes(o.seat))!.seat;
+      ssm = dispatchAction(ssm, { type: 'CLAIM_MAHJONG', seat, decision: 'pass' });
+    }
+    expect(ssm.currentSeat).toBe(0);
+    expect(ssm.logs.some((l) => l.text.includes('连破'))).toBe(true);
+  });
+
+  it('runs 4P bot stress simulation across Batch 1 generals with zero crashes or deadlocks', () => {
+    const sets: Array<[string, string, string, string]> = [
+      ['huanggai', 'zhenji', 'machao', 'diaochan'],
+      ['wangji', 'luji', 'xuyou', 'lukang'],
+      ['shenglvbu', 'shengzhouyu', 'shengzhaoyun', 'shengganning'],
+    ];
+    for (const [g0, g1, g2, g3] of sets) {
+      let s = createInitialState({
+        enableGenerals: true,
+        playerGeneral: g0 as any,
+        seatGenerals: { 0: g0 as any, 1: g1 as any, 2: g2 as any, 3: g3 as any },
+        southFormation: generatePresetFormation(0, 'balanced', 7200),
+        southDingque: 'wan',
+        firstSeat: 0,
+        seed: 7200,
+      });
+      s.players.forEach((p) => { p.isBot = true; });
+      let steps = 0;
+      for (let i = 0; i < 80 && s.phase === 'playing'; i++) {
+        const act = computeBotAction(s);
+        if (!act) break;
+        const next = dispatchAction(s, act);
+        expect(next).not.toBe(s);
+        s = next;
+        steps++;
+      }
+      expect(steps).toBeGreaterThan(10);
+    }
   });
 });

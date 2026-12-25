@@ -175,74 +175,8 @@ export interface MahjongClaimOption {
   canPeng: boolean;
 }
 
-// ===== Generals (标准 + 风火林山 + 钟会 = 45将) =====
-export type GeneralId =
-  | 'none'
-  // 标准 (12)
-  | 'caocao'
-  | 'simayi'
-  | 'guojia'
-  | 'zhangliao'
-  | 'liubei'
-  | 'guanyu'
-  | 'zhangfei'
-  | 'zhugeliang'
-  | 'zhaoyun'
-  | 'lumeng'
-  | 'huangyueying'
-  | 'sunquan'
-  // 风 (8)
-  | 'xiahouyuan'
-  | 'caoren'
-  | 'huangzhong'
-  | 'weiyan'
-  | 'xiaoqiao'
-  | 'zhoutai'
-  | 'zhangjiao'
-  | 'yuji'
-  // 火 (8)
-  | 'dianwei'
-  | 'xunyu'
-  | 'wolong'
-  | 'pangtong'
-  | 'taishici'
-  | 'yuanshao'
-  | 'yanliangwenchou'
-  | 'pangde'
-  // 林 (8)
-  | 'xuhuang'
-  | 'caopi'
-  | 'menghuo'
-  | 'zhurong'
-  | 'sunjian'
-  | 'lusu'
-  | 'dongzhuo'
-  | 'jiaxu'
-  // 山 (8)
-  | 'zhanghe'
-  | 'dengai'
-  | 'jiangwei'
-  | 'liushan'
-  | 'sunce'
-  | 'zhangzhaozhanghong'
-  | 'zuoci'
-  | 'caiwenji'
-  // 一将成名 (1)
-  | 'zhonghui';
-
-export type GeneralPack = '标准' | '风' | '火' | '林' | '山' | '将';
-
-export interface GeneralDef {
-  id: GeneralId;
-  name: string;
-  kingdom: '魏' | '蜀' | '吴' | '群';
-  pack: GeneralPack;
-  handLimit: number;
-  skillNames: string[];
-  limitedSkills?: string[];
-  awakeningSkills?: string[];
-  summary: string;
-}
+import type { EquipSlot, GeneralDef, GeneralId, GeneralPack, GeneralSkillId } from '../../engine/types';
+export type { EquipSlot, GeneralDef, GeneralId, GeneralPack, GeneralSkillId };
 
 // ===== Player State =====
 export interface PlayerEquipment {
@@ -277,6 +211,13 @@ export interface PlayerState {
   beigeUsedThisTurn?: boolean;
   offTurnSwapUsed?: boolean;
   autoSwapGenerals?: boolean;
+  turnCombatBonus?: number;
+  conversionState?: Record<string, 'yang' | 'yin'>;
+  missionState?: Record<string, 'active' | 'succeeded' | 'failed'>;
+  abolishedEquipSlots?: EquipSlot[];
+  abolishedJudgeZone?: boolean;
+  extraTurnsQueued?: number;
+  skillState?: Record<string, unknown>;
   handLimit: number;
   fallenPieces: PieceKind[];
   chained: boolean;
@@ -349,6 +290,8 @@ export interface SgsResponsePrompt {
   trickSummary?: string;
   remainingTargets?: Seat[];
   postPicks?: OutsidePickItem[];
+  requiredResponses?: number;
+  unblockable?: boolean;
 }
 
 export interface SgsTrickReversePrompt {
@@ -586,6 +529,33 @@ export interface TuxiChoicePrompt {
   maxTargets: number;
 }
 
+export interface SacrificePiecePrompt {
+  kind: 'SACRIFICE_PIECE_PICK';
+  seat: Seat;
+  remainingCount: number;
+  reason: string;
+  callback:
+    | { type: 'kurou' }
+    | { type: 'yili'; targetSeat?: Seat }
+    | { type: 'longnu' }
+    | { type: 'yeyan_big'; targetSeat: Seat }
+    | { type: 'wumou' };
+}
+
+export interface PindianPickPrompt {
+  kind: 'PINDIAN_PICK';
+  initiatorSeat: Seat;
+  targetSeat: Seat;
+  skillName: string;
+  step: 'initiator' | 'target';
+  initiatorCard?: SgsCard;
+  callback:
+    | { type: 'quhu'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'tianyi'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'lieren'; initiatorSeat: Seat; targetSeat: Seat }
+    | { type: 'zhiti'; initiatorSeat: Seat; targetSeat: Seat };
+}
+
 export type PendingPrompt =
   | SgsResponsePrompt
   | SgsTrickReversePrompt
@@ -604,6 +574,8 @@ export type PendingPrompt =
   | GuanxingPickPrompt
   | SimayiGuicaiPrompt
   | TuxiChoicePrompt
+  | SacrificePiecePrompt
+  | PindianPickPrompt
   | DdzChainPrompt
   | MahjongMoqieDiscardPrompt
   | MahjongGangDiscardPrompt
@@ -807,32 +779,14 @@ export type GameAction =
   | { type: 'RESPOND_GUANSHI'; seat: Seat; cardIds?: string[]; equipSlots?: Array<'armor' | 'horsePlus' | 'horseMinus'> }
   | { type: 'RESPOND_CIXIONG'; seat: Seat; choice: 'discard' | 'draw'; cardId?: string }
   | { type: 'PICK_QILIN_HORSE'; seat: Seat; slot: 'horsePlus' | 'horseMinus' }
-  | { type: 'RESPOND_SGS'; seat: Seat; cardId?: string; extraCardId?: string; useDdzStack?: boolean; accept: boolean }
+  | { type: 'RESPOND_SGS'; seat: Seat; cardId?: string; extraCardId?: string; useDdzStack?: boolean; useHujia?: boolean; accept: boolean }
   | { type: 'RESPOND_TRICK_REVERSE'; seat: Seat; reverseCardId?: string; wuxieCardId?: string }
+  | { type: 'PICK_SACRIFICE_PIECE'; seat: Seat; targetNodeId: string }
+  | { type: 'RESPOND_PINDIAN'; seat: Seat; cardId: string }
   | {
       type: 'USE_GENERAL_SKILL';
       seat: Seat;
-      skill:
-        | 'rende'
-        | 'zhiheng'
-        | 'tuxi'
-        | 'shensu'
-        | 'jushou'
-        | 'guhuo'
-        | 'qiangxi'
-        | 'quhu'
-        | 'huoji'
-        | 'lianhuan'
-        | 'tianyi'
-        | 'luanji'
-        | 'shuangxiong'
-        | 'duanliang'
-        | 'dimeng'
-        | 'luanwu'
-        | 'qiaobian'
-        | 'jixi'
-        | 'tiaoxin'
-        | 'paiyi';
+      skill: GeneralSkillId;
       cardIds?: string[];
       targetSeat?: Seat;
       secondTargetSeat?: Seat;

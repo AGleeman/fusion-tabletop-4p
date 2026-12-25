@@ -658,6 +658,7 @@ export const SetupScreen: React.FC<Props> = ({
                       <div className="gen-card-text">
                         <div className="gen-top">
                           <span className={`kingdom k-${g.kingdom}`}>{g.kingdom}</span>
+                          <span className={`gender-tag g-${g.gender}`}>{g.gender === 'female' ? '♀' : '♂'}</span>
                           <strong className="gen-name">{g.name}</strong>
                           {g.pack !== '标准' && (
                             <span className="pack-badge" style={{ background: GENERAL_PACK_COLOR[g.pack] }}>{g.pack}</span>

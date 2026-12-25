@@ -128,7 +128,7 @@ export const PlayerPanels: React.FC<Props> = ({
                 ? (e) => {
                     e.stopPropagation();
                     onInspect({
-                      title: `${displayGenName} · [${gen.kingdom}${secGen && secGen.kingdom !== gen.kingdom ? `/${secGen.kingdom}` : ''}]`,
+                      title: `${displayGenName} (${gen.gender === 'female' ? '♀' : '♂'}) · [${gen.kingdom}${secGen && secGen.kingdom !== gen.kingdom ? `/${secGen.kingdom}` : ''}]`,
                       subtitle: `手牌上限 ${effLimit}（基础${p.handLimit}${p.unoStack > 0 ? `+UNO叠层${p.unoStack}` : ''}） · ${displaySkills}`,
                       description: displaySummary,
                     });

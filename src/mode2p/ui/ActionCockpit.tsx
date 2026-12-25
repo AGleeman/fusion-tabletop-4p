@@ -40,6 +40,7 @@ import {
   isPlayableUnoReverse,
 } from '../engine/gameEngine';
 import { MarkerBar } from '../../ui/MarkerBar';
+import { ACTIVE_SKILL_UI_DEFS } from '../../engine/generalSkillsMeta';
 import {
   getMobileNonFlagNodes,
   getNonFlagNodes,
@@ -81,18 +82,20 @@ function HeroEquipSlot({
   icon,
   label,
   card,
+  abolished,
   onInspect,
 }: {
   icon: string;
   label: string;
   card: SgsCard | null;
+  abolished?: boolean;
   onInspect?: (info: InspectInfo) => void;
 }) {
   return (
     <div
-      className={`equip-slot ${card ? 'filled tappable' : 'empty'} hover-tip-wrap`}
+      className={`equip-slot ${abolished ? 'abolished' : card ? 'filled tappable' : 'empty'} hover-tip-wrap`}
       onClick={
-        card && onInspect
+        !abolished && card && onInspect
           ? () =>
               onInspect({
                 title: `${suitSymbol(card.suit)}${rankLabel(card.rank)} ${card.name}`,
@@ -104,7 +107,7 @@ function HeroEquipSlot({
     >
       <span className="es-label">{icon} {label}</span>
       <span className="es-value">
-        {card ? `${suitSymbol(card.suit)}${rankLabel(card.rank)} ${card.name}` : '空位'}
+        {abolished ? '🚫 已废除' : card ? `${suitSymbol(card.suit)}${rankLabel(card.rank)} ${card.name}` : '空位'}
       </span>
       {card && (
         <div className="hover-tip-card tip-above">
@@ -341,6 +344,10 @@ export const ActionCockpit: React.FC<Props> = ({
   const isMyQilin = prompt?.kind === 'QILIN_HORSE_PICK' && prompt.attackerSeat === mySeat;
   const isMyRevivePick = prompt?.kind === 'REVIVE_PIECE_PICK' && prompt.pickerSeat === mySeat;
   const isMyReviveNode = prompt?.kind === 'REVIVE_NODE_PICK' && prompt.pickerSeat === mySeat;
+  const isMySacrificePiece = prompt?.kind === 'SACRIFICE_PIECE_PICK' && prompt.seat === mySeat;
+  const isMyPindianPick =
+    prompt?.kind === 'PINDIAN_PICK' &&
+    (prompt.step === 'initiator' ? prompt.initiatorSeat : prompt.targetSeat) === mySeat;
   const isMyGuicai = prompt?.kind === 'SIMAYI_GUICAI' && prompt.simayiSeat === mySeat;
   const isMyGuanxing = prompt?.kind === 'GUANXING_PICK' && prompt.seat === mySeat;
   const isMyTuxi = prompt?.kind === 'TUXI_CHOICE' && prompt.seat === mySeat;
@@ -1549,6 +1556,42 @@ export const ActionCockpit: React.FC<Props> = ({
         </div>
       )}
 
+      {isMySacrificePiece && (
+        <div className="prompt-banner danger">
+          <strong>
+            🩸 {prompt.reason}：请在上方棋盘点击 {prompt.remainingCount} 枚己方非军旗棋子进行自损牺牲（行营内棋子亦可选择）！
+          </strong>
+        </div>
+      )}
+
+      {isMyPindianPick && (
+        <div className="modal-backdrop">
+          <div className="modal-card pindian-modal">
+            <div className="modal-head">
+              <h2>⚔ 【{prompt.skillName}】拼点对决</h2>
+            </div>
+            <p className="dice-note">
+              {prompt.step === 'initiator'
+                ? `请从手牌中选择 1 张牌发起与 ${SEAT_SHORT[prompt.targetSeat]}军 的拼点（点数大者胜出）：`
+                : `${SEAT_SHORT[prompt.initiatorSeat]}军已亮出拼点牌，请从手牌中选择 1 张牌回应拼点！`}
+            </p>
+            <div className="pindian-card-grid">
+              {me.mainHand.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="btn btn-sm btn-primary pindian-card-btn"
+                  onClick={() => onDispatch({ type: 'RESPOND_PINDIAN', seat: mySeat, cardId: c.id })}
+                >
+                  {suitSymbol(c.suit)}{rankLabel(c.rank)} {c.name}
+                  <small>点数:{c.rank || 0}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isMyFlagDying && (() => {
         const opts = getFlagRescueOptions(state, mySeat, prompt.dyingSeat);
         const isSelf = prompt.dyingSeat === mySeat;
@@ -1621,23 +1664,28 @@ export const ActionCockpit: React.FC<Props> = ({
                   ? `${SEAT_SHORT[prompt.sourceSeat]}军对你发动【借刀杀人】！请出【杀】令指定棋子原地对碰，否则武器归对方！`
                   : prompt.onResolve === 'jiedao_clash_shan'
                     ? `${SEAT_SHORT[prompt.sourceSeat]}军受借刀驱使对你出【杀】！可出【闪】躲开此次对碰，否则亮牌拼大小！`
-                    : `${SEAT_SHORT[prompt.sourceSeat]}军打出【${prompt.cardName}】，需打出【${prompt.reason === 'shan' ? '闪' : '杀'}】，否则由对方点选消灭你 1 枚营外棋子！`}
+                    : `${SEAT_SHORT[prompt.sourceSeat]}军打出【${prompt.cardName}】，需打出【${prompt.reason === 'shan' ? '闪' : '杀'}】${(prompt.requiredResponses ?? 1) > 1 ? `（无双：共需 ${prompt.requiredResponses} 张！）` : ''}，否则由对方点选消灭你 1 枚营外棋子！`}
           </div>
           <div className="prompt-actions">
             {me.mainHand
               .filter((c) => {
-                const isZy = state.enableGenerals && me.generalId === 'zhaoyun';
-                if (prompt.reason === 'shan') return c.name === '闪' || (isZy && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀'));
-                return isCardUsableAsSha(state, mySeat, c) || (isZy && c.name === '闪');
+                const isZy = state.enableGenerals && hasGeneral(state, me, 'zhaoyun');
+                const isZj = state.enableGenerals && hasGeneral(state, me, 'zhenji');
+                const isSzy = state.enableGenerals && hasGeneral(state, me, 'shengzhaoyun');
+                const isBlk = c.suit === 'spade' || c.suit === 'club' || (c.suit === 'uno' && (c.unoColor === 'blue' || c.unoColor === 'green'));
+                if (prompt.reason === 'shan') {
+                  return c.name === '闪' || (isZy && (c.name === '杀' || c.name === '火杀' || c.name === '雷杀')) || (isZj && isBlk) || (isSzy && c.suit === 'club');
+                }
+                return isCardUsableAsSha(state, mySeat, c) || (isZy && c.name === '闪') || (isSzy && c.suit === 'diamond');
               })
-              .slice(0, 4)
+              .slice(0, 6)
               .map((c) => (
                 <button
                   key={c.id}
                   className="btn btn-sm btn-primary"
                   onClick={() => onDispatch({ type: 'RESPOND_SGS', seat: mySeat, cardId: c.id, accept: false })}
                 >
-                  出 {c.name}{c.name !== '杀' && prompt.reason === 'sha' ? '(当杀)' : ''}
+                  出 {c.name}{c.name !== '杀' && prompt.reason === 'sha' ? '(当杀)' : ''}{c.name !== '闪' && prompt.reason === 'shan' ? '(当闪)' : ''}
                 </button>
               ))}
             {prompt.reason === 'sha' && hasZhangbaSha(state, mySeat) && (
@@ -1869,6 +1917,7 @@ export const ActionCockpit: React.FC<Props> = ({
           <div className="hero-meta">
             <div className="hero-title-row">
               <strong>{displayGenName}</strong>
+              <span className={`gender-tag g-${genDef.gender}`}>{genDef.gender === 'female' ? '♀' : '♂'}</span>
               <span className={`kingdom k-${genDef.kingdom}`}>{genDef.kingdom}</span>
             </div>
             <div className="hero-sub">
@@ -1953,45 +2002,21 @@ export const ActionCockpit: React.FC<Props> = ({
                 {sn}
               </span>
             ))}
-          {/* 扩展包主动技能快捷按钮栏（主将/副将均可触发） */}
+          {/* 扩展包主动技能快捷按钮栏（主将/副将均可触发，统一源自 generalSkillsMeta） */}
           {(() => {
             if (!state.enableGenerals) return null;
             const usedArr = me.usedSkillsThisTurn ?? [];
-            const extraDefs: Array<{
-              gid: 'xiahouyuan' | 'caoren' | 'yuji' | 'dianwei' | 'xunyu' | 'wolong' | 'pangtong' | 'taishici' | 'yuanshao' | 'yanliangwenchou' | 'xuhuang' | 'lusu' | 'jiaxu' | 'zhanghe' | 'dengai' | 'jiangwei' | 'zhonghui';
-              skill: 'shensu' | 'jushou' | 'guhuo' | 'qiangxi' | 'quhu' | 'huoji' | 'lianhuan' | 'tianyi' | 'luanji' | 'shuangxiong' | 'duanliang' | 'dimeng' | 'luanwu' | 'qiaobian' | 'jixi' | 'tiaoxin' | 'paiyi';
-              label: string;
-              tip: string;
-              disabled?: boolean;
-            }> = [
-              { gid: 'xiahouyuan', skill: 'shensu', label: '神速', tip: '消耗本回合移动力发动1次无视防具的突击' },
-              { gid: 'caoren', skill: 'jushou', label: '据守', tip: '摸3张牌，本回合手牌上限+3' },
-              { gid: 'yuji', skill: 'guhuo', label: '蛊惑', tip: '弃1张手牌判定：红则打击敌棋，黑则摸2' },
-              { gid: 'dianwei', skill: 'qiangxi', label: '强袭', tip: '弃1张武器或手牌消灭1枚敌方前线棋子' },
-              { gid: 'xunyu', skill: 'quhu', label: '驱虎', tip: '与敌方拼点：赢则打击对方，输则反噬' },
-              { gid: 'wolong', skill: 'huoji', label: '火计', tip: '弃1张红色牌当【火攻】轰击敌方前线棋子' },
-              { gid: 'pangtong', skill: 'lianhuan', label: '连环', tip: '弃1张♣牌铁索连环敌方或重铸摸1' },
-              { gid: 'taishici', skill: 'tianyi', label: '天义', tip: '与敌拼点：胜出获+1进攻移动与+1免费杀' },
-              { gid: 'yuanshao', skill: 'luanji', label: '乱击', tip: '弃2张同花色牌当【万箭齐发】' },
-              { gid: 'yanliangwenchou', skill: 'shuangxiong', label: '双雄', tip: '弃1张与双雄判定异色牌当【决斗】', disabled: !me.shuangxiongColor },
-              { gid: 'xuhuang', skill: 'duanliang', label: '断粮', tip: '弃1张黑色基本/装备牌贴【兵粮寸断】' },
-              { gid: 'lusu', skill: 'dimeng', label: '缔盟', tip: '与敌方互换全部主手牌' },
-              { gid: 'jiaxu', skill: 'luanwu', label: '乱武(限定)', tip: '每局限1次：全敌方须弃【杀】否则失1棋子', disabled: hasUsedLimited(me, 'luanwu') },
-              { gid: 'zhanghe', skill: 'qiaobian', label: '巧变', tip: '弃1张牌转移延时锦囊或巧取敌牌' },
-              { gid: 'dengai', skill: 'jixi', label: '急袭', tip: '觉醒【凿险】后移1「田」当【顺手牵羊】', disabled: !hasAwakened(me, 'zaoxian') || (me.markerPiles?.['田']?.length ?? 0) === 0 },
-              { gid: 'jiangwei', skill: 'tiaoxin', label: '挑衅', tip: '迫使敌方弃1【杀】否则弃其1张手牌' },
-              { gid: 'zhonghui', skill: 'paiyi', label: '排异', tip: '觉醒【自立】后移1「权」令目标摸2牌', disabled: !hasAwakened(me, 'zili') || (me.markerPiles?.['权']?.length ?? 0) === 0 },
-            ];
-            return extraDefs
-              .filter((d) => hasGeneral(state, me, d.gid) || hasPendingGeneral(state, me, d.gid))
+            return ACTIVE_SKILL_UI_DEFS
+              .filter((d) => !d.is4pOnly && (hasGeneral(state, me, d.gid) || hasPendingGeneral(state, me, d.gid)))
               .map((d) => {
                 const isPend = !hasGeneral(state, me, d.gid) && hasPendingGeneral(state, me, d.gid);
+                const condDisabled = d.checkDisabled ? d.checkDisabled(me) : false;
                 return (
                   <button
                     key={d.skill}
                     type="button"
-                    className={`skill-btn ${d.skill === 'luanwu' ? 'limited-skill' : ''} ${isPend ? 'pending-skill' : ''}`}
-                    disabled={!isMyMainTurn || me.leBuSiShuActive || usedArr.includes(d.skill) || Boolean(d.disabled)}
+                    className={`skill-btn ${d.isLimited ? 'limited-skill' : ''} ${d.isConversion ? 'conversion-skill' : ''} ${isPend ? 'pending-skill' : ''}`}
+                    disabled={!isMyMainTurn || me.leBuSiShuActive || usedArr.includes(d.skill) || condDisabled}
                     title={`${isPend ? '【预备武将技能·点击立即切将发动】' : ''}${d.tip}`}
                     onClick={() => {
                       onDispatch({
@@ -1999,11 +2024,12 @@ export const ActionCockpit: React.FC<Props> = ({
                         seat: mySeat,
                         skill: d.skill,
                         cardIds: selectedCardIds.length > 0 ? selectedCardIds : undefined,
+                        targetSeat: d.allowsSelfTarget && selectedCardIds.length === 0 ? mySeat : undefined,
                       });
                       clearSelection();
                     }}
                   >
-                    {isPend ? '⚡' : ''}
+                    {isPend ? '⚡' : d.isConversion ? '☯' : ''}
                     {d.label}
                   </button>
                 );
@@ -2016,15 +2042,15 @@ export const ActionCockpit: React.FC<Props> = ({
         <div className="equip-zone">
           <div className="zone-header">⚔ 装备区（悬浮/点击查看）</div>
           <div className="equip-grid">
-            <HeroEquipSlot icon="⚔" label="武器" card={me.equipment.weapon} onInspect={onInspect} />
-            <HeroEquipSlot icon="🛡" label="防具" card={me.equipment.armor} onInspect={onInspect} />
-            <HeroEquipSlot icon="🐎" label="+1马" card={me.equipment.horsePlus} onInspect={onInspect} />
-            <HeroEquipSlot icon="🏇" label="-1马" card={me.equipment.horseMinus} onInspect={onInspect} />
+            <HeroEquipSlot icon="⚔" label="武器" card={me.equipment.weapon} abolished={me.abolishedEquipSlots?.includes('weapon')} onInspect={onInspect} />
+            <HeroEquipSlot icon="🛡" label="防具" card={me.equipment.armor} abolished={me.abolishedEquipSlots?.includes('armor')} onInspect={onInspect} />
+            <HeroEquipSlot icon="🐎" label="+1马" card={me.equipment.horsePlus} abolished={me.abolishedEquipSlots?.includes('horsePlus')} onInspect={onInspect} />
+            <HeroEquipSlot icon="🏇" label="-1马" card={me.equipment.horseMinus} abolished={me.abolishedEquipSlots?.includes('horseMinus')} onInspect={onInspect} />
           </div>
         </div>
 
         <div className="judge-zone">
-          <div className="zone-header">⏳ 判定区</div>
+          <div className="zone-header">⏳ 判定区{me.abolishedJudgeZone ? '（🚫已废除）' : ''}</div>
           <div className="judge-list">
             {me.delayTricks.length === 0 ? (
               <span className="judge-empty">清静无事</span>
