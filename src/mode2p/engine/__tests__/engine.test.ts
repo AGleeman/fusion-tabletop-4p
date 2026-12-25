@@ -1842,4 +1842,40 @@ describe('Batch 1 Generals (2P Parity — 85将)', () => {
     expect(s.players[0].isManaged).toBe(true);
     expect(computeBotAction(s)).not.toBeNull();
   });
+
+  it('emits multi-card fan VFX for 神吕蒙【涉猎】 and 【攻心】 (2P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'shenglumeng',
+      seatGenerals: { 0: 'shenglumeng', 1: 'caocao' },
+      southFormation: generatePresetFormation(0, 'balanced', 8501),
+      firstSeat: 0,
+      seed: 8501,
+    });
+    const hCard = makeCard('gx2_h1', '桃', 'heart', 3);
+    const sCard = makeCard('gx2_s1', '杀', 'spade', 7);
+    s.players[1].mainHand = [hCard, sCard];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'gongxin', targetSeat: 1 });
+    expect(s.lastEffect?.kind).toBe('card_clash');
+    expect(s.lastEffect?.subTitle).toBe('神吕蒙·攻心');
+    expect(s.lastEffect?.cards?.length).toBeGreaterThanOrEqual(1);
+
+    // Run until 神吕蒙's next draw phase triggers 【涉猎】
+    s.players[0].isBot = true;
+    s.players[1].isBot = true;
+    let sawShelie = false;
+    for (let i = 0; i < 40 && s.phase === 'playing'; i++) {
+      const act = computeBotAction(s);
+      if (!act) break;
+      s = dispatchAction(s, act);
+      if (s.lastEffect?.subTitle === '神吕蒙·涉猎') {
+        sawShelie = true;
+        expect(s.lastEffect.kind).toBe('card_clash');
+        expect(s.lastEffect.cards?.length).toBe(5);
+        expect(s.lastEffect.cards?.some((c) => c.winner === true)).toBe(true);
+        break;
+      }
+    }
+    expect(sawShelie).toBe(true);
+  });
 });

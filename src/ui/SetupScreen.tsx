@@ -66,6 +66,7 @@ interface Props {
             benchMode: 'all12' | 'split6';
             enemyAutoSwap: boolean;
             playerAutoSwap?: boolean;
+            playerManualControl?: boolean;
             formation: Record<string, PieceKind>;
             initialPrimary: GeneralId;
             initialSecondary: GeneralId;
@@ -84,6 +85,7 @@ interface Props {
             formationMode?: boolean;
             dualGenerals?: boolean;
             benchMode?: 'all12' | 'split6';
+            playerManualControl?: boolean;
           };
         }
       | { mode: 'join'; roomCode: string; nickname: string }
@@ -176,6 +178,7 @@ export const SetupScreen: React.FC<Props> = ({
   const [fmBenchMode, setFmBenchMode] = useState<'all12' | 'split6'>('all12');
   const [fmEnemyAutoSwap, setFmEnemyAutoSwap] = useState(true);
   const [fmPlayerAutoSwap, setFmPlayerAutoSwap] = useState(false);
+  const [fmPlayerManual, setFmPlayerManual] = useState(false);
   const [packFilter, setPackFilter] = useState<GeneralPackFilter>('全部');
   const [searchQuery, setSearchQuery] = useState('');
   const [enabledPacks, setEnabledPacks] = useState<GeneralPack[]>([...ALL_GENERAL_PACKS]);
@@ -845,7 +848,7 @@ export const SetupScreen: React.FC<Props> = ({
                   <span className="valid-pill ok">满级 AI 全自动托管</span>
                 </div>
                 <p className="panel-desc" style={{ margin: '2px 0 8px', fontSize: 12, color: 'var(--muted)' }}>
-                  开局后双方全部棋战/出牌/麻将/结束回合均由 <strong>最智能 AI</strong> 自动执行，AI 出牌节奏放慢便于观战与测试武将技能。你只需随时点击更换武将，<strong>下一回合开始前生效</strong>！
+                  开局后双方全部棋战/出牌/麻将/结束回合均由 <strong>最智能 AI</strong> 自动执行，AI 出牌节奏放慢便于观战与测试武将技能。你只需随时点击更换武将，<strong>下一回合开始前生效</strong>；局内随时可点顶部<strong>「✋ 手动接管」</strong>亲自控制自己回合，切后台/离席自动恢复 AI 托管。
                 </p>
                 <div className="preset-row" style={{ marginBottom: 8 }}>
                   <button
@@ -887,13 +890,21 @@ export const SetupScreen: React.FC<Props> = ({
                   />
                   <span>允许敌方 AI 根据局势自动轮换武将（单人模式也可随时手动指定敌方武将测试）</span>
                 </label>
-                <label className="switch-label" style={{ marginBottom: 10 }}>
+                <label className="switch-label" style={{ marginBottom: 6 }}>
                   <input
                     type="checkbox"
                     checked={fmPlayerAutoSwap}
                     onChange={(e) => setFmPlayerAutoSwap(e.target.checked)}
                   />
                   <span>🤖 我方也开启 AI 自动选将（全托管观战，局内可随时开关或手动换将）</span>
+                </label>
+                <label className="switch-label" style={{ marginBottom: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={fmPlayerManual}
+                    onChange={(e) => setFmPlayerManual(e.target.checked)}
+                  />
+                  <span>✋ 开局直接由我手动控制自己回合（不勾选则默认 AI 全托管，局内随时可切换）</span>
                 </label>
 
                 <div className="panel-title-row" style={{ marginTop: 4 }}>
@@ -996,6 +1007,7 @@ export const SetupScreen: React.FC<Props> = ({
                         benchMode: fmBenchMode,
                         enemyAutoSwap: fmEnemyAutoSwap,
                         playerAutoSwap: fmPlayerAutoSwap,
+                        playerManualControl: fmPlayerManual,
                         formation: formation2P,
                         initialPrimary: playerGeneral,
                         initialSecondary: secondaryGeneral === playerGeneral
@@ -1023,6 +1035,7 @@ export const SetupScreen: React.FC<Props> = ({
                         formationMode: true,
                         dualGenerals: fmDualGenerals,
                         benchMode: fmBenchMode,
+                        playerManualControl: fmPlayerManual,
                       },
                     })
                   }

@@ -215,6 +215,21 @@ export function canUseExpansionSkill<S extends B1State<any>>(
   return canApplyExpEffect(state, p, spec.effect, spec, hooks, targetSeat);
 }
 
+function cardToMiniExp(seatLabel: string, card: SgsCard, winner?: boolean) {
+  const suitMap: Record<string, string> = {
+    spade: '♠',
+    heart: '♥',
+    club: '♣',
+    diamond: '♦',
+    joker: '🃏',
+    uno: '🌈',
+  };
+  const r = card.rank || 0;
+  const rankStr = r === 1 ? 'A' : r === 11 ? 'J' : r === 12 ? 'Q' : r === 13 ? 'K' : r === 14 ? 'A' : r === 15 ? '2' : r > 0 ? String(r) : '★';
+  const isRed = card.suit === 'heart' || card.suit === 'diamond' || (card.suit === 'uno' && (card.unoColor === 'red' || card.unoColor === 'yellow'));
+  return { seatLabel, suit: suitMap[card.suit] ?? '★', rank: rankStr, name: card.name, isRed, winner };
+}
+
 function applyExpEffect<S extends B1State<any>>(
   state: S,
   p: B1Player,
@@ -248,6 +263,13 @@ function applyExpEffect<S extends B1State<any>>(
       }
       break;
     case 'aoe_enemies':
+      hooks.emitEffect(
+        state,
+        eff.element === 'fire' ? 'fire_sha' : eff.element === 'thunder' ? 'thunder_sha' : 'trick',
+        seat,
+        seat,
+        `✨ ${spec.label}`
+      );
       hooks.addLog(state, 'general', `👑✨ ${hooks.seatShort(seat)}军【${spec.label}】群攻所有敌方！`);
       for (const ep of enemies) {
         if (hooks.getTrickEligibleTargets(state.board, ep.seat).length > 0) {
@@ -258,13 +280,20 @@ function applyExpEffect<S extends B1State<any>>(
     case 'steal_hand':
       if (enemy && enemy.mainHand.length > 0) {
         const n = Math.min(eff.count ?? 1, enemy.mainHand.length);
+        const stolenList: SgsCard[] = [];
         for (let i = 0; i < n; i++) {
           const idx = Math.floor(hooks.randNext(state) * enemy.mainHand.length);
           const stolen = enemy.mainHand.splice(idx, 1)[0];
           p.mainHand.push(stolen);
+          stolenList.push(stolen);
         }
         hooks.syncUnoCalledFlag(enemy);
         hooks.syncUnoCalledFlag(p);
+        hooks.emitEffect(state, 'card_clash', seat, enemy.seat, spec.label, {
+          subTitle: spec.label,
+          outcomeText: `从 ${hooks.seatShort(enemy.seat)}军 夺得 ${n} 张手牌`,
+          cards: stolenList.slice(0, 3).map((c) => cardToMiniExp('夺得', c, true)),
+        });
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军【${spec.label}】从 ${hooks.seatShort(enemy.seat)}军夺得 ${n} 张手牌！`);
       }
       break;
@@ -274,6 +303,11 @@ function applyExpEffect<S extends B1State<any>>(
         const drop = enemy.mainHand.splice(0, n);
         state.mainDiscard.push(...drop);
         hooks.syncUnoCalledFlag(enemy);
+        hooks.emitEffect(state, 'card_clash', seat, enemy.seat, spec.label, {
+          subTitle: spec.label,
+          outcomeText: `令 ${hooks.seatShort(enemy.seat)}军 弃置 ${n} 张手牌`,
+          cards: drop.slice(0, 3).map((c: SgsCard) => cardToMiniExp('弃置', c, false)),
+        });
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军【${spec.label}】令 ${hooks.seatShort(enemy.seat)}军弃置 ${n} 张手牌！`);
       }
       break;
@@ -383,6 +417,10 @@ function applyExpEffect<S extends B1State<any>>(
         enemy.mainHand = tmp;
         hooks.syncUnoCalledFlag(p);
         hooks.syncUnoCalledFlag(enemy);
+        hooks.emitEffect(state, 'card_clash', seat, enemy.seat, spec.label, {
+          subTitle: spec.label,
+          outcomeText: `与 ${hooks.seatShort(enemy.seat)}军 互换全部主手牌！`,
+        });
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军【${spec.label}】与 ${hooks.seatShort(enemy.seat)}军互换全部主手牌！`);
       }
       break;
@@ -391,6 +429,10 @@ function applyExpEffect<S extends B1State<any>>(
       state.mainDiscard.push(...p.mainHand);
       p.mainHand = [];
       hooks.drawMainCards(state, seat, cnt + (eff.count ?? 0));
+      hooks.emitEffect(state, 'card_clash', seat, seat, spec.label, {
+        subTitle: spec.label,
+        outcomeText: `重铸 ${cnt} 张并摸 ${cnt + (eff.count ?? 0)} 张`,
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军【${spec.label}】重铸 ${cnt} 张并摸 ${cnt + (eff.count ?? 0)} 张！`);
       break;
     }
@@ -405,7 +447,13 @@ function applyExpEffect<S extends B1State<any>>(
       break;
     }
     case 'flip_enemy':
-      if (enemy) flipPlayerOverB1(state, enemy.seat, spec.label, hooks);
+      if (enemy) {
+        flipPlayerOverB1(state, enemy.seat, spec.label, hooks);
+        hooks.emitEffect(state, 'card_clash', seat, enemy.seat, spec.label, {
+          subTitle: spec.label,
+          outcomeText: `${hooks.seatShort(enemy.seat)}军 翻面跳过下回合！`,
+        });
+      }
       break;
     case 'chain_enemy':
       if (enemy) {
@@ -436,6 +484,10 @@ function applyExpEffect<S extends B1State<any>>(
     case 'extra_turn':
       if (!getSkillFlag<boolean>(p, 'isExtraTurn', false)) {
         p.extraTurnsQueued = (p.extraTurnsQueued ?? 0) + 1;
+        hooks.emitEffect(state, 'card_clash', seat, seat, spec.label, {
+          subTitle: spec.label,
+          outcomeText: '⚡ 获得 1 个额外回合！',
+        });
         hooks.addLog(state, 'general', `⚡ ${hooks.seatShort(seat)}军【${spec.label}】获得 1 个额外回合！`);
       }
       break;

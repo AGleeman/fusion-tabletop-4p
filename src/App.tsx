@@ -1937,7 +1937,7 @@ export const App: React.FC = () => {
               </button>
               {gameState.turn > 0 && gameState.phase === 'playing' && (
                 <button
-                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : 'btn-gold'}`}
+                  className={`btn btn-sm btn-takeover-primary ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : 'btn-gold'}`}
                   onClick={handleToggleSelfBot}
                   title="开启后由 AI 接管你的角色（联机时队友与对手可见「正在托管中」），随时可取消恢复手操"
                 >
@@ -1976,7 +1976,9 @@ export const App: React.FC = () => {
                   ⚙️ 更多
                 </button>
                 {showTopMore && (
-                  <div className="top-more-menu" onMouseLeave={() => setShowTopMore(false)}>
+                  <>
+                    <div className="top-more-backdrop" onClick={() => setShowTopMore(false)} />
+                    <div className="top-more-menu" onMouseLeave={() => setShowTopMore(false)}>
                     <button
                       type="button"
                       className={`btn btn-sm top-more-item ${officeMode ? 'btn-primary' : ''}`}
@@ -2037,7 +2039,8 @@ export const App: React.FC = () => {
                     >
                       📖 规则速查
                     </button>
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
               <span

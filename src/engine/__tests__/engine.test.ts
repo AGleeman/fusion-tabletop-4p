@@ -3464,5 +3464,59 @@ describe('Batches 3-5 Generals (100% offline catalog -> 591 generals / 20 packs)
     const botAct = computeBotAction(s);
     expect(botAct).not.toBeNull();
   });
+
+  it('emits multi-card fan VFX for 神吕蒙【涉猎】 and 【攻心】 (4P)', () => {
+    let s = createInitialState({
+      enableGenerals: true,
+      playerGeneral: 'shenglumeng',
+      seatGenerals: { 0: 'shenglumeng', 1: 'caocao', 2: 'guanyu', 3: 'simayi' },
+      southFormation: generatePresetFormation(0, 'balanced', 9801),
+      southDingque: 'wan',
+      firstSeat: 0,
+      seed: 9801,
+    });
+    // 神吕蒙【攻心】 emits card_clash with heart drop preview
+    const hCard = makeCard('gx_h1', '桃', 'heart', 3);
+    const sCard = makeCard('gx_s1', '杀', 'spade', 7);
+    s.players[1].mainHand = [hCard, sCard];
+    s = dispatchAction(s, { type: 'USE_GENERAL_SKILL', seat: 0, skill: 'gongxin', targetSeat: 1 });
+    expect(s.lastEffect?.kind).toBe('card_clash');
+    expect(s.lastEffect?.subTitle).toBe('神吕蒙·攻心');
+    expect(s.lastEffect?.cards?.length).toBeGreaterThanOrEqual(1);
+    expect(s.lastEffect?.cards?.[0].winner).toBe(false);
+
+    // 神吕蒙【涉猎】 triggers on draw phase (END_TURN loop back to seat 0)
+    s.players[0].mainHand = [];
+    s.mainDeck.push(
+      makeCard('sl_1', '杀', 'spade', 2),
+      makeCard('sl_2', '闪', 'spade', 4),
+      makeCard('sl_3', '桃', 'heart', 3),
+      makeCard('sl_4', '决斗', 'club', 1),
+      makeCard('sl_5', '酒', 'diamond', 9)
+    );
+    s.players[0].mahjongHand = [];
+    s.currentSeat = 3;
+    s.turnPhase = 'end_mahjong';
+    // Direct draw-phase verification via onTurnStart/draw happens on next turn:
+    s.players[0].generalId = 'shenglumeng';
+    s.players[1].isBot = true;
+    s.players[2].isBot = true;
+    s.players[3].isBot = true;
+    s.players[0].isBot = true;
+    let sawShelie = false;
+    for (let i = 0; i < 40 && s.phase === 'playing'; i++) {
+      const act = computeBotAction(s);
+      if (!act) break;
+      s = dispatchAction(s, act);
+      if (s.lastEffect?.subTitle === '神吕蒙·涉猎') {
+        sawShelie = true;
+        expect(s.lastEffect.kind).toBe('card_clash');
+        expect(s.lastEffect.cards?.length).toBe(5);
+        expect(s.lastEffect.cards?.some((c) => c.winner === true)).toBe(true);
+        break;
+      }
+    }
+    expect(sawShelie).toBe(true);
+  });
 });
 

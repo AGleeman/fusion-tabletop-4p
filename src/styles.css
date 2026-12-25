@@ -3407,6 +3407,16 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
     font-size: 11px;
     padding: 3px 8px;
   }
+  .top-controls .btn-takeover-primary {
+    order: -2;
+  }
+  .top-more-menu {
+    position: fixed;
+    top: calc(92px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    z-index: 950;
+    max-width: calc(100vw - 20px);
+  }
 
   /* Bigger board & edge-to-edge play area */
   .main-grid {
@@ -5094,6 +5104,12 @@ h1, h2, h3, .top-title strong, .board-seat-tag {
 .top-more-wrap {
   position: relative;
   display: inline-flex;
+}
+.top-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 89;
+  background: transparent;
 }
 .top-more-menu {
   position: absolute;

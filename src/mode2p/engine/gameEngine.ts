@@ -1853,9 +1853,13 @@ function startTurnDrawPhase(state: GameState, cur: Seat): void {
     }
     const lusuExtra = hasGeneral(state, p, 'lusu') ? 2 : 0;
     const yingziExtra = hasAwakened(p, 'hunzi') ? 1 : 0;
-    drawMainCards(state, cur, 4 + lusuExtra + yingziExtra);
+    const baseDrawCount = 4 + lusuExtra + yingziExtra;
     if (lusuExtra > 0) addLog(state, 'general', `👑 鲁肃【好施】多摸 2 张主牌！`);
     if (yingziExtra > 0) addLog(state, 'general', `👑 孙策觉醒【英姿】多摸 1 张主牌！`);
+    const b1Draw = onDrawPhaseBatch1(state, cur, baseDrawCount, B1_HOOKS);
+    if (!b1Draw.handled) {
+      drawMainCards(state, cur, baseDrawCount + b1Draw.drawDelta);
+    }
     // 孙坚【英魂】 / 孙策觉醒【魂姿】
     if ((hasGeneral(state, p, 'sunjian') || hasAwakened(p, 'hunzi')) && p.fallenPieces.length >= 1) {
       drawMainCards(state, cur, 2);

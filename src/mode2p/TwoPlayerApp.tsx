@@ -202,6 +202,7 @@ export type TwoPlayerLaunchRequest =
         benchMode: 'all12' | 'split6';
         enemyAutoSwap: boolean;
         playerAutoSwap?: boolean;
+        playerManualControl?: boolean;
         formation: Record<string, PieceKind>;
         initialPrimary: GeneralId;
         initialSecondary: GeneralId;
@@ -220,6 +221,7 @@ export type TwoPlayerLaunchRequest =
         formationMode?: boolean;
         dualGenerals?: boolean;
         benchMode?: 'all12' | 'split6';
+        playerManualControl?: boolean;
       };
     }
   | { mode: 'join'; roomCode: string; nickname: string }
@@ -306,6 +308,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
   const autoBotOnAwayRef = useRef(autoBotOnAway);
   const formationAwayAutoRef = useRef(false);
   const normalAwayAutoRef = useRef(false);
+  const formationHostManualRef = useRef(false);
   const syncedAutoBotKeyRef = useRef<string | null>(null);
   const pendingRecapRoomRef = useRef<string | null>(null);
   const lastTurnPushKeyRef = useRef<string>('');
@@ -905,6 +908,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         formationMode?: boolean;
         dualGenerals?: boolean;
         benchMode?: 'all12' | 'split6';
+        playerManualControl?: boolean;
       },
       savedMatch?: RoomLobbyState['savedMatch'],
       savedState?: GameState
@@ -914,6 +918,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       setNetError(null);
       loadedSaveStateRef.current = savedState ?? null;
       loadedSaveMetaRef.current = savedMatch;
+      formationHostManualRef.current = Boolean(opts.formationMode && opts.playerManualControl);
       const code = generateRoomCode();
       const tempHostId = `host-${code}`;
       hostPeerIdRef.current = tempHostId;
@@ -1225,7 +1230,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
       loadedSaveMetaRef.current = undefined;
     } else {
       const seatBots: [boolean, boolean] = cur.formationMode
-        ? [true, true]
+        ? [formationHostManualRef.current ? false : true, true]
         : [cur.slots[0].kind === 'ai', cur.slots[1].kind === 'ai'];
       const seatNames: [string, string] = [cur.slots[0].name, cur.slots[1].name];
       const seatGenerals: Partial<Record<Seat, GeneralId>> = {};
@@ -1309,7 +1314,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
         seatSecondaryGenerals: launch.opts.dualGenerals ? { 0: launch.opts.initialSecondary } : undefined,
         southFormation: launch.opts.formation,
         southDingque: null,
-        seatBots: [true, true],
+        seatBots: [launch.opts.playerManualControl ? false : true, true],
         deferFirstTurn: false,
       });
       setMySeat(0);
@@ -1754,7 +1759,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               <button className="btn btn-sm mobile-log-toggle" onClick={() => setMobileLogOpen((v) => !v)}>📜 战报</button>
               {gameState.turn > 0 && gameState.phase === 'playing' && !gameState.formationMode && (
                 <button
-                  className={`btn btn-sm ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : 'btn-gold'}`}
+                  className={`btn btn-sm btn-takeover-primary ${gameState.players[mySeat].isBot && gameState.players[mySeat].isManaged ? 'btn-danger' : 'btn-gold'}`}
                   onClick={handleToggleSelfBot}
                   title="开启后由 AI 接管你的角色（联机时对手可见「正在托管中」），随时可取消恢复手操"
                 >
@@ -1763,7 +1768,7 @@ export const App: React.FC<TwoPlayerAppProps> = ({
               )}
               {gameState.phase === 'playing' && gameState.formationMode && (
                 <button
-                  className={`btn btn-sm ${gameState.players[mySeat].isBot ? 'btn-gold' : 'btn-danger'}`}
+                  className={`btn btn-sm btn-takeover-primary ${gameState.players[mySeat].isBot ? 'btn-gold' : 'btn-danger'}`}
                   onClick={handleToggleFormationManual}
                   title={
                     gameState.players[mySeat].isBot
@@ -1806,7 +1811,9 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                   ⚙️ 更多
                 </button>
                 {showTopMore && (
-                  <div className="top-more-menu" onMouseLeave={() => setShowTopMore(false)}>
+                  <>
+                    <div className="top-more-backdrop" onClick={() => setShowTopMore(false)} />
+                    <div className="top-more-menu" onMouseLeave={() => setShowTopMore(false)}>
                     <button
                       type="button"
                       className={`btn btn-sm top-more-item ${officeMode ? 'btn-primary' : ''}`}
@@ -1880,7 +1887,8 @@ export const App: React.FC<TwoPlayerAppProps> = ({
                     >
                       📖 规则速查
                     </button>
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
               <span
@@ -1902,7 +1910,11 @@ export const App: React.FC<TwoPlayerAppProps> = ({
 
           {gameState.phase === 'playing' && gameState.formationMode && !gameState.players[mySeat].isBot && (
             <div className="my-managed-banner">
-              <span>✋ 当前处于排兵布阵【手动接管】状态（切后台/离席自动恢复托管），随时可点上方「🤖 恢复自动」</span>
+              <span>
+                {gameState.currentSeat === mySeat
+                  ? '✋ 手动接管中 — 现在是你的回合，可直接点击棋盘与下方手牌操作（切后台/离席自动恢复托管）'
+                  : '✋ 手动接管中 — 等待对手回合结束后即由你亲自控制（切后台/离席自动恢复托管）'}
+              </span>
             </div>
           )}
 

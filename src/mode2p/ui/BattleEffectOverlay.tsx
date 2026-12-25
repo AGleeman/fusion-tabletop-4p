@@ -36,7 +36,14 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
       return;
     }
     setActive(effect);
-    const ms = effect.kind === 'pindian' ? 2150 : effect.kind === 'card_clash' ? 1750 : 1350;
+    const ms =
+      effect.kind === 'pindian'
+        ? 2150
+        : effect.kind === 'card_clash'
+          ? (effect.cards?.length ?? 0) >= 3
+            ? 2100
+            : 1750
+          : 1350;
     const t = window.setTimeout(() => setActive(null), ms);
     return () => window.clearTimeout(t);
   }, [effect?.id, officeMode]);
@@ -405,25 +412,67 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
       })()}
 
       {effectiveKind === 'card_clash' && (() => {
-        const cards = active.cards ?? [];
+        const cards = (active.cards ?? []).slice(0, 5);
+        const n = cards.length;
+        const cw = n <= 2 ? 96 : n === 3 ? 82 : n === 4 ? 72 : 62;
+        const ch = n <= 2 ? 128 : n === 3 ? 112 : n === 4 ? 100 : 90;
+        const step = n <= 1 ? 0 : n === 2 ? 120 : n === 3 ? 96 : n === 4 ? 80 : 65;
         return (
           <g transform={`translate(${VIEW_W / 2}, ${VIEW_H / 2})`}>
-            <circle r={112} fill="rgba(56,189,248,0.22)" className="vfx-burst" />
-            <circle r={78} fill="none" stroke="#7dd3fc" strokeWidth={2.4} strokeDasharray="10 5" className="vfx-shield-ripple" />
+            <circle r={n >= 3 ? 142 : 112} fill="rgba(56,189,248,0.2)" className="vfx-burst" />
+            <circle r={n >= 3 ? 112 : 78} fill="none" stroke="#7dd3fc" strokeWidth={2.4} strokeDasharray="10 5" className="vfx-shield-ripple" />
             <g className="vfx-card-reveal">
-              {cards.length > 0 ? (
+              {n > 0 ? (
                 cards.map((c, idx) => {
-                  const spread = cards.length === 1 ? 0 : idx === 0 ? -60 : 60;
-                  const rot = cards.length === 1 ? 0 : idx === 0 ? -6 : 6;
+                  const offset = idx - (n - 1) / 2;
+                  const xOff = offset * step;
+                  const yOff = Math.abs(offset) * 3 - 6;
+                  const rot = offset * (n >= 4 ? 2.5 : 4.5);
                   const ink = c.isRed ? '#dc2626' : '#0f172a';
+                  const isKeep = c.winner === true;
+                  const isDrop = c.winner === false;
                   return (
-                    <g key={idx} transform={`translate(${spread}, -4) rotate(${rot})`}>
-                      <rect x={-48} y={-64} width={96} height={128} rx={10} fill="#fffbeb" stroke={c.winner ? '#f59e0b' : '#38bdf8'} strokeWidth={c.winner ? 3.5 : 2.2} />
-                      <rect x={-40} y={-76} width={80} height={20} rx={10} fill="rgba(15,23,42,0.92)" stroke="#7dd3fc" strokeWidth={1.3} />
-                      <text y={-62} textAnchor="middle" fontSize="11" fontWeight="800" fill="#e0f2fe">{c.seatLabel}</text>
-                      <text x={-35} y={-38} fontSize="17" fontWeight="900" fill={ink}>{c.suit}</text>
-                      <text x={-35} y={-17} fontSize="19" fontWeight="900" fill={ink}>{c.rank}</text>
-                      <text y={18} textAnchor="middle" fontSize="18" fontWeight="900" fill="#1c1917" fontFamily="KaiTi, STKaiti, serif">{c.name.slice(0, 4)}</text>
+                    <g key={idx} transform={`translate(${xOff}, ${yOff}) rotate(${rot})`}>
+                      <rect
+                        x={-cw / 2}
+                        y={-ch / 2}
+                        width={cw}
+                        height={ch}
+                        rx={9}
+                        fill="#fffbeb"
+                        stroke={isKeep ? '#f59e0b' : isDrop ? '#64748b' : '#38bdf8'}
+                        strokeWidth={isKeep ? 3.5 : 2.1}
+                      />
+                      <rect
+                        x={-Math.min(cw - 4, 72) / 2}
+                        y={-ch / 2 - 12}
+                        width={Math.min(cw - 4, 72)}
+                        height={18}
+                        rx={9}
+                        fill="rgba(15,23,42,0.92)"
+                        stroke={isKeep ? '#fbbf24' : '#7dd3fc'}
+                        strokeWidth={1.1}
+                      />
+                      <text y={-ch / 2 + 1} textAnchor="middle" fontSize={n >= 4 ? 9 : 10} fontWeight="800" fill={isKeep ? '#fde68a' : '#e0f2fe'}>
+                        {c.seatLabel.slice(0, 4)}
+                      </text>
+                      <text x={-cw / 2 + 8} y={-ch / 2 + 22} fontSize={n >= 4 ? 13 : 16} fontWeight="900" fill={ink}>{c.suit}</text>
+                      <text x={-cw / 2 + 8} y={-ch / 2 + 39} fontSize={n >= 4 ? 14 : 18} fontWeight="900" fill={ink}>{c.rank}</text>
+                      <text y={14} textAnchor="middle" fontSize={n >= 5 ? 13 : n >= 3 ? 15 : 18} fontWeight="900" fill="#1c1917" fontFamily="KaiTi, STKaiti, serif">
+                        {c.name.slice(0, n >= 4 ? 3 : 4)}
+                      </text>
+                      {isDrop && (
+                        <>
+                          <rect x={-cw / 2} y={-ch / 2} width={cw} height={ch} rx={9} fill="rgba(15,23,42,0.36)" />
+                          <line x1={-cw / 2 + 10} y1={-ch / 2 + 18} x2={cw / 2 - 10} y2={ch / 2 - 12} stroke="rgba(239,68,68,0.82)" strokeWidth={3.2} strokeLinecap="round" />
+                        </>
+                      )}
+                      {isKeep && (
+                        <g transform={`translate(${cw / 2 - 14}, ${ch / 2 - 14})`}>
+                          <circle r={11} fill="#b91c1c" stroke="#fde047" strokeWidth={1.6} />
+                          <text y={4} textAnchor="middle" fontSize="12" fontWeight="900" fill="#fef08a" fontFamily="KaiTi, STKaiti, serif">得</text>
+                        </g>
+                      )}
                     </g>
                   );
                 })
@@ -436,9 +485,9 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
                 </g>
               )}
               {active.outcomeText && (
-                <g transform="translate(0, 94)">
-                  <rect x={-148} y={-16} width={296} height={32} rx={16} fill="rgba(15,23,42,0.94)" stroke="#38bdf8" strokeWidth={2} />
-                  <text y={5} textAnchor="middle" fontSize="13" fontWeight="800" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">{active.outcomeText}</text>
+                <g transform={`translate(0, ${n >= 3 ? 90 : 94})`}>
+                  <rect x={-162} y={-17} width={324} height={34} rx={17} fill="rgba(15,23,42,0.94)" stroke="#38bdf8" strokeWidth={2} />
+                  <text y={5} textAnchor="middle" fontSize="12.5" fontWeight="800" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">{active.outcomeText}</text>
                 </g>
               )}
             </g>

@@ -814,6 +814,11 @@ export function onDrawPhaseBatch1<S extends B1State<any>>(
     p.mainHand.push(...kept);
     state.mainDiscard.push(...disc);
     hooks.syncUnoCalledFlag(p);
+    hooks.emitEffect(state, 'card_clash', cur, cur, '神吕蒙·涉猎', {
+      subTitle: '神吕蒙·涉猎',
+      outcomeText: `亮 ${shown.length} 张 · 取 ${kept.length} 张异花色牌`,
+      cards: shown.map((c) => cardToEffectMini(kept.includes(c) ? '收入' : '弃置', c, kept.includes(c))),
+    });
     hooks.addLog(state, 'general', `👑 ${hooks.seatShort(cur)}军·神吕蒙【涉猎】亮 ${shown.length} 取 ${kept.length} 张异花色牌！`);
     return { handled: true, drawDelta: 0 };
   }
@@ -1499,6 +1504,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       state.turnFlags.caocaoExtraFreeSha = (state.turnFlags.caocaoExtraFreeSha ?? 0) + 2;
       setSkillFlag(p, 'xiongluanTarget', enemySeat);
       markUsed();
+      hooks.emitEffect(state, 'duel', seat, enemySeat, `⚔ 张绣·雄乱`);
       hooks.addLog(state, 'general', `👑✨ ${hooks.seatShort(seat)}军·张绣发动【限定技·雄乱】！废除全部装备栏与判定区，锁定 ${hooks.seatShort(enemySeat)}军获 +2 杀 +2 移动！`);
       return 'handled';
     }
@@ -1510,15 +1516,38 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       const hIdx = ep.mainHand.findIndex((c: SgsCard) => c.suit === 'heart');
       markUsed();
       if (hIdx !== -1) {
+        const previewBefore = ep.mainHand.filter((_: SgsCard, i: number) => i !== hIdx).slice(0, 3);
         const [dropped] = ep.mainHand.splice(hIdx, 1);
         state.mainDiscard.push(dropped);
         hooks.syncUnoCalledFlag(ep);
+        hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神吕蒙·攻心', {
+          subTitle: '神吕蒙·攻心',
+          outcomeText: `看破敌手并弃置红桃 ${dropped.name}！`,
+          cards: [
+            cardToEffectMini('弃红桃', dropped, false),
+            ...previewBefore.map((c: SgsCard) => cardToEffectMini(`${hooks.seatShort(enemySeat)}军`, c)),
+          ],
+        });
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神吕蒙【攻心】弃置 ${hooks.seatShort(enemySeat)}军红桃 ${hooks.formatCard(dropped)}！`);
       } else if (ep.mainHand.length > 0) {
         const top = ep.mainHand.pop()!;
+        const previewRest = ep.mainHand.slice(0, 3);
         state.mainDeck.push(top);
         hooks.syncUnoCalledFlag(ep);
+        hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神吕蒙·攻心', {
+          subTitle: '神吕蒙·攻心',
+          outcomeText: `检视敌手，将 ${top.name} 置牌堆顶`,
+          cards: [
+            cardToEffectMini('置堆顶', top, true),
+            ...previewRest.map((c: SgsCard) => cardToEffectMini(`${hooks.seatShort(enemySeat)}军`, c)),
+          ],
+        });
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神吕蒙【攻心】将 ${hooks.seatShort(enemySeat)}军 1 张牌控至牌堆顶！`);
+      } else {
+        hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神吕蒙·攻心', {
+          subTitle: '神吕蒙·攻心',
+          outcomeText: `${hooks.seatShort(enemySeat)}军当前无手牌`,
+        });
       }
       return 'handled';
     }
@@ -1542,6 +1571,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
         hooks.addLog(state, 'general', `👑🔥 ${hooks.seatShort(seat)}军·神周瑜发动【大业炎】弃 4 花色并自损 2 枚棋子！`);
         requestOrSacrificeOwnPiece(state, seat, 2, '神周瑜·业炎', { type: 'yeyan_big', targetSeat: enemySeat }, hooks);
       } else {
+        hooks.emitEffect(state, 'fire_sha', seat, enemySeat, `🔥 神周瑜·业炎`);
         hooks.addLog(state, 'general', `👑🔥 ${hooks.seatShort(seat)}军·神周瑜发动【限定技·业炎】造成 2 次火焰打击！`);
         hooks.inflictPieceLoss(state, enemySeat, seat, 2, 'fire', true, '神周瑜·业炎');
       }
@@ -1565,6 +1595,11 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       p.mainHand.push(...fromStar);
       hooks.syncUnoCalledFlag(p);
       markUsed();
+      hooks.emitEffect(state, 'card_clash', seat, seat, '神诸葛亮·七星', {
+        subTitle: '神诸葛亮·七星',
+        outcomeText: `互换 ${fromStar.length} 张星牌`,
+        cards: fromStar.slice(0, 4).map((c) => cardToEffectMini('星牌', c, true)),
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神诸葛亮【七星】互换了 ${fromStar.length} 张星牌！`);
       return 'handled';
     }
@@ -1575,6 +1610,11 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       state.mainDiscard.push(sc);
       setSkillFlag(state.players[enemySeat], 'kuangfengMarked', true);
       markUsed();
+      hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神诸葛亮·狂风', {
+        subTitle: '神诸葛亮·狂风',
+        outcomeText: `${hooks.seatShort(enemySeat)}军 火焰易伤`,
+        cards: [cardToEffectMini('星', sc, true)],
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神诸葛亮【狂风】移 1「星」，标记 ${hooks.seatShort(enemySeat)}军火焰易伤！`);
       return 'handled';
     }
@@ -1585,6 +1625,11 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       state.mainDiscard.push(sc);
       setSkillFlag(p, 'dawuProtected', true);
       markUsed();
+      hooks.emitEffect(state, 'card_clash', seat, seat, '神诸葛亮·大雾', {
+        subTitle: '神诸葛亮·大雾',
+        outcomeText: '免疫下次非雷电棋损',
+        cards: [cardToEffectMini('星', sc, true)],
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神诸葛亮【大雾】移 1「星」，免疫下次非雷电棋损！`);
       return 'handled';
     }
@@ -1594,6 +1639,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       popMarkerCard(p, '暴怒');
       setSkillFlag(p, 'wuqianActive', true);
       markUsed();
+      hooks.emitEffect(state, 'duel', seat, seat, `🔥 神吕布·无前`);
       hooks.addLog(state, 'general', `👑🔥 ${hooks.seatShort(seat)}军·神吕布【无前】耗 2「暴怒」，本回合获【无双】且无视防具！`);
       return 'handled';
     }
@@ -1601,6 +1647,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       if (!hooks.hasGeneral(state, p, 'shenglvbu') || markerCount(p, '暴怒') < 6) return 'rejected';
       for (let i = 0; i < 6; i++) popMarkerCard(p, '暴怒');
       markUsed();
+      hooks.emitEffect(state, 'fire_sha', seat, seat, `💀 神吕布·神愤！全敌重创`);
       hooks.addLog(state, 'general', `👑💀 ${hooks.seatShort(seat)}军·神吕布发动【神愤】！全敌方损 1 子+卸装备+弃 4 牌，随后翻面！`);
       for (const ep of state.players) {
         if (ep.eliminated || !hooks.isEnemy(seat, ep.seat)) continue;
@@ -1627,6 +1674,10 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       popMarkerCard(p, '忍');
       hooks.drawMainCards(state, seat, 2);
       if (enemySeat !== undefined) flipPlayerOverB1(state, enemySeat, '神司马懿·极略放逐', hooks);
+      hooks.emitEffect(state, 'card_clash', seat, enemySeat ?? seat, '神司马懿·极略', {
+        subTitle: '神司马懿·极略',
+        outcomeText: '耗「忍」摸 2 张并放逐敌方',
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神司马懿【极略】耗 1「忍」摸 2 张并放逐敌方！`);
       return 'handled';
     }
@@ -1641,6 +1692,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       setSkillFlag(p, 'longnuMode', 'thunder_sha');
       if (!p.conversionState) p.conversionState = {};
       p.conversionState.longnu = 'yang';
+      hooks.emitEffect(state, 'thunder_sha', seat, seat, `⚡ 神刘备·龙怒(阴)`);
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神刘备【龙怒·阴】摸 1 张，锦囊当雷【杀】且 +1 免费【杀】！`);
       return 'handled';
     }
@@ -1650,6 +1702,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       markUsed();
       if (cnt >= 5) {
         p.markerPiles!['军略'] = [];
+        hooks.emitEffect(state, 'fire_sha', seat, enemySeat, `🔥 神陆逊·摧克群伤`);
         hooks.addLog(state, 'general', `👑🔥 ${hooks.seatShort(seat)}军·神陆逊【摧克】清光 ${cnt} 枚「军略」群伤全敌！`);
         for (const ep of state.players) {
           if (ep.eliminated || !hooks.isEnemy(seat, ep.seat)) continue;
@@ -1659,6 +1712,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
         }
       } else if (cnt % 2 === 1) {
         popMarkerCard(p, '军略');
+        hooks.emitEffect(state, 'sha', seat, enemySeat, `⚔ 神陆逊·摧克`);
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神陆逊【摧克·奇】打击 ${hooks.seatShort(enemySeat)}军！`);
         hooks.inflictPieceLoss(state, enemySeat, seat, 1, undefined, true, '神陆逊·摧克');
       } else {
@@ -1670,6 +1724,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
           state.mainDiscard.push(drop);
           hooks.syncUnoCalledFlag(ep);
         }
+        hooks.emitEffect(state, 'trick', seat, enemySeat, `🔗 神陆逊·摧克`);
         hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神陆逊【摧克·偶】横置并弃置 ${hooks.seatShort(enemySeat)}军 1 张牌！`);
       }
       return 'handled';
@@ -1679,6 +1734,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       p.markerPiles!['军略'] = [];
       markLimitedB1(p, 'zhanhuo');
       markUsed();
+      hooks.emitEffect(state, 'fire_sha', seat, seat, `🔥 神陆逊·绽火`);
       hooks.addLog(state, 'general', `👑🔥 ${hooks.seatShort(seat)}军·神陆逊发动【限定技·绽火】！清光「军略」灼烧所有横置敌方！`);
       for (const ep of state.players) {
         if (ep.eliminated || !hooks.isEnemy(seat, ep.seat) || !ep.chained) continue;
@@ -1704,6 +1760,10 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       setSkillFlag(state.players[enemySeat], 'duoruiSilencedUntilTurn', state.turn + 5);
       hooks.drawMainCards(state, seat, 2);
       markUsed();
+      hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神张辽·夺锐', {
+        subTitle: '神张辽·夺锐',
+        outcomeText: '废除装备栏 · 封印敌方技能并摸 2',
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神张辽【夺锐】封印 ${hooks.seatShort(enemySeat)}军主动技能并摸 2 张！`);
       return 'handled';
     }
@@ -1713,12 +1773,14 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       const usedSuits = new Set<string>();
       let droppedEnemy = 0;
       let droppedSelf = 0;
+      const droppedCards: Array<{ seatLabel: string; suit: string; rank: string; name: string; isRed: boolean; winner?: boolean }> = [];
       for (let i = ep.mainHand.length - 1; i >= 0 && usedSuits.size < 4; i--) {
         const c = ep.mainHand[i];
         if (!usedSuits.has(c.suit) && c.suit !== 'joker') {
           usedSuits.add(c.suit);
           ep.mainHand.splice(i, 1);
           state.mainDiscard.push(c);
+          droppedCards.push(cardToEffectMini(`弃${hooks.seatShort(enemySeat)}`, c, false));
           droppedEnemy++;
         }
       }
@@ -1728,6 +1790,7 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
           usedSuits.add(c.suit);
           p.mainHand.splice(i, 1);
           state.mainDiscard.push(c);
+          droppedCards.push(cardToEffectMini('自弃', c, false));
           droppedSelf++;
         }
       }
@@ -1739,6 +1802,11 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       } else if (droppedSelf === 3 && p.fallenPieces.length > 0) {
         hooks.requestOrReviveFallenPiece(state, seat, seat, '神甘宁·魄袭');
       }
+      hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神甘宁·魄袭', {
+        subTitle: '神甘宁·魄袭',
+        outcomeText: `弃敌 ${droppedEnemy} 张 · 自弃 ${droppedSelf} 张`,
+        cards: droppedCards.slice(0, 4),
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神甘宁【魄袭】弃敌 ${droppedEnemy} 张 + 自弃 ${droppedSelf} 张！`);
       return 'handled';
     }
@@ -1750,6 +1818,11 @@ export function executeBatch1GeneralSkill<S extends B1State<any>>(
       addMarkerCard(ep, '营', ying);
       setSkillFlag(ep, 'yingOwnerSeat', seat);
       markUsed();
+      hooks.emitEffect(state, 'card_clash', seat, enemySeat, '神甘宁·劫营', {
+        subTitle: '神甘宁·劫营',
+        outcomeText: `将「营」交予 ${hooks.seatShort(enemySeat)}军`,
+        cards: [cardToEffectMini('营', ying, true)],
+      });
       hooks.addLog(state, 'general', `👑 ${hooks.seatShort(seat)}军·神甘宁【劫营】将「营」交予 ${hooks.seatShort(enemySeat)}军，其回合结束收回并夺牌！`);
       return 'handled';
     }

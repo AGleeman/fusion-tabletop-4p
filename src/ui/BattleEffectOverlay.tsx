@@ -34,7 +34,14 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
       return;
     }
     setActive(effect);
-    const ms = effect.kind === 'pindian' ? 2150 : effect.kind === 'card_clash' ? 1750 : 1350;
+    const ms =
+      effect.kind === 'pindian'
+        ? 2150
+        : effect.kind === 'card_clash'
+          ? (effect.cards?.length ?? 0) >= 3
+            ? 2100
+            : 1750
+          : 1350;
     const t = window.setTimeout(() => setActive(null), ms);
     return () => window.clearTimeout(t);
   }, [effect?.id, officeMode]);
@@ -617,41 +624,83 @@ export const BattleEffectOverlay: React.FC<Props> = ({ effect, officeMode }) => 
         );
       })()}
 
-      {/* ============ 亮牌/选牌/夺牌 Card Reveal & Clash ============ */}
+      {/* ============ 亮牌/选牌/夺牌 Card Reveal & Clash (1-5 cards fan) ============ */}
       {effectiveKind === 'card_clash' && (() => {
-        const cards = active.cards ?? [];
+        const cards = (active.cards ?? []).slice(0, 5);
+        const n = cards.length;
+        const cw = n <= 2 ? 112 : n === 3 ? 104 : 96;
+        const ch = n <= 2 ? 148 : n === 3 ? 138 : 130;
+        const step = n <= 1 ? 0 : n === 2 ? 148 : n === 3 ? 124 : n === 4 ? 112 : 104;
         return (
           <g transform={`translate(${SIZE / 2}, ${SIZE / 2})`}>
-            <circle r={135} fill="rgba(56,189,248,0.22)" className="vfx-burst" />
-            <circle r={96} fill="none" stroke="#7dd3fc" strokeWidth={2.8} strokeDasharray="12 6" className="vfx-shield-ripple" />
+            <circle r={n >= 3 ? 190 : 135} fill="rgba(56,189,248,0.2)" className="vfx-burst" />
+            <circle r={n >= 3 ? 150 : 96} fill="none" stroke="#7dd3fc" strokeWidth={2.6} strokeDasharray="12 6" className="vfx-shield-ripple" />
             <g className="vfx-card-reveal">
-              {cards.length > 0 ? (
+              {n > 0 ? (
                 cards.map((c, idx) => {
-                  const spread = cards.length === 1 ? 0 : idx === 0 ? -74 : 74;
-                  const rot = cards.length === 1 ? 0 : idx === 0 ? -6 : 6;
+                  const offset = idx - (n - 1) / 2;
+                  const xOff = offset * step;
+                  const yOff = Math.abs(offset) * 4 - 8;
+                  const rot = offset * (n >= 4 ? 3 : 5);
                   const ink = c.isRed ? '#dc2626' : '#0f172a';
+                  const isKeep = c.winner === true;
+                  const isDrop = c.winner === false;
                   return (
-                    <g key={idx} transform={`translate(${spread}, -6) rotate(${rot})`}>
-                      <rect x={-56} y={-74} width={112} height={148} rx={11} fill="#fffbeb" stroke={c.winner ? '#f59e0b' : '#38bdf8'} strokeWidth={c.winner ? 4 : 2.6} />
-                      <rect x={-44} y={-88} width={88} height={22} rx={11} fill="rgba(15,23,42,0.92)" stroke="#7dd3fc" strokeWidth={1.4} />
-                      <text y={-73} textAnchor="middle" fontSize="12" fontWeight="800" fill="#e0f2fe">{c.seatLabel}</text>
-                      <text x={-40} y={-44} fontSize="20" fontWeight="900" fill={ink}>{c.suit}</text>
-                      <text x={-40} y={-20} fontSize="22" fontWeight="900" fill={ink}>{c.rank}</text>
-                      <text y={22} textAnchor="middle" fontSize="22" fontWeight="900" fill="#1c1917" fontFamily="KaiTi, STKaiti, serif">{c.name.slice(0, 4)}</text>
+                    <g key={idx} transform={`translate(${xOff}, ${yOff}) rotate(${rot})`}>
+                      <rect
+                        x={-cw / 2}
+                        y={-ch / 2}
+                        width={cw}
+                        height={ch}
+                        rx={11}
+                        fill="#fffbeb"
+                        stroke={isKeep ? '#f59e0b' : isDrop ? '#64748b' : '#38bdf8'}
+                        strokeWidth={isKeep ? 4 : 2.4}
+                      />
+                      <rect
+                        x={-Math.min(cw - 8, 88) / 2}
+                        y={-ch / 2 - 14}
+                        width={Math.min(cw - 8, 88)}
+                        height={21}
+                        rx={10.5}
+                        fill="rgba(15,23,42,0.92)"
+                        stroke={isKeep ? '#fbbf24' : '#7dd3fc'}
+                        strokeWidth={1.3}
+                      />
+                      <text y={-ch / 2} textAnchor="middle" fontSize="11" fontWeight="800" fill={isKeep ? '#fde68a' : '#e0f2fe'}>
+                        {c.seatLabel}
+                      </text>
+                      <text x={-cw / 2 + 12} y={-ch / 2 + 28} fontSize={n >= 4 ? 17 : 20} fontWeight="900" fill={ink}>{c.suit}</text>
+                      <text x={-cw / 2 + 12} y={-ch / 2 + 50} fontSize={n >= 4 ? 18 : 22} fontWeight="900" fill={ink}>{c.rank}</text>
+                      <text y={18} textAnchor="middle" fontSize={n >= 4 ? 18 : 22} fontWeight="900" fill="#1c1917" fontFamily="KaiTi, STKaiti, serif">
+                        {c.name.slice(0, 4)}
+                      </text>
+                      {isDrop && (
+                        <>
+                          <rect x={-cw / 2} y={-ch / 2} width={cw} height={ch} rx={11} fill="rgba(15,23,42,0.36)" />
+                          <line x1={-cw / 2 + 14} y1={-ch / 2 + 22} x2={cw / 2 - 14} y2={ch / 2 - 16} stroke="rgba(239,68,68,0.82)" strokeWidth={4} strokeLinecap="round" />
+                        </>
+                      )}
+                      {isKeep && (
+                        <g transform={`translate(${cw / 2 - 20}, ${ch / 2 - 20})`}>
+                          <circle r={14} fill="#b91c1c" stroke="#fde047" strokeWidth={2} />
+                          <text y={5} textAnchor="middle" fontSize="15" fontWeight="900" fill="#fef08a" fontFamily="KaiTi, STKaiti, serif">得</text>
+                        </g>
+                      )}
                     </g>
                   );
                 })
               ) : (
                 <g>
-                  <rect x={-86} y={-42} width={172} height={84} rx={14} fill="rgba(15,23,42,0.92)" stroke="#7dd3fc" strokeWidth={3} />
-                  <text y={8} textAnchor="middle" fontSize="28" fontWeight="900" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">
+                  <rect x={-96} y={-42} width={192} height={84} rx={14} fill="rgba(15,23,42,0.92)" stroke="#7dd3fc" strokeWidth={3} />
+                  <text y={8} textAnchor="middle" fontSize="26" fontWeight="900" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">
                     {active.subTitle ?? active.label}
                   </text>
                 </g>
               )}
               {active.outcomeText && (
-                <g transform="translate(0, 108)">
-                  <rect x={-168} y={-19} width={336} height={38} rx={19} fill="rgba(15,23,42,0.94)" stroke="#38bdf8" strokeWidth={2.2} />
+                <g transform={`translate(0, ${n >= 3 ? 114 : 108})`}>
+                  <rect x={-186} y={-20} width={372} height={40} rx={20} fill="rgba(15,23,42,0.94)" stroke="#38bdf8" strokeWidth={2.2} />
                   <text y={6} textAnchor="middle" fontSize="15" fontWeight="800" fill="#e0f2fe" fontFamily="KaiTi, STKaiti, serif">{active.outcomeText}</text>
                 </g>
               )}
